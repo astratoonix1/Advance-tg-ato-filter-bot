@@ -118,6 +118,7 @@ class Settings:
     default_force_sub_channels: Tuple[int, ...] = field(default_factory=tuple)
     db_channel_ids: Tuple[int, ...] = field(default_factory=tuple)
     log_channel_id: int = 0
+    update_channel_id: str = ""
     hosting_provider: str = "Docker / Cloud"
 
     # MongoDB
@@ -130,6 +131,11 @@ class Settings:
     # Redis
     redis_url: str = ""
     redis_key_prefix: str = "rajmovie:"
+
+    # Optional Gemini AI Message Variation
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-2.5-flash"
+    gemini_timeout_seconds: float = 4.0
 
     # TMDB
     tmdb_api_key: str = ""
@@ -202,6 +208,8 @@ class Settings:
             "mongo_db_name": self.mongo_db_name,
             "redis_configured": bool(self.redis_url),
             "tmdb_configured": bool(self.tmdb_api_key),
+            "gemini_configured": bool(self.gemini_api_key),
+            "update_channel_id_configured": bool(self.update_channel_id),
             "default_language": self.default_language,
             "results_per_page": self.results_per_page,
             "auto_delete_minutes": self.auto_delete_minutes,
@@ -246,6 +254,7 @@ def load_settings(env_file: Path | None = None, *, validate: bool = True) -> Set
         default_force_sub_channels=force_sub,
         db_channel_ids=db_channels,
         log_channel_id=_parse_int(os.getenv("LOG_CHANNEL_ID"), 0, name="LOG_CHANNEL_ID"),
+        update_channel_id=os.getenv("UPDATE_CHANNEL_ID", "").strip(),
         hosting_provider=os.getenv("HOSTING_PROVIDER", "Docker / Cloud").strip() or "Docker / Cloud",
         mongo_uri=os.getenv("MONGO_URI", "mongodb://localhost:27017").strip(),
         mongo_db_name=os.getenv("MONGO_DB_NAME", "raj_movie_bot").strip() or "raj_movie_bot",
@@ -254,6 +263,9 @@ def load_settings(env_file: Path | None = None, *, validate: bool = True) -> Set
         mongo_timeout_ms=_parse_int(os.getenv("MONGO_TIMEOUT_MS"), 10000, min_value=1000, name="MONGO_TIMEOUT_MS"),
         redis_url=os.getenv("REDIS_URL", "").strip(),
         redis_key_prefix=os.getenv("REDIS_KEY_PREFIX", "rajmovie:").strip() or "rajmovie:",
+        gemini_api_key=os.getenv("GEMINI_API_KEY", "").strip(),
+        gemini_model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash",
+        gemini_timeout_seconds=_parse_float(os.getenv("GEMINI_TIMEOUT_SECONDS"), 4.0, min_value=1.0, name="GEMINI_TIMEOUT_SECONDS"),
         tmdb_api_key=os.getenv("TMDB_API_KEY", "").strip(),
         tmdb_timeout_seconds=_parse_float(os.getenv("TMDB_TIMEOUT_SECONDS"), 12.0, min_value=1.0, name="TMDB_TIMEOUT_SECONDS"),
         tmdb_cache_ttl_seconds=_parse_int(os.getenv("TMDB_CACHE_TTL_SECONDS"), 3600, min_value=60, name="TMDB_CACHE_TTL_SECONDS"),

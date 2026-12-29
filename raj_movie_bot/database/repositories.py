@@ -4,7 +4,7 @@
 #                             Keep original copyright & creator credit intact.
 # ---------------------------------------------------------------------------
 
-"""Async MongoDB repository layer covering all 14 collections."""
+"""Async MongoDB repository layer covering all 16 collections."""
 
 from __future__ import annotations
 
@@ -836,6 +836,120 @@ class DatabaseRepositories:
         await self.db[Collections.PENDING_DELETES].delete_one(
             {"chat_id": int(chat_id), "message_id": int(message_id)}
         )
+
+    # ---------- MOVIE REQUESTS ----------
+
+    async def find_recent_movie_request(
+        self,
+        *,
+        user_id: int,
+        normalized_query: str,
+        within_hours: int = 24,
+    ) -> dict[str, Any] | None:
+        cutoff = utc_now() - timedelta(hours=max(1, within_hours))
+        return await self.db[Collections.MOVIE_REQUESTS].find_one(
+            {
+                "user_id": int(user_id),
+                "normalized_query": normalized_query,
+                "created_at": {"$gte": cutoff},
+            }
+        )
+
+    async def create_movie_request(
+        self,
+        *,
+        user_id: int,
+        full_name: str,
+        username: str,
+        query: str,
+        normalized_query: str,
+        tmdb_id: int = 0,
+    ) -> dict[str, Any]:
+        req_id = f"REQ-{uuid.uuid4().hex[:8].upper()}"
+        now = utc_now()
+        doc = {
+            "request_id": req_id,
+            "user_id": int(user_id),
+            "full_name": (full_name or "User")[:100],
+            "username": (username or "").lstrip("@")[:64],
+            "query": (query or "")[:120],
+            "normalized_query": normalized_query[:120],
+            "tmdb_id": int(tmdb_id or 0),
+            "status": "pending",
+            "reviewed_by": None,
+            "created_at": now,
+            "updated_at": now,
+        }
+        await self.db[Collections.MOVIE_REQUESTS].insert_one(doc)
+        return doc
+
+    async def get_movie_request(self, request_id: str) -> dict[str, Any] | None:
+        return await self.db[Collections.MOVIE_REQUESTS].find_one({"request_id": request_id})
+
+    async def update_movie_request_status(
+        self,
+        request_id: str,
+        *,
+        status: str,
+        reviewed_by: int,
+    ) -> dict[str, Any] | None:
+        return await self.db[Collections.MOVIE_REQUESTS].find_one_and_update(
+            {"request_id": request_id},
+            {
+                "$set": {
+                    "status": status,
+                    "reviewed_by": int(reviewed_by),
+                    "updated_at": utc_now(),
+                }
+            },
+            return_document=ReturnDocument.AFTER,
+        )
+
+    # ---------- UPDATE CHANNEL AUTO-POSTS ----------
+
+    async def has_recent_update_post(
+        self,
+        normalized_title: str,
+        *,
+        within_hours: int = 24,
+    ) -> bool:
+        cutoff = utc_now() - timedelta(hours=max(1, within_hours))
+        doc = await self.db[Collections.UPDATE_CHANNEL_POSTS].find_one(
+            {
+                "normalized_title": normalized_title,
+                "posted_at": {"$gte": cutoff},
+            },
+            {"_id": 1},
+        )
+        return doc is not None
+
+    async def record_update_post(
+        self,
+        *,
+        normalized_title: str,
+        query_token: str,
+        title: str,
+        query: str,
+        channel_message_id: int = 0,
+    ) -> dict[str, Any]:
+        now = utc_now()
+        doc = {
+            "normalized_title": normalized_title[:120],
+            "query_token": query_token[:32],
+            "title": title[:120],
+            "query": query[:120],
+            "channel_message_id": int(channel_message_id or 0),
+            "posted_at": now,
+        }
+        await self.db[Collections.UPDATE_CHANNEL_POSTS].update_one(
+            {"query_token": doc["query_token"]},
+            {"$set": doc},
+            upsert=True,
+        )
+        return doc
+
+    async def get_update_post_by_token(self, query_token: str) -> dict[str, Any] | None:
+        return await self.db[Collections.UPDATE_CHANNEL_POSTS].find_one({"query_token": query_token})
 
     # ---------- STATS ----------
 

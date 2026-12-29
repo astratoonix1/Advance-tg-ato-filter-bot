@@ -19,6 +19,7 @@ from aiogram.types import CallbackQuery, LinkPreviewOptions, Message
 from config import Settings
 from database.repositories import DatabaseRepositories
 from keyboards.user_kb import (
+    back_home_keyboard,
     discovery_pagination_keyboard,
     file_selector_keyboard,
     movie_poster_keyboard,
@@ -26,12 +27,14 @@ from keyboards.user_kb import (
 )
 from services.cache import CacheService
 from services.file_delivery import deliver_indexed_file
+from services.movie_requests import submit_movie_request
 from tmdb.client import TMDBClient
 from tmdb.formatter import format_movie_card, poster_url
 from utils.log_channel import LogChannelService
 from utils.pagination import paginate_items, parse_callback_data
 from utils.security import escape_html, sanitize_query
 from utils.telegram_ui import is_media_message, safe_edit_or_send
+from utils.ui import render_screen
 
 logger = logging.getLogger(__name__)
 router = Router(name="user_discovery")
@@ -135,7 +138,7 @@ async def _show_discovery(
 
 
 async def _send_movie_poster_card(
-    target_message: Message,
+    target_event: CallbackQuery | Message,
     *,
     details: dict[str, Any],
     tmdb_id: int,
@@ -163,16 +166,27 @@ async def _send_movie_poster_card(
 
     if poster:
         try:
-            await target_message.answer_photo(photo=poster, caption=caption, reply_markup=kb)
+            await render_screen(
+                target_event,
+                text=caption[:1020],
+                reply_markup=kb,
+                photo=poster,
+                preserve_media=True,
+            )
             return
         except Exception as exc:
             logger.warning(
-                "Poster photo failed (%s: %s) for tmdb_id=%s; falling back to text card.",
+                "Poster photo failed (%s) for tmdb_id=%s; falling back to text card.",
                 type(exc).__name__,
-                exc,
                 tmdb_id,
             )
-    await target_message.answer(caption, reply_markup=kb, link_preview_options=_NO_PREVIEW)
+    await render_screen(
+        target_event,
+        text=caption,
+        reply_markup=kb,
+        photo=None,
+        preserve_media=True,
+    )
 
 
 @router.message(Command("trending"))
@@ -215,7 +229,7 @@ async def cmd_tmdb_search(message: Message, tmdb: TMDBClient, t: Translator) -> 
         )
         return
     query = sanitize_query(parts[1], max_length=100)
-    results = await tmdb.search_movies(query, page=1)
+    results = await tmdb.search_movie(query, page=1)
     if not results:
         await message.answer(
             f"No TMDB matches found for <b>{escape_html(query)}</b>.",
@@ -293,16 +307,15 @@ async def cb_tmdb_details(
         },
         ttl=3600,
     )
+    await _send_movie_poster_card(
+        callback,
+        details=details,
+        tmdb_id=tmdb_id,
+        movie_token=token,
+        repos=repos,
+        back_callback="disc:available:1",
+    )
     await callback.answer()
-    if callback.message:
-        await _send_movie_poster_card(
-            callback.message,
-            details=details,
-            tmdb_id=tmdb_id,
-            movie_token=token,
-            repos=repos,
-            back_callback="disc:available:1",
-        )
 
 
 @router.callback_query(F.data.startswith("dbmv:"))
@@ -333,16 +346,15 @@ async def cb_db_movie_details(
         },
         ttl=3600,
     )
+    await _send_movie_poster_card(
+        callback,
+        details=movie,
+        tmdb_id=tmdb_id,
+        movie_token=token,
+        repos=repos,
+        back_callback="disc:available:1",
+    )
     await callback.answer()
-    if callback.message:
-        await _send_movie_poster_card(
-            callback.message,
-            details=movie,
-            tmdb_id=tmdb_id,
-            movie_token=token,
-            repos=repos,
-            back_callback="disc:available:1",
-        )
 
 
 @router.callback_query(F.data.startswith("getfile:"))
@@ -428,12 +440,14 @@ async def cb_get_file(
         f"Found <b>{len(serialized)}</b> files · Page {paged.page}/{paged.total_pages}"
     )
     kb = file_selector_keyboard(paged, selector_token=sel_token, back_callback=back_cb, t=t)
+    await render_screen(
+        callback,
+        text=header,
+        reply_markup=kb,
+        photo=None,
+        preserve_media=True,
+    )
     await callback.answer()
-    if callback.message:
-        if is_media_message(callback.message):
-            await callback.message.answer(header, reply_markup=kb, link_preview_options=_NO_PREVIEW)
-        else:
-            await safe_edit_or_send(callback, header, reply_markup=kb)
 
 
 @router.callback_query(F.data.startswith("getpg:"))
@@ -475,11 +489,13 @@ async def cb_get_file_page(
 async def cb_request_movie(
     callback: CallbackQuery,
     bot: Bot,
+    settings: Settings,
     repos: DatabaseRepositories,
     cache: CacheService,
     log_channel: LogChannelService,
+    t: Translator,
 ) -> None:
-    """Log a user's movie request when no indexed file exists yet."""
+    """Persist & forward a TMDB poster movie request using the shared dedup workflow."""
     parts = parse_callback_data(callback.data, "reqmv")
     if not parts:
         await callback.answer()
@@ -505,22 +521,41 @@ async def cb_request_movie(
             if db_movie and db_movie.get("title"):
                 title = str(db_movie["title"])
 
-    uid = callback.from_user.id if callback.from_user else 0
-    await repos.log_activity(
-        "movie_request",
-        f"User {uid} requested '{title}' (tmdb_id={tmdb_id}).",
-        actor_id=uid,
-        metadata={"tmdb_id": tmdb_id, "title": title},
+    user = callback.from_user
+    full_name = " ".join(p for p in (getattr(user, "first_name", ""), getattr(user, "last_name", "")) if p).strip() or "User"
+    username = str(getattr(user, "username", "") or "")
+
+    res = await submit_movie_request(
+        bot=bot,
+        settings=settings,
+        repos=repos,
+        log_channel=log_channel,
+        user_id=user.id,
+        full_name=full_name,
+        username=username,
+        query=title,
+        tmdb_id=tmdb_id or None,
     )
-    if log_channel.enabled:
-        await log_channel.log_event(
-            bot,
-            "📩 New Movie Request",
-            user_id=uid,
-            movie=title,
-            tmdb_id=tmdb_id or "N/A",
+    if res["status"] == "duplicate":
+        confirm_text = (
+            f"ℹ️ You've already requested <b>{escape_html(title)}</b> recently. "
+            "Our admin has it in the queue and will check it soon!"
         )
-    await callback.answer(f"Request sent for {title[:40]}! Admins have been notified.", show_alert=True)
+        await callback.answer("Already requested recently.")
+    else:
+        confirm_text = (
+            f"✅ Your request for <b>{escape_html(title)}</b> has been sent to the admin! "
+            "We'll try to upload it soon."
+        )
+        await callback.answer("Request sent!")
+
+    await render_screen(
+        callback,
+        text=confirm_text,
+        reply_markup=back_home_keyboard(t),
+        photo=None,
+        preserve_media=True,
+    )
 
 # ---------------------------------------------------------------------------
 # End of file — Original Creator & Author : Raj Dev (@raj_dev_01)

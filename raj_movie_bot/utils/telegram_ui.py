@@ -34,7 +34,7 @@ async def safe_edit_or_send(
     text: str,
     *,
     reply_markup: Any | None = None,
-    delete_media: bool = False,
+    delete_media: bool = True,
 ) -> None:
     """Safely navigate from a callback button to a text screen.
 
@@ -42,16 +42,24 @@ async def safe_edit_or_send(
     Main Menu / Back from photo or document messages (such as /developer or TMDB cards),
     and silently ignores 'message is not modified' on repeated taps.
     """
+    from utils.ui import render_screen
+
     message = callback.message
     if not message:
         return
 
+    if delete_media:
+        await render_screen(
+            callback,
+            text=text,
+            reply_markup=reply_markup,
+            photo=None,
+            disable_preview=True,
+            preserve_media=True,
+        )
+        return
+
     if is_media_message(message):
-        if delete_media:
-            try:
-                await message.delete()
-            except Exception:
-                pass
         await message.answer(text, reply_markup=reply_markup, link_preview_options=_NO_PREVIEW)
         return
 

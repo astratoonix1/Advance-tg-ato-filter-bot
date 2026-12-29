@@ -28,6 +28,7 @@ from aiogram.types import (
     BotCommandScopeAllGroupChats,
     BotCommandScopeChat,
     BotCommandScopeDefault,
+    ErrorEvent,
 )
 
 from branding import DEVELOPER_USERNAME
@@ -47,6 +48,7 @@ from middlewares.force_sub import ForceSubscribeMiddleware
 from middlewares.i18n import I18nMiddleware
 from middlewares.throttle import ThrottleMiddleware
 from payments.workflow import PaymentWorkflow
+from services.ai_messages import GeminiMessageService, configure_ai_message_service
 from services.broadcaster import BroadcasterService
 from services.cache import CacheService
 from services.force_sub import ForceSubscribeService
@@ -166,6 +168,12 @@ async def main() -> None:
     indexer = IndexingWorker(repos, tmdb)
     broadcaster = BroadcasterService(repos, delay_seconds=settings.broadcast_delay_seconds)
     log_channel = LogChannelService(settings.log_channel_id)
+    ai_messages = GeminiMessageService(
+        api_key=settings.gemini_api_key,
+        model=settings.gemini_model,
+        timeout_seconds=settings.gemini_timeout_seconds,
+    )
+    configure_ai_message_service(ai_messages)
     stats_service = StatsService(
         repos=repos,
         db_manager=db_manager,
@@ -198,6 +206,7 @@ async def main() -> None:
             "indexer": indexer,
             "broadcaster": broadcaster,
             "log_channel": log_channel,
+            "ai_messages": ai_messages,
             "stats_service": stats_service,
             "started_at": started_at,
         }
@@ -216,6 +225,29 @@ async def main() -> None:
         observer.outer_middleware(throttle_mw)
         observer.outer_middleware(fsub_mw)
 
+    async def _global_error_handler(event: ErrorEvent) -> bool:
+        """Catch any unhandled Dispatcher error silently without leaking internals to users."""
+        logger.exception("Global dispatcher error: %s", event.exception)
+        try:
+            await repos.log_activity(
+                "dispatcher_error",
+                f"{type(event.exception).__name__}: {str(event.exception)[:300]}",
+                level="ERROR",
+            )
+        except Exception:
+            pass
+        fallback = i18n.translate("en", "error_generic")
+        update = getattr(event, "update", None)
+        try:
+            if update is not None and getattr(update, "callback_query", None) is not None:
+                await update.callback_query.answer(fallback, show_alert=True)
+            elif update is not None and getattr(update, "message", None) is not None:
+                await update.message.answer(fallback)
+        except Exception:
+            pass
+        return True
+
+    dp.errors.register(_global_error_handler)
     dp.include_router(build_root_router())
 
     stop_event = asyncio.Event()

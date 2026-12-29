@@ -117,7 +117,7 @@ class TestFeaturesV3(unittest.TestCase):
         self.assertIn("deliver_indexed_file(", disc_py)
         self.assertIn("file_selector_keyboard(", disc_py)
         self.assertIn("movie_poster_keyboard(", disc_py)
-        self.assertIn("is_media_message(callback.message)", disc_py)
+        self.assertIn("render_screen(", disc_py)
 
     def test_auto_delete_notice_and_disable_on_zero(self) -> None:
         self.assertEqual(format_auto_delete_notice(0), "")

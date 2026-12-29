@@ -39,6 +39,7 @@ from services.force_sub import ForceSubscribeService
 from utils.security import escape_html
 from utils.telegram_ui import is_media_message, safe_edit_or_send
 from utils.time_utils import format_uptime
+from utils.ui import render_screen
 
 logger = logging.getLogger(__name__)
 router = Router(name="user_start")
@@ -201,12 +202,43 @@ async def cmd_start(
     settings: Settings,
     repos: DatabaseRepositories,
     db_manager: DatabaseManager,
+    cache,
+    premium,
+    tmdb,
     t: Translator,
     is_admin: bool = False,
 ) -> None:
     parts = (message.text or "").split(maxsplit=1)
     if len(parts) == 2:
         payload = parts[1].strip()
+        if payload.startswith("mv_"):
+            mv_token = payload[3:].strip()
+            post = await repos.get_update_post_by_token(mv_token) if mv_token else None
+            if post and post.get("query"):
+                from handlers.user.search import execute_search_screen
+
+                text, kb, poster = await execute_search_screen(
+                    user_id=message.from_user.id if message.from_user else 0,
+                    raw_query=str(post["query"]),
+                    repos=repos,
+                    cache=cache,
+                    premium=premium,
+                    settings=settings,
+                    tmdb=tmdb,
+                    t=t,
+                    is_admin=is_admin,
+                )
+                try:
+                    await render_screen(message, text=text, reply_markup=kb, photo=poster)
+                except Exception as exc:
+                    logger.warning("Deep-link search photo failed (%s); falling back to text.", type(exc).__name__)
+                    await render_screen(message, text=text, reply_markup=kb, photo=None)
+                return
+            await message.answer(
+                "Please type the movie name below to search our library.",
+                link_preview_options=_NO_PREVIEW,
+            )
+            return
         if payload.startswith(("get_", "file_")):
             fp_prefix = payload.split("_", 1)[1].strip()
             doc = await repos.get_file_by_fingerprint(fp_prefix)
@@ -243,6 +275,19 @@ async def cmd_start(
     await _send_start_banner(message, caption=caption, reply_markup=kb, settings=settings, user_id=uid)
 
 
+def _pick_home_banner_photo(settings: Settings, user_id: int) -> object | None:
+    if settings.banner_urls:
+        _, chosen = _next_banner_candidate(list(settings.banner_urls), user_id)
+        return str(chosen)
+    if settings.banner_url:
+        return settings.banner_url
+    local_banners = list_local_banner_paths()
+    if local_banners:
+        _, first_path = _next_banner_candidate(local_banners, user_id)
+        return FSInputFile(str(first_path.resolve()))
+    return None
+
+
 @router.callback_query(F.data == "menu:home")
 async def cb_home(
     callback: CallbackQuery,
@@ -264,19 +309,42 @@ async def cb_home(
         movie_group=ident["movie_group"],
         update_channel=ident["update_channel"],
     )
-    if callback.message and getattr(callback.message, "photo", None):
-        try:
-            await callback.message.edit_caption(caption=caption, reply_markup=kb)
-            await callback.answer()
-            return
-        except TelegramAPIError as exc:
-            if "message is not modified" in str(exc).lower():
-                await callback.answer()
-                return
-            logger.debug("edit_caption on /start banner failed (%s); sending fresh banner.", exc)
     if callback.message:
         uid = callback.from_user.id if callback.from_user else 0
-        await _send_start_banner(callback.message, caption=caption, reply_markup=kb, settings=settings, user_id=uid)
+        if getattr(callback.message, "photo", None):
+            try:
+                await render_screen(
+                    callback,
+                    text=caption,
+                    reply_markup=kb,
+                    photo=None,
+                    preserve_media=True,
+                )
+                await callback.answer()
+                return
+            except TelegramAPIError as exc:
+                if "message is not modified" in str(exc).lower():
+                    await callback.answer()
+                    return
+                logger.debug("edit_caption on /start banner failed (%s); falling back to banner swap.", exc)
+        photo = _pick_home_banner_photo(settings, uid)
+        try:
+            await render_screen(
+                callback,
+                text=caption,
+                reply_markup=kb,
+                photo=photo,
+                preserve_media=True,
+            )
+        except Exception as exc:
+            logger.warning("Home banner render failed (%s); falling back to text.", type(exc).__name__)
+            await render_screen(
+                callback,
+                text=caption,
+                reply_markup=kb,
+                photo=None,
+                preserve_media=True,
+            )
     await callback.answer()
 
 
@@ -464,14 +532,14 @@ async def cb_verify_force_sub(
 
 
 async def _send_developer_profile(
-    target_message: Message,
+    target_event: CallbackQuery | Message,
     settings: Settings,
     repos: DatabaseRepositories,
     t: Translator,
     *,
     back_callback: str = "menu:info",
 ) -> None:
-    """Send Original Creator Developer photo card (URL -> bundled assets -> text fallback)."""
+    """Render Original Creator Developer photo card in-place (URL -> local asset -> text fallback)."""
     profile = await repos.get_setting("bot_profile", {}) or {}
     ident = resolve_operator_identity(settings, profile)
     creator_link = f'<a href="{escape_html(ident["creator_url"])}">@{escape_html(ident["creator_handle"])}</a>'
@@ -489,43 +557,39 @@ async def _send_developer_profile(
         back_callback=back_callback,
     )
 
+    photo_candidates: list[object] = []
     if settings.developer_photo_url:
+        photo_candidates.append(settings.developer_photo_url)
+    dev_path = resolve_developer_photo_path()
+    if dev_path is not None:
+        photo_candidates.append(FSInputFile(str(dev_path.resolve())))
+    else:
+        logger.warning("Local developer photo missing; falling back to text.")
+
+    for candidate in photo_candidates:
         try:
-            await target_message.answer_photo(
-                photo=settings.developer_photo_url,
-                caption=caption,
+            await render_screen(
+                target_event,
+                text=caption,
                 reply_markup=kb,
+                photo=candidate,
+                preserve_media=True,
             )
             return
         except Exception as exc:
             logger.warning(
-                "DEVELOPER_PHOTO_URL failed (%s: %s); trying local developer photo fallback.",
+                "Developer photo candidate failed (%s: %s); trying next fallback.",
                 type(exc).__name__,
                 exc,
-                exc_info=True,
             )
 
-    dev_path = resolve_developer_photo_path()
-    if dev_path is not None:
-        try:
-            await target_message.answer_photo(
-                photo=FSInputFile(str(dev_path.resolve())),
-                caption=caption,
-                reply_markup=kb,
-            )
-            return
-        except Exception as exc:
-            logger.error(
-                "Local developer photo failed (%s: %s) at path=%s; falling back to text.",
-                type(exc).__name__,
-                exc,
-                dev_path,
-                exc_info=True,
-            )
-    else:
-        logger.warning("Local developer photo missing; falling back to text.")
-
-    await target_message.answer(caption, reply_markup=kb, link_preview_options=_NO_PREVIEW)
+    await render_screen(
+        target_event,
+        text=caption,
+        reply_markup=kb,
+        photo=None,
+        preserve_media=True,
+    )
 
 
 @router.message(Command("developer"))
@@ -545,9 +609,8 @@ async def cb_developer_from_menu(
     repos: DatabaseRepositories,
     t: Translator,
 ) -> None:
+    await _send_developer_profile(callback, settings, repos, t, back_callback="menu:info")
     await callback.answer()
-    if callback.message:
-        await _send_developer_profile(callback.message, settings, repos, t, back_callback="menu:info")
 
 
 @router.callback_query(F.data == "info:developer:file")
@@ -557,9 +620,8 @@ async def cb_developer_from_file(
     repos: DatabaseRepositories,
     t: Translator,
 ) -> None:
+    await _send_developer_profile(callback, settings, repos, t, back_callback="info:creator")
     await callback.answer()
-    if callback.message:
-        await _send_developer_profile(callback.message, settings, repos, t, back_callback="info:creator")
 
 
 @router.callback_query(F.data == "noop")

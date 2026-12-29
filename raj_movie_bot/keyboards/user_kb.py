@@ -515,6 +515,31 @@ def back_home_keyboard(t: Translator) -> InlineKeyboardMarkup:
         inline_keyboard=[[InlineKeyboardButton(text="⬅️ Back to Menu", callback_data="menu:home", style=STYLE_BLUE)]]
     )
 
+
+def request_admin_keyboard(query_token: str, *, suggestion: str | None = None) -> InlineKeyboardMarkup:
+    """Keyboard shown when a movie search returns 0 DB hits (callback_data strictly <= 64 bytes)."""
+    rows: list[list[InlineKeyboardButton]] = [
+        [
+            InlineKeyboardButton(
+                text="📩 Request Admin",
+                callback_data=build_callback_data("reqadm", query_token),
+                style=STYLE_GREEN,
+            )
+        ]
+    ]
+    if suggestion:
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text=f"✨ {suggestion[:38]}",
+                    callback_data=build_callback_data("sugg", query_token),
+                    style=STYLE_BLUE,
+                )
+            ]
+        )
+    rows.append([InlineKeyboardButton(text="⬅️ Back to Menu", callback_data="menu:home", style=STYLE_BLUE)])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
 # ---------------------------------------------------------------------------
 # End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
 # [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.

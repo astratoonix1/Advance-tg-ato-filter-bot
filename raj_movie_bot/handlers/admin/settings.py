@@ -8,25 +8,31 @@
 
 from __future__ import annotations
 
-from aiogram import F, Router
+from aiogram import Bot, F, Router
 from aiogram.filters import Command
 from aiogram.types import CallbackQuery, Message
 
 from database.repositories import DatabaseRepositories
 from keyboards.admin_kb import admin_settings_keyboard
+from utils.log_channel import LogChannelService
+from utils.pagination import parse_callback_data
 from utils.security import escape_html, sanitize_text_input
-from utils.telegram_ui import safe_edit_or_send
+from utils.ui import render_screen
 
 router = Router(name="admin_settings")
 
 
 async def _render_settings(repos: DatabaseRepositories) -> tuple[str, object]:
     flags = await repos.get_setting("runtime_flags", {}) or {}
+    tmdb_banner_on = bool(flags.get("tmdb_banner_enabled", True))
+    autopost_on = bool(flags.get("update_channel_autopost", True))
     text = (
         "<b>⚙️ Runtime Settings</b>\n\n"
         f"• Maintenance Mode: <b>{'ON' if flags.get('maintenance_mode') else 'OFF'}</b>\n"
         f"• Force-Subscribe: <b>{'ON' if flags.get('force_sub_enabled') else 'OFF'}</b>\n"
         f"• Fuzzy Search: <b>{'ON' if flags.get('fuzzy_search_enabled', True) else 'OFF'}</b>\n"
+        f"• TMDB Search Banner: <b>{'ON' if tmdb_banner_on else 'OFF'}</b>\n"
+        f"• Update Channel Autopost: <b>{'ON' if autopost_on else 'OFF'}</b>\n"
         f"• Free Daily Limit: <b>{flags.get('free_daily_search_limit', 20)}</b>\n"
         f"• Premium Daily Limit: <b>{flags.get('premium_daily_search_limit', 250)}</b>\n"
         f"• Results Per Page: <b>{flags.get('results_per_page', 8)}</b>\n\n"
@@ -38,6 +44,8 @@ async def _render_settings(repos: DatabaseRepositories) -> tuple[str, object]:
         maintenance_mode=bool(flags.get("maintenance_mode", False)),
         force_sub_enabled=bool(flags.get("force_sub_enabled", False)),
         fuzzy_enabled=bool(flags.get("fuzzy_search_enabled", True)),
+        tmdb_banner_enabled=tmdb_banner_on,
+        update_channel_autopost=autopost_on,
     )
     return text, kb
 
@@ -45,17 +53,24 @@ async def _render_settings(repos: DatabaseRepositories) -> tuple[str, object]:
 @router.callback_query(F.data == "admin:settings")
 async def cb_settings(callback: CallbackQuery, repos: DatabaseRepositories) -> None:
     text, kb = await _render_settings(repos)
-    await safe_edit_or_send(callback, text, reply_markup=kb)
+    await render_screen(callback, text=text, reply_markup=kb, photo=None, preserve_media=True)
     await callback.answer()
 
 
 @router.callback_query(F.data.startswith("admin:toggle:"))
-async def cb_toggle_flag(callback: CallbackQuery, repos: DatabaseRepositories) -> None:
+async def cb_toggle_flag(
+    callback: CallbackQuery,
+    bot: Bot,
+    repos: DatabaseRepositories,
+    log_channel: LogChannelService | None = None,
+) -> None:
     flag = (callback.data or "").split("admin:toggle:", 1)[1]
     allowed_defaults = {
         "maintenance_mode": False,
         "force_sub_enabled": False,
         "fuzzy_search_enabled": True,
+        "tmdb_banner_enabled": True,
+        "update_channel_autopost": True,
     }
     if flag not in allowed_defaults:
         await callback.answer("Unknown setting.", show_alert=True)
@@ -68,9 +83,50 @@ async def cb_toggle_flag(callback: CallbackQuery, repos: DatabaseRepositories) -
         f"Admin {callback.from_user.id} set {flag}={new_val}.",
         actor_id=callback.from_user.id,
     )
+    if log_channel and log_channel.enabled:
+        await log_channel.log_event(
+            bot,
+            "⚙️ Setting Updated",
+            setting=flag,
+            value="ON" if new_val else "OFF",
+            admin_id=callback.from_user.id,
+        )
     text, kb = await _render_settings(repos)
-    await safe_edit_or_send(callback, text, reply_markup=kb)
+    await render_screen(callback, text=text, reply_markup=kb, photo=None, preserve_media=True)
     await callback.answer(f"{flag}: {'ON' if new_val else 'OFF'}")
+
+
+@router.callback_query(F.data.startswith("reqst:"))
+async def cb_review_movie_request(
+    callback: CallbackQuery,
+    repos: DatabaseRepositories,
+) -> None:
+    """Admin action on LOG_CHANNEL_ID movie request alerts (Uploaded / Dismiss)."""
+    parts = parse_callback_data(callback.data, "reqst")
+    if not parts or len(parts) < 2:
+        await callback.answer()
+        return
+    action, request_id = parts[0], parts[1]
+    status = "uploaded" if action == "up" else "dismissed"
+    updated = await repos.update_movie_request_status(
+        request_id,
+        status=status,
+        reviewed_by=callback.from_user.id,
+    )
+    if not updated:
+        await callback.answer("Request not found.", show_alert=True)
+        return
+    query = str(updated.get("query") or "Movie")
+    badge = "✅ MARKED UPLOADED" if status == "uploaded" else "❌ DISMISSED"
+    text = (
+        f"📩 <b>Movie Request — {badge}</b>\n\n"
+        f"• <b>Request ID:</b> <code>{escape_html(request_id)}</code>\n"
+        f"• <b>Movie / Query:</b> <b>{escape_html(query)}</b>\n"
+        f"• <b>User ID:</b> <code>{int(updated.get('user_id') or 0)}</code>\n"
+        f"• <b>Reviewed By:</b> <code>{callback.from_user.id}</code>"
+    )
+    await render_screen(callback, text=text, reply_markup=None, photo=None, preserve_media=True)
+    await callback.answer(badge)
 
 
 @router.message(Command("maintenance"))

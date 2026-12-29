@@ -29,6 +29,7 @@ from utils.log_channel import LogChannelService
 from utils.pagination import parse_callback_data
 from utils.security import escape_html
 from utils.telegram_ui import safe_edit_or_send
+from utils.ui import render_screen
 
 logger = logging.getLogger(__name__)
 router = Router(name="user_payments")
@@ -103,20 +104,22 @@ def _build_payment_caption(
 
 
 async def _send_payment_qr_card(
-    target_message: Message,
+    target_event: CallbackQuery | Message,
     *,
     caption: str,
     reply_markup: object,
     payment_qr_url: str,
 ) -> None:
-    """Send payment QR photo if configured and valid; otherwise log and fall back to text."""
+    """Render payment QR photo in-place if configured; otherwise fall back silently to text."""
     kind, source = _resolve_qr_source(payment_qr_url)
     if kind in ("url", "file", "file_id") and source is not None:
         try:
-            await target_message.answer_photo(
-                photo=source,
-                caption=caption,
+            await render_screen(
+                target_event,
+                text=caption[:1020],
                 reply_markup=reply_markup,
+                photo=source,
+                preserve_media=True,
             )
             return
         except Exception as exc:
@@ -125,7 +128,6 @@ async def _send_payment_qr_card(
                 type(exc).__name__,
                 exc,
                 payment_qr_url,
-                exc_info=True,
             )
     elif kind == "missing_local":
         logger.warning(
@@ -133,7 +135,13 @@ async def _send_payment_qr_card(
             source,
         )
 
-    await target_message.answer(caption, reply_markup=reply_markup, link_preview_options=_NO_PREVIEW)
+    await render_screen(
+        target_event,
+        text=caption,
+        reply_markup=reply_markup,
+        photo=None,
+        preserve_media=True,
+    )
 
 
 async def _render_plans(
@@ -221,14 +229,13 @@ async def cb_select_plan(
         instructions=instructions,
     )
     kb = payment_qr_keyboard(str(plan["plan_id"]))
+    await _send_payment_qr_card(
+        callback,
+        caption=caption,
+        reply_markup=kb,
+        payment_qr_url=settings.payment_qr_url,
+    )
     await callback.answer()
-    if callback.message:
-        await _send_payment_qr_card(
-            callback.message,
-            caption=caption,
-            reply_markup=kb,
-            payment_qr_url=settings.payment_qr_url,
-        )
 
 
 @router.callback_query(F.data.startswith("payproof:"))

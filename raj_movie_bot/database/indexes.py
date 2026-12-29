@@ -4,7 +4,7 @@
 #                             Keep original copyright & creator credit intact.
 # ---------------------------------------------------------------------------
 
-"""Idempotent MongoDB index creation across all 14 collections."""
+"""Idempotent MongoDB index creation across all 16 collections."""
 
 from __future__ import annotations
 
@@ -110,6 +110,15 @@ async def ensure_indexes(db: AsyncIOMotorDatabase) -> None:
         Collections.PENDING_DELETES: [
             IndexModel([("delete_at", ASCENDING)], name="idx_pending_delete_at"),
             IndexModel([("chat_id", ASCENDING), ("message_id", ASCENDING)], unique=True, name="uniq_pending_delete_msg"),
+        ],
+        Collections.MOVIE_REQUESTS: [
+            IndexModel([("request_id", ASCENDING)], unique=True, name="uniq_movie_request_id"),
+            IndexModel([("user_id", ASCENDING), ("normalized_query", ASCENDING), ("created_at", DESCENDING)], name="idx_mreq_user_query_time"),
+            IndexModel([("status", ASCENDING), ("created_at", DESCENDING)], name="idx_mreq_status_time"),
+        ],
+        Collections.UPDATE_CHANNEL_POSTS: [
+            IndexModel([("query_token", ASCENDING)], unique=True, name="uniq_update_post_token"),
+            IndexModel([("normalized_title", ASCENDING), ("posted_at", DESCENDING)], name="idx_update_post_title_time"),
         ],
     }
 

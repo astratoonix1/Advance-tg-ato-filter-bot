@@ -51,11 +51,24 @@ def admin_dashboard_keyboard(*, is_owner: bool = False) -> InlineKeyboardMarkup:
 
 
 def admin_settings_keyboard(
-    *, maintenance_mode: bool, force_sub_enabled: bool, fuzzy_enabled: bool
+    *,
+    maintenance_mode: bool,
+    force_sub_enabled: bool,
+    fuzzy_enabled: bool,
+    tmdb_banner_enabled: bool = True,
+    update_channel_autopost: bool = True,
 ) -> InlineKeyboardMarkup:
     maint_label = "Maintenance: ON" if maintenance_mode else "Maintenance: OFF"
     fsub_label = "Force-Sub: ON" if force_sub_enabled else "Force-Sub: OFF"
     fuzzy_label = "Fuzzy Search: ON" if fuzzy_enabled else "Fuzzy Search: OFF"
+    tmdb_banner_label = (
+        "🎬 TMDB Search Banner: ON" if tmdb_banner_enabled else "🎬 TMDB Search Banner: OFF"
+    )
+    autopost_label = (
+        "📢 Update Channel Autopost: ON"
+        if update_channel_autopost
+        else "📢 Update Channel Autopost: OFF"
+    )
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
@@ -77,6 +90,20 @@ def admin_settings_keyboard(
                     text=fuzzy_label,
                     callback_data="admin:toggle:fuzzy_search_enabled",
                     style=STYLE_GREEN if fuzzy_enabled else STYLE_RED,
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text=tmdb_banner_label,
+                    callback_data="admin:toggle:tmdb_banner_enabled",
+                    style=STYLE_GREEN if tmdb_banner_enabled else STYLE_RED,
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text=autopost_label,
+                    callback_data="admin:toggle:update_channel_autopost",
+                    style=STYLE_GREEN if update_channel_autopost else STYLE_RED,
                 )
             ],
             [
@@ -372,6 +399,26 @@ def confirm_action_keyboard(confirm_cb: str, cancel_cb: str = "admin:dash") -> I
             [
                 InlineKeyboardButton(text="Confirm", callback_data=confirm_cb, style=STYLE_GREEN),
                 InlineKeyboardButton(text="Cancel", callback_data=cancel_cb, style=STYLE_RED),
+            ]
+        ]
+    )
+
+
+def movie_request_admin_keyboard(request_id: str) -> InlineKeyboardMarkup:
+    """Admin action buttons on LOG_CHANNEL_ID movie request alerts."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="✅ Uploaded",
+                    callback_data=build_callback_data("reqst", "up", request_id),
+                    style=STYLE_GREEN,
+                ),
+                InlineKeyboardButton(
+                    text="❌ Dismiss",
+                    callback_data=build_callback_data("reqst", "no", request_id),
+                    style=STYLE_RED,
+                ),
             ]
         ]
     )

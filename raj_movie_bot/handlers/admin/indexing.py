@@ -19,6 +19,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message, MessageOriginChannel
 
 from config import Settings
+from database.collections import Collections
 from database.repositories import DatabaseRepositories
 from filters.content import SupportedMediaFilter
 from indexing.worker import IndexingWorker
@@ -27,6 +28,8 @@ from keyboards.admin_kb import (
     forward_index_confirm_keyboard,
     indexing_cancel_keyboard,
 )
+from services.update_channel import publish_new_upload_to_update_channel
+from tmdb.client import TMDBClient
 from utils.log_channel import LogChannelService
 from utils.pagination import parse_callback_data
 from utils.security import escape_html, validate_telegram_id
@@ -131,18 +134,37 @@ async def _launch_indexing_job(
 @channel_router.channel_post(SupportedMediaFilter())
 async def handle_authorized_channel_post(
     message: Message,
+    bot: Bot,
     settings: Settings,
     repos: DatabaseRepositories,
     indexer: IndexingWorker,
+    tmdb: TMDBClient,
 ) -> None:
-    """Auto-index new media posted in DB_CHANNEL_IDS (env) or MongoDB source channels."""
+    """Auto-index new media posted in DB_CHANNEL_IDS (env) or MongoDB source channels.
+
+    Triggers Update Channel auto-post ONLY for newly inserted real-time uploads
+    (never for bulk /index or /reindex backfills).
+    """
     flags = await repos.get_setting("runtime_flags", {}) or {}
     if not flags.get("auto_index_enabled", True):
         return
     allowed_ids = await repos.get_active_db_channel_ids(settings.db_channel_ids)
     if message.chat.id not in allowed_ids:
         return
-    await indexer.index_message(message)
+    inserted, _reason = await indexer.index_message(message)
+    if inserted and settings.update_channel_id:
+        file_doc = await repos.db[Collections.FILES].find_one(
+            {"channel_id": message.chat.id, "message_id": message.message_id}
+        )
+        if file_doc:
+            await publish_new_upload_to_update_channel(
+                bot,
+                settings=settings,
+                repos=repos,
+                tmdb=tmdb,
+                file_doc=file_doc,
+                source_message=message,
+            )
 
 
 @router.message(_is_forwarded_channel_post)

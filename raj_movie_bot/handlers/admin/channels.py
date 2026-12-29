@@ -37,7 +37,15 @@ async def _format_channels(repos: DatabaseRepositories, settings: Settings) -> s
         lines.append("")
 
     if settings.log_channel_id:
-        lines.append(f"<b>LOG_CHANNEL_ID:</b> <code>{settings.log_channel_id}</code> (logs only)\n")
+        lines.append(f"<b>LOG_CHANNEL_ID:</b> <code>{settings.log_channel_id}</code> (logs &amp; requests)\n")
+
+    if settings.update_channel_id:
+        flags = await repos.get_setting("runtime_flags", {}) or {}
+        auto_state = "ON" if flags.get("update_channel_autopost", True) else "OFF"
+        lines.append(
+            f"<b>UPDATE_CHANNEL_ID:</b> <code>{escape_html(settings.update_channel_id)}</code> "
+            f"(auto-post {auto_state})\n"
+        )
 
     if not channels:
         lines.append(

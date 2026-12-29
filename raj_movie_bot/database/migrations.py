@@ -92,6 +92,8 @@ async def _migration_001_seed_settings_and_plans(
             "results_per_page": settings.results_per_page,
             "fuzzy_search_enabled": True,
             "auto_index_enabled": True,
+            "tmdb_banner_enabled": True,
+            "update_channel_autopost": True,
         },
         "payment_config": {
             "upi_id": settings.payment_upi_id,
@@ -203,10 +205,42 @@ async def _migration_003_update_inr_plans_and_pending_deletes(
         )
 
 
+async def _migration_004_requests_and_autopost(
+    db: AsyncIOMotorDatabase, _settings: Settings
+) -> None:
+    """Backfill tmdb_banner_enabled / update_channel_autopost flags and ensure new indexes."""
+    from pymongo import ASCENDING, DESCENDING, IndexModel
+
+    now = utc_now()
+    await db[Collections.BOT_SETTINGS].update_one(
+        {"key": "runtime_flags", "value.tmdb_banner_enabled": {"$exists": False}},
+        {"$set": {"value.tmdb_banner_enabled": True, "updated_at": now}},
+    )
+    await db[Collections.BOT_SETTINGS].update_one(
+        {"key": "runtime_flags", "value.update_channel_autopost": {"$exists": False}},
+        {"$set": {"value.update_channel_autopost": True, "updated_at": now}},
+    )
+
+    await db[Collections.MOVIE_REQUESTS].create_indexes(
+        [
+            IndexModel([("request_id", ASCENDING)], unique=True, name="uniq_movie_request_id"),
+            IndexModel([("user_id", ASCENDING), ("normalized_query", ASCENDING), ("created_at", DESCENDING)], name="idx_mreq_user_query_time"),
+            IndexModel([("status", ASCENDING), ("created_at", DESCENDING)], name="idx_mreq_status_time"),
+        ]
+    )
+    await db[Collections.UPDATE_CHANNEL_POSTS].create_indexes(
+        [
+            IndexModel([("query_token", ASCENDING)], unique=True, name="uniq_update_post_token"),
+            IndexModel([("normalized_title", ASCENDING), ("posted_at", DESCENDING)], name="idx_update_post_title_time"),
+        ]
+    )
+
+
 MIGRATIONS: list[tuple[int, str, MigrationFn]] = [
     (1, "seed_settings_and_plans", _migration_001_seed_settings_and_plans),
     (2, "normalize_file_fields", _migration_002_normalize_file_fields),
     (3, "update_inr_plans_and_pending_deletes", _migration_003_update_inr_plans_and_pending_deletes),
+    (4, "requests_and_autopost", _migration_004_requests_and_autopost),
 ]
 
 
