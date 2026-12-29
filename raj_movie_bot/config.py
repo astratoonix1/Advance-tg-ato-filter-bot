@@ -50,6 +50,15 @@ def _parse_int_tuple(raw: str) -> Tuple[int, ...]:
     return tuple(dict.fromkeys(items))
 
 
+def _parse_str_tuple(raw: str) -> Tuple[str, ...]:
+    items: list[str] = []
+    for part in (raw or "").split(","):
+        token = part.strip()
+        if token:
+            items.append(token)
+    return tuple(dict.fromkeys(items))
+
+
 def _parse_bool(raw: str | None, default: bool = False) -> bool:
     if raw is None:
         return default
@@ -98,6 +107,7 @@ class Settings:
     bot_name: str = "Advance Auto-Filter Movie Bot"
     bot_version: str = "3.1.0"
     banner_url: str = ""
+    banner_urls: Tuple[str, ...] = field(default_factory=tuple)
     developer_photo_url: str = ""
     developer_credit: str = DEVELOPER_CREDIT
     developer_username: str = f"@{DEVELOPER_HANDLE}"
@@ -129,7 +139,7 @@ class Settings:
     tmdb_timeout_seconds: float = 12.0
     tmdb_cache_ttl_seconds: int = 3600
 
-    # Search & Limits
+    # Search, Delivery & Limits
     free_daily_search_limit: int = 20
     premium_daily_search_limit: int = 250
     results_per_page: int = 8
@@ -138,8 +148,12 @@ class Settings:
     history_limit_premium: int = 100
     rate_limit_messages: int = 8
     rate_limit_window_seconds: int = 10
+    auto_delete_minutes: int = 10
 
     # Payments (Manual Verification Only)
+    payment_qr_url: str = ""
+    upi_id: str = ""
+    payment_note: str = ""
     payment_upi_id: str = ""
     payment_instructions: str = (
         "Send payment using the authorized payment method, then submit your "
@@ -176,6 +190,8 @@ class Settings:
             raise ValueError(f"Unsupported DEFAULT_LANGUAGE: {self.default_language!r}")
         if self.results_per_page < 1 or self.results_per_page > 20:
             raise ValueError("RESULTS_PER_PAGE must be between 1 and 20.")
+        if self.auto_delete_minutes < 0:
+            raise ValueError("AUTO_DELETE_MINUTES must be >= 0.")
 
     def redacted_summary(self) -> dict[str, str | int | bool]:
         """Return safe non-secret diagnostics for logs and restricted admin views."""
@@ -188,6 +204,9 @@ class Settings:
             "tmdb_configured": bool(self.tmdb_api_key),
             "default_language": self.default_language,
             "results_per_page": self.results_per_page,
+            "auto_delete_minutes": self.auto_delete_minutes,
+            "banner_urls_count": len(self.banner_urls),
+            "payment_qr_configured": bool(self.payment_qr_url),
             "free_daily_search_limit": self.free_daily_search_limit,
             "premium_daily_search_limit": self.premium_daily_search_limit,
             "hosting_provider": self.hosting_provider,
@@ -206,6 +225,7 @@ def load_settings(env_file: Path | None = None, *, validate: bool = True) -> Set
     admin_ids = _parse_int_tuple(os.getenv("ADMIN_IDS", ""))
     force_sub = _parse_int_tuple(os.getenv("FORCE_SUB_CHANNELS", ""))
     db_channels = _parse_int_tuple(os.getenv("DB_CHANNEL_IDS", ""))
+    resolved_upi = (os.getenv("UPI_ID") or os.getenv("PAYMENT_UPI_ID") or "").strip()
 
     settings = Settings(
         bot_token=os.getenv("BOT_TOKEN", "").strip(),
@@ -216,6 +236,7 @@ def load_settings(env_file: Path | None = None, *, validate: bool = True) -> Set
         bot_name=os.getenv("BOT_NAME", "Advance Auto-Filter Movie Bot").strip() or "Advance Auto-Filter Movie Bot",
         bot_version=os.getenv("BOT_VERSION", "3.1.0").strip() or "3.1.0",
         banner_url=os.getenv("BANNER_URL", "").strip(),
+        banner_urls=_parse_str_tuple(os.getenv("BANNER_URLS", "")),
         developer_photo_url=os.getenv("DEVELOPER_PHOTO_URL", "").strip(),
         developer_credit=os.getenv("DEVELOPER_CREDIT", DEVELOPER_CREDIT).strip() or DEVELOPER_CREDIT,
         movie_group=os.getenv("MOVIE_GROUP", "").strip(),
@@ -244,7 +265,11 @@ def load_settings(env_file: Path | None = None, *, validate: bool = True) -> Set
         history_limit_premium=_parse_int(os.getenv("HISTORY_LIMIT_PREMIUM"), 100, min_value=1, name="HISTORY_LIMIT_PREMIUM"),
         rate_limit_messages=_parse_int(os.getenv("RATE_LIMIT_MESSAGES"), 8, min_value=1, name="RATE_LIMIT_MESSAGES"),
         rate_limit_window_seconds=_parse_int(os.getenv("RATE_LIMIT_WINDOW_SECONDS"), 10, min_value=1, name="RATE_LIMIT_WINDOW_SECONDS"),
-        payment_upi_id=os.getenv("PAYMENT_UPI_ID", "").strip(),
+        auto_delete_minutes=_parse_int(os.getenv("AUTO_DELETE_MINUTES"), 10, min_value=0, name="AUTO_DELETE_MINUTES"),
+        payment_qr_url=os.getenv("PAYMENT_QR_URL", "").strip(),
+        upi_id=resolved_upi,
+        payment_note=os.getenv("PAYMENT_NOTE", "").strip(),
+        payment_upi_id=resolved_upi,
         payment_instructions=os.getenv(
             "PAYMENT_INSTRUCTIONS",
             "Send payment via the authorized method and submit your transaction reference for manual admin review.",

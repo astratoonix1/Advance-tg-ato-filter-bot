@@ -14,6 +14,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from keyboards.styles import STYLE_BLUE, STYLE_GREEN, STYLE_RED
 from localization.manager import SUPPORTED_LANGUAGES
+from payments.plans import plan_button_label
 from utils.pagination import PageResult, build_callback_data
 from utils.security import normalize_tg_link
 
@@ -295,6 +296,17 @@ def discovery_pagination_keyboard(
                     )
                 ]
             )
+        elif category == "available" and item.get("_id"):
+            movie_id = str(item["_id"])[:24]
+            rows.append(
+                [
+                    InlineKeyboardButton(
+                        text=f"🎬 {title}",
+                        callback_data=build_callback_data("dbmv", movie_id),
+                        style=STYLE_BLUE,
+                    )
+                ]
+            )
         elif item.get("fingerprint"):
             fp = str(item["fingerprint"])[:24]
             rows.append(
@@ -368,18 +380,99 @@ def language_keyboard(current_lang: str, t: Translator) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
+def movie_poster_keyboard(
+    *,
+    file_count: int,
+    tmdb_id: int = 0,
+    movie_token: str = "",
+    back_callback: str = "disc:available:1",
+) -> InlineKeyboardMarkup:
+    """Poster action keyboard showing prominent 📥 Get File when indexed files exist."""
+    rows: list[list[InlineKeyboardButton]] = []
+    if file_count > 0:
+        target_cb = (
+            build_callback_data("getfile", int(tmdb_id))
+            if tmdb_id
+            else build_callback_data("getfile", "k", movie_token)
+        )
+        rows.append([InlineKeyboardButton(text="📥 Get File", callback_data=target_cb, style=STYLE_GREEN)])
+    else:
+        req_cb = (
+            build_callback_data("reqmv", int(tmdb_id))
+            if tmdb_id
+            else build_callback_data("reqmv", "k", movie_token)
+        )
+        rows.append([InlineKeyboardButton(text="📩 Request Movie", callback_data=req_cb, style=STYLE_BLUE)])
+    rows.append(
+        [
+            InlineKeyboardButton(text="⬅️ Back", callback_data=back_callback, style=STYLE_BLUE),
+            InlineKeyboardButton(text="✖️ Close", callback_data="msg:close", style=STYLE_RED),
+        ]
+    )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def file_selector_keyboard(
+    page_result: PageResult[dict[str, Any]],
+    *,
+    selector_token: str,
+    back_callback: str,
+    t: Translator,
+) -> InlineKeyboardMarkup:
+    """Paginated quality/file selector keyboard when a movie has multiple indexed files."""
+    rows: list[list[InlineKeyboardButton]] = []
+    for item in page_result.items:
+        title = str(item.get("title") or item.get("file_name") or "Movie")[:28]
+        quality = str(item.get("quality") or "Unknown")
+        size_mb = int(item.get("file_size") or 0) / (1024 * 1024)
+        label = f"{title} · {quality} · {size_mb:.0f}MB" if size_mb >= 1 else f"{title} · {quality}"
+        fp = str(item.get("fingerprint", ""))[:24]
+        item_style = STYLE_GREEN if quality in ("1080p", "2160p") else STYLE_BLUE
+        rows.append(
+            [InlineKeyboardButton(text=label[:60], callback_data=build_callback_data("file", fp), style=item_style)]
+        )
+
+    if page_result.total_pages > 1:
+        nav: list[InlineKeyboardButton] = []
+        if page_result.has_prev:
+            nav.append(
+                InlineKeyboardButton(
+                    text=t("btn_prev"),
+                    callback_data=build_callback_data("getpg", selector_token, page_result.page - 1),
+                    style=STYLE_BLUE,
+                )
+            )
+        nav.append(
+            InlineKeyboardButton(text=f"{page_result.page}/{page_result.total_pages}", callback_data="noop", style=STYLE_BLUE)
+        )
+        if page_result.has_next:
+            nav.append(
+                InlineKeyboardButton(
+                    text=t("btn_next"),
+                    callback_data=build_callback_data("getpg", selector_token, page_result.page + 1),
+                    style=STYLE_BLUE,
+                )
+            )
+        rows.append(nav)
+
+    rows.append(
+        [
+            InlineKeyboardButton(text="⬅️ Back", callback_data=back_callback, style=STYLE_BLUE),
+            InlineKeyboardButton(text="✖️ Close", callback_data="msg:close", style=STYLE_RED),
+        ]
+    )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
 def plans_keyboard(plans: Sequence[dict[str, Any]], t: Translator) -> InlineKeyboardMarkup:
+    del t
     rows: list[list[InlineKeyboardButton]] = []
     for plan in plans:
         pid = str(plan["plan_id"])
-        name = str(plan["name"])
-        price = int(plan["price"])
-        cur = str(plan.get("currency", "INR"))
-        days = int(plan["duration_days"])
         rows.append(
             [
                 InlineKeyboardButton(
-                    text=f"{name} · {days}d · {cur} {price}",
+                    text=plan_button_label(plan),
                     callback_data=build_callback_data("plan", pid),
                     style=STYLE_GREEN,
                 )
@@ -387,6 +480,25 @@ def plans_keyboard(plans: Sequence[dict[str, Any]], t: Translator) -> InlineKeyb
         )
     rows.append([InlineKeyboardButton(text="⬅️ Back to Menu", callback_data="menu:home", style=STYLE_BLUE)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def payment_qr_keyboard(plan_id: str) -> InlineKeyboardMarkup:
+    """Action keyboard under the INR payment QR code card."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="✅ I've Paid — Submit Proof",
+                    callback_data=build_callback_data("payproof", plan_id),
+                    style=STYLE_GREEN,
+                )
+            ],
+            [
+                InlineKeyboardButton(text="⬅️ Back to Plans", callback_data="menu:premium", style=STYLE_BLUE),
+                InlineKeyboardButton(text="✖️ Close", callback_data="msg:close", style=STYLE_RED),
+            ],
+        ]
+    )
 
 
 def history_keyboard(t: Translator, *, has_items: bool) -> InlineKeyboardMarkup:

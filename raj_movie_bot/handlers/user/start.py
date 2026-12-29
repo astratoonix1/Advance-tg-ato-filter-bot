@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from typing import Callable
 
 from aiogram import Bot, F, Router
@@ -18,8 +19,9 @@ from aiogram.types import CallbackQuery, FSInputFile, LinkPreviewOptions, Messag
 
 from branding import (
     BANNER_PHOTO_PATH,
-    banner_photo_exists,
+    list_local_banner_paths,
     resolve_developer_photo_path,
+    select_rotating_banner,
 )
 from config import Settings
 from core.remote_guard import resolve_operator_identity
@@ -32,6 +34,7 @@ from keyboards.user_kb import (
     main_menu_keyboard,
     top_searches_keyboard,
 )
+from services.file_delivery import deliver_indexed_file
 from services.force_sub import ForceSubscribeService
 from utils.security import escape_html
 from utils.telegram_ui import is_media_message, safe_edit_or_send
@@ -42,6 +45,8 @@ router = Router(name="user_start")
 Translator = Callable[..., str]
 
 _NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
+_LAST_BANNER_INDEX_BY_USER: dict[int, int] = {}
+_MAX_ROTATION_TRACK = 5000
 
 _ADMIN_HELP_SECTION = (
     "\n\n<b>Admin Commands</b>\n"
@@ -92,14 +97,51 @@ async def _render_start_caption(
     return caption, ident
 
 
+def _remember_banner_index(user_id: int, index: int) -> None:
+    if len(_LAST_BANNER_INDEX_BY_USER) >= _MAX_ROTATION_TRACK:
+        _LAST_BANNER_INDEX_BY_USER.clear()
+    _LAST_BANNER_INDEX_BY_USER[int(user_id)] = int(index)
+
+
+def _next_banner_candidate(candidates: list[object], user_id: int) -> tuple[int, object]:
+    last_idx = _LAST_BANNER_INDEX_BY_USER.get(int(user_id))
+    chosen_idx, chosen = select_rotating_banner(candidates, last_idx)
+    _remember_banner_index(user_id, chosen_idx)
+    return chosen_idx, chosen
+
+
 async def _send_start_banner(
     target_message: Message,
     *,
     caption: str,
     reply_markup: object,
     settings: Settings,
+    user_id: int = 0,
 ) -> None:
-    """Send welcome banner via BANNER_URL -> local assets/banner.jpg -> text fallback (no preview)."""
+    """Send rotating banner: BANNER_URLS -> BANNER_URL -> 5 local banners -> text fallback."""
+    # 1. Rotating remote URLs / file_ids (BANNER_URLS)
+    if settings.banner_urls:
+        url_pool = list(settings.banner_urls)
+        start_idx, first_url = _next_banner_candidate(url_pool, user_id)
+        try_order = [first_url] + [u for idx, u in enumerate(url_pool) if idx != start_idx]
+        for candidate in try_order:
+            try:
+                await target_message.answer_photo(
+                    photo=str(candidate),
+                    caption=caption,
+                    reply_markup=reply_markup,
+                )
+                return
+            except Exception as exc:
+                logger.warning(
+                    "BANNER_URLS photo failed (%s: %s) for %r; trying next banner.",
+                    type(exc).__name__,
+                    exc,
+                    candidate,
+                    exc_info=True,
+                )
+
+    # 2. Single BANNER_URL fallback
     if settings.banner_url:
         try:
             await target_message.answer_photo(
@@ -110,32 +152,40 @@ async def _send_start_banner(
             return
         except Exception as exc:
             logger.warning(
-                "BANNER_URL photo failed (%s: %s) for %r; trying local banner fallback.",
+                "BANNER_URL photo failed (%s: %s) for %r; trying local rotating banners.",
                 type(exc).__name__,
                 exc,
                 settings.banner_url,
                 exc_info=True,
             )
 
-    banner_path = BANNER_PHOTO_PATH.resolve()
-    if banner_photo_exists():
-        try:
-            await target_message.answer_photo(
-                photo=FSInputFile(str(banner_path)),
-                caption=caption,
-                reply_markup=reply_markup,
-            )
-            return
-        except Exception as exc:
-            logger.error(
-                "Local banner photo failed (%s: %s) at path=%s; falling back to text.",
-                type(exc).__name__,
-                exc,
-                banner_path,
-                exc_info=True,
-            )
+    # 3. Local 5 rotating banners under assets/banners/ (fallback assets/banner.jpg)
+    local_banners = list_local_banner_paths()
+    if local_banners:
+        start_idx, first_path = _next_banner_candidate(local_banners, user_id)
+        ordered_paths = [first_path] + [p for idx, p in enumerate(local_banners) if idx != start_idx]
+        for banner_path in ordered_paths:
+            resolved = banner_path.resolve()
+            try:
+                await target_message.answer_photo(
+                    photo=FSInputFile(str(resolved)),
+                    caption=caption,
+                    reply_markup=reply_markup,
+                )
+                return
+            except Exception as exc:
+                logger.error(
+                    "Local banner photo failed (%s: %s) at path=%s; trying fallback.",
+                    type(exc).__name__,
+                    exc,
+                    resolved,
+                    exc_info=True,
+                )
     else:
-        logger.warning("Local banner photo missing or empty at path=%s; falling back to text.", banner_path)
+        logger.warning(
+            "No local banner photos found in assets/banners/ or at path=%s; falling back to text.",
+            BANNER_PHOTO_PATH.resolve(),
+        )
 
     await target_message.answer(
         caption,
@@ -147,12 +197,36 @@ async def _send_start_banner(
 @router.message(Command("start"))
 async def cmd_start(
     message: Message,
+    bot: Bot,
     settings: Settings,
     repos: DatabaseRepositories,
     db_manager: DatabaseManager,
     t: Translator,
     is_admin: bool = False,
 ) -> None:
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) == 2:
+        payload = parts[1].strip()
+        if payload.startswith(("get_", "file_")):
+            fp_prefix = payload.split("_", 1)[1].strip()
+            doc = await repos.get_file_by_fingerprint(fp_prefix)
+            if not doc and fp_prefix:
+                doc = await repos.db["files"].find_one({"fingerprint": {"$regex": f"^{re.escape(fp_prefix)}"}})
+            if doc:
+                target_chat_id = message.chat.id if message.chat else message.from_user.id
+                await deliver_indexed_file(
+                    bot,
+                    chat_id=target_chat_id,
+                    doc=doc,
+                    settings=settings,
+                    repos=repos,
+                    t=t,
+                    fallback_message=message,
+                )
+                return
+            await message.answer(t("file_not_found"), link_preview_options=_NO_PREVIEW)
+            return
+
     caption, ident = await _render_start_caption(
         settings=settings,
         repos=repos,
@@ -165,7 +239,8 @@ async def cmd_start(
         movie_group=ident["movie_group"],
         update_channel=ident["update_channel"],
     )
-    await _send_start_banner(message, caption=caption, reply_markup=kb, settings=settings)
+    uid = message.from_user.id if message.from_user else 0
+    await _send_start_banner(message, caption=caption, reply_markup=kb, settings=settings, user_id=uid)
 
 
 @router.callback_query(F.data == "menu:home")
@@ -200,7 +275,8 @@ async def cb_home(
                 return
             logger.debug("edit_caption on /start banner failed (%s); sending fresh banner.", exc)
     if callback.message:
-        await _send_start_banner(callback.message, caption=caption, reply_markup=kb, settings=settings)
+        uid = callback.from_user.id if callback.from_user else 0
+        await _send_start_banner(callback.message, caption=caption, reply_markup=kb, settings=settings, user_id=uid)
     await callback.answer()
 
 
@@ -378,7 +454,13 @@ async def cb_verify_force_sub(
         update_channel=ident["update_channel"],
     )
     if callback.message:
-        await _send_start_banner(callback.message, caption=caption, reply_markup=kb, settings=settings)
+        await _send_start_banner(
+            callback.message,
+            caption=caption,
+            reply_markup=kb,
+            settings=settings,
+            user_id=callback.from_user.id if callback.from_user else 0,
+        )
 
 
 async def _send_developer_profile(

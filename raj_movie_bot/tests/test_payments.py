@@ -105,9 +105,22 @@ class TestPaymentsWorkflow(unittest.TestCase):
         asyncio.run(run())
 
     def test_format_plan_line(self) -> None:
-        line = format_plan_line({"name": "Monthly Pro", "duration_days": 30, "price": 149, "currency": "INR", "daily_search_limit": 250})
-        self.assertIn("Monthly Pro", line)
-        self.assertIn("INR 149", line)
+        from payments.plans import plan_button_label
+
+        plan = {
+            "name": "Monthly — 30 Days",
+            "emoji": "🔥",
+            "badge": "Popular · Save ~18%",
+            "duration_days": 30,
+            "price": 35,
+            "currency": "INR",
+            "daily_search_limit": 250,
+        }
+        line = format_plan_line(plan)
+        self.assertIn("Monthly — 30 Days", line)
+        self.assertIn("₹35", line)
+        self.assertIn("Popular · Save ~18%", line)
+        self.assertEqual(plan_button_label(plan), "🔥 30 Days — ₹35")
 
 
 if __name__ == "__main__":

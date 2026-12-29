@@ -4,10 +4,12 @@
 #                             Keep original copyright & creator credit intact.
 # ---------------------------------------------------------------------------
 
-"""User Premium plan viewing and manual payment verification request flow."""
+"""User INR (₹) Premium plans, env-based Payment QR card, and manual review submission."""
 
 from __future__ import annotations
 
+import logging
+from pathlib import Path
 from typing import Callable
 
 from aiogram import Bot, F, Router
@@ -15,50 +17,168 @@ from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, FSInputFile, LinkPreviewOptions, Message
 
 from config import Settings
 from database.repositories import DatabaseRepositories
 from keyboards.admin_kb import admin_payment_review_keyboard
-from keyboards.user_kb import plans_keyboard
-from payments.plans import format_plan_line
+from keyboards.user_kb import payment_qr_keyboard, plans_keyboard
+from payments.plans import format_amount, format_plan_line, plan_per_day_text
 from payments.workflow import PaymentWorkflow
+from utils.log_channel import LogChannelService
 from utils.pagination import parse_callback_data
 from utils.security import escape_html
 from utils.telegram_ui import safe_edit_or_send
 
+logger = logging.getLogger(__name__)
 router = Router(name="user_payments")
 Translator = Callable[..., str]
+_NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
+_BOT_ROOT = Path(__file__).resolve().parents[2]
 
 
 class PaymentForm(StatesGroup):
     waiting_reference = State()
 
 
-async def _render_plans(repos: DatabaseRepositories, t: Translator) -> tuple[str, object]:
+def _resolve_qr_source(raw_qr: str) -> tuple[str, object]:
+    """Classify PAYMENT_QR_URL as ('url', str), ('file', FSInputFile), ('file_id', str), or ('none', None)."""
+    cleaned = (raw_qr or "").strip()
+    if not cleaned:
+        return "none", None
+    if cleaned.startswith(("http://", "https://")):
+        return "url", cleaned
+
+    candidate = Path(cleaned)
+    if not candidate.is_absolute():
+        root_candidate = (_BOT_ROOT / cleaned).resolve()
+        if root_candidate.is_file() and root_candidate.stat().st_size > 0:
+            return "file", FSInputFile(str(root_candidate))
+    if candidate.is_file() and candidate.stat().st_size > 0:
+        return "file", FSInputFile(str(candidate.resolve()))
+
+    if cleaned.endswith((".jpg", ".jpeg", ".png", ".webp")):
+        return "missing_local", str(candidate)
+    return "file_id", cleaned
+
+
+def _build_payment_caption(
+    plan: dict,
+    *,
+    upi_id: str,
+    payment_note: str,
+    instructions: str,
+) -> str:
+    """Build clean HTML caption for the INR QR code / payment instruction card."""
+    name = escape_html(plan.get("name", "Premium Plan"))
+    days = int(plan.get("duration_days", 30))
+    price = int(plan.get("price", 0))
+    currency = str(plan.get("currency", "INR"))
+    limit = int(plan.get("daily_search_limit", 250))
+    amount_text = escape_html(format_amount(price, currency))
+    per_day = escape_html(plan_per_day_text(price, days, currency))
+
+    lines = [
+        f"💎 <b>{name}</b>",
+        f"• Duration: <b>{days} Days</b>",
+        f"• Exact Amount: <b>{amount_text}</b> ({per_day})",
+        "",
+        "<b>Benefits Included:</b>",
+        f"• {limit} Daily Searches",
+        "• Fast Direct Delivery",
+        "• Priority Movie Requests",
+    ]
+    if upi_id:
+        lines.append(f"\n📲 <b>UPI ID (tap to copy):</b> <code>{escape_html(upi_id)}</code>")
+    if payment_note:
+        lines.append(f"📝 <i>{escape_html(payment_note)}</i>")
+
+    lines.append(f"\n{escape_html(instructions)}")
+    lines.append(
+        "\nAfter paying, tap <b>✅ I've Paid — Submit Proof</b> or reply directly with your "
+        "<b>UTR / Transaction Reference ID</b> (screenshot optional).\n"
+        "Send /cancel to abort."
+    )
+    return "\n".join(lines)
+
+
+async def _send_payment_qr_card(
+    target_message: Message,
+    *,
+    caption: str,
+    reply_markup: object,
+    payment_qr_url: str,
+) -> None:
+    """Send payment QR photo if configured and valid; otherwise log and fall back to text."""
+    kind, source = _resolve_qr_source(payment_qr_url)
+    if kind in ("url", "file", "file_id") and source is not None:
+        try:
+            await target_message.answer_photo(
+                photo=source,
+                caption=caption,
+                reply_markup=reply_markup,
+            )
+            return
+        except Exception as exc:
+            logger.warning(
+                "PAYMENT_QR_URL photo failed (%s: %s) for %r; falling back to text payment card.",
+                type(exc).__name__,
+                exc,
+                payment_qr_url,
+                exc_info=True,
+            )
+    elif kind == "missing_local":
+        logger.warning(
+            "PAYMENT_QR_URL local file missing at %s; falling back to text payment card.",
+            source,
+        )
+
+    await target_message.answer(caption, reply_markup=reply_markup, link_preview_options=_NO_PREVIEW)
+
+
+async def _render_plans(
+    repos: DatabaseRepositories,
+    settings: Settings,
+    t: Translator,
+) -> tuple[str, object]:
     plans = await repos.list_plans(active_only=True)
     pay_cfg = await repos.get_setting("payment_config", {}) or {}
-    lines = ["<b>💎 Premium Subscription Plans</b>\n"]
+    upi_display = str(settings.upi_id or pay_cfg.get("upi_id") or "").strip()
+
+    lines = [
+        "<b>💎 Premium Subscription Plans (INR ₹)</b>\n",
+        "Upgrade for higher daily search quota, fast direct delivery, and priority movie requests.\n",
+    ]
     for plan in plans:
         lines.append(format_plan_line(plan))
     lines.append("")
     lines.append(f"<i>{escape_html(t('payment_pending_note'))}</i>")
-    if pay_cfg.get("upi_id"):
-        lines.append(f"\nAuthorized UPI: <code>{escape_html(pay_cfg['upi_id'])}</code>")
+    if upi_display:
+        lines.append(f"\n📲 UPI ID: <code>{escape_html(upi_display)}</code>")
     kb = plans_keyboard(plans, t)
     return "\n".join(lines), kb
 
 
 @router.message(Command("plans"))
 @router.message(Command("myplan"))
-async def cmd_myplan(message: Message, repos: DatabaseRepositories, t: Translator) -> None:
-    text, kb = await _render_plans(repos, t)
-    await message.answer(text, reply_markup=kb)
+async def cmd_myplan(
+    message: Message,
+    settings: Settings,
+    repos: DatabaseRepositories,
+    t: Translator,
+) -> None:
+    text, kb = await _render_plans(repos, settings, t)
+    await message.answer(text, reply_markup=kb, link_preview_options=_NO_PREVIEW)
 
 
 @router.callback_query(F.data == "menu:premium")
-async def cb_premium_menu(callback: CallbackQuery, repos: DatabaseRepositories, t: Translator) -> None:
-    text, kb = await _render_plans(repos, t)
+async def cb_premium_menu(
+    callback: CallbackQuery,
+    settings: Settings,
+    repos: DatabaseRepositories,
+    t: Translator,
+) -> None:
+    text, kb = await _render_plans(repos, settings, t)
     await safe_edit_or_send(callback, text, reply_markup=kb)
     await callback.answer()
 
@@ -70,6 +190,7 @@ async def cb_premium_menu(callback: CallbackQuery, repos: DatabaseRepositories, 
 async def cb_select_plan(
     callback: CallbackQuery,
     state: FSMContext,
+    settings: Settings,
     repos: DatabaseRepositories,
 ) -> None:
     parts = parse_callback_data(callback.data, "plan")
@@ -82,27 +203,66 @@ async def cb_select_plan(
         return
 
     pay_cfg = await repos.get_setting("payment_config", {}) or {}
-    instructions = escape_html(pay_cfg.get("instructions") or "Send your transaction reference ID for manual review.")
+    upi_id = str(settings.upi_id or pay_cfg.get("upi_id") or "").strip()
+    payment_note = str(settings.payment_note or "").strip()
+    instructions = str(
+        pay_cfg.get("instructions")
+        or settings.payment_instructions
+        or "Scan the QR code and pay the exact amount, then submit your UTR/screenshot for manual verification."
+    ).strip()
+
     await state.set_state(PaymentForm.waiting_reference)
     await state.update_data(plan_id=plan["plan_id"])
 
-    text = (
-        f"<b>Selected Plan: {escape_html(plan['name'])}</b>\n"
-        f"Duration: <b>{int(plan['duration_days'])} days</b>\n"
-        f"Amount: <b>{escape_html(plan.get('currency', 'INR'))} {int(plan['price'])}</b>\n\n"
-        f"{instructions}\n\n"
-        "Reply with your <b>Transaction Reference ID</b> (or send a receipt photo with the reference ID in caption).\n"
-        "Send /cancel to abort."
+    caption = _build_payment_caption(
+        plan,
+        upi_id=upi_id,
+        payment_note=payment_note,
+        instructions=instructions,
     )
-    if callback.message:
-        await callback.message.answer(text)
+    kb = payment_qr_keyboard(str(plan["plan_id"]))
     await callback.answer()
+    if callback.message:
+        await _send_payment_qr_card(
+            callback.message,
+            caption=caption,
+            reply_markup=kb,
+            payment_qr_url=settings.payment_qr_url,
+        )
+
+
+@router.callback_query(F.data.startswith("payproof:"))
+async def cb_submit_payment_proof(
+    callback: CallbackQuery,
+    state: FSMContext,
+    repos: DatabaseRepositories,
+) -> None:
+    parts = parse_callback_data(callback.data, "payproof")
+    if not parts:
+        await callback.answer()
+        return
+    plan = await repos.get_plan(parts[0])
+    if not plan:
+        await callback.answer("Plan not found. Please select a plan again.", show_alert=True)
+        return
+
+    await state.set_state(PaymentForm.waiting_reference)
+    await state.update_data(plan_id=plan["plan_id"])
+    await callback.answer()
+    if callback.message:
+        await callback.message.answer(
+            f"📤 <b>Submit Payment Proof — {escape_html(plan['name'])}</b>\n\n"
+            f"Exact Amount: <b>{escape_html(format_amount(plan['price'], plan.get('currency', 'INR')))}</b>\n"
+            "Send your <b>12-digit UTR / Transaction Reference ID</b> or upload a payment screenshot with the UTR in caption.\n"
+            "Send /cancel to abort.",
+            link_preview_options=_NO_PREVIEW,
+        )
 
 
 @router.message(PaymentForm.waiting_reference, Command("cancel"))
 async def cmd_cancel_payment(message: Message, state: FSMContext) -> None:
     await state.clear()
-    await message.answer("Payment request cancelled.")
+    await message.answer("Payment request cancelled.", link_preview_options=_NO_PREVIEW)
 
 
 @router.message(PaymentForm.waiting_reference)
@@ -113,6 +273,7 @@ async def handle_payment_reference(
     settings: Settings,
     repos: DatabaseRepositories,
     payment_workflow: PaymentWorkflow,
+    log_channel: LogChannelService,
     t: Translator,
 ) -> None:
     data = await state.get_data()
@@ -128,19 +289,25 @@ async def handle_payment_reference(
             proof_file_id=proof_id,
         )
     except ValueError as exc:
-        await message.answer(f"Invalid input: {escape_html(exc)}\nPlease try again or send /cancel.")
+        await message.answer(
+            f"Invalid input: {escape_html(exc)}\nPlease try again or send /cancel.",
+            link_preview_options=_NO_PREVIEW,
+        )
         return
 
     await state.clear()
-    await message.answer(t("payment_submitted", payment_id=payment["payment_id"]))
+    await message.answer(
+        t("payment_submitted", payment_id=payment["payment_id"]),
+        link_preview_options=_NO_PREVIEW,
+    )
 
-    # Notify configured admins for manual review (never auto-approve)
+    amount_text = escape_html(format_amount(payment["amount"], payment.get("currency", "INR")))
     admin_alert = (
         f"💳 <b>New Payment Verification Request</b>\n\n"
         f"• Request ID: <code>{payment['payment_id']}</code>\n"
         f"• User ID: <code>{message.from_user.id}</code>\n"
         f"• Plan: <b>{escape_html(plan_id)}</b> ({payment['duration_days']} days)\n"
-        f"• Amount: <b>{escape_html(payment['currency'])} {payment['amount']}</b>\n"
+        f"• Amount: <b>{amount_text}</b>\n"
         f"• Reference: <code>{escape_html(payment['reference_id'])}</code>\n"
         f"• Status: <b>PENDING MANUAL REVIEW</b>"
     )
@@ -150,9 +317,25 @@ async def handle_payment_reference(
             if proof_id:
                 await bot.send_photo(admin_id, photo=proof_id, caption=admin_alert, reply_markup=kb)
             else:
-                await bot.send_message(admin_id, admin_alert, reply_markup=kb)
+                await bot.send_message(
+                    admin_id,
+                    admin_alert,
+                    reply_markup=kb,
+                    link_preview_options=_NO_PREVIEW,
+                )
         except TelegramAPIError:
             pass
+
+    if log_channel.enabled:
+        await log_channel.log_event(
+            bot,
+            "💳 Payment Proof Submitted",
+            payment_id=payment["payment_id"],
+            user_id=message.from_user.id,
+            plan=plan_id,
+            amount=format_amount(payment["amount"], payment.get("currency", "INR")),
+            reference=payment["reference_id"],
+        )
 
 # ---------------------------------------------------------------------------
 # End of file — Original Creator & Author : Raj Dev (@raj_dev_01)

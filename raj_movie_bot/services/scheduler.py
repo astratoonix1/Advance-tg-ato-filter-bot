@@ -19,6 +19,7 @@ from typing import Awaitable, Callable
 from core.remote_guard import revalidate_remote_config
 from database.connection import DatabaseManager
 from database.repositories import DatabaseRepositories
+from services.auto_delete import sweep_due_deletions
 from services.cache import CacheService
 from utils.time_utils import format_datetime
 
@@ -76,6 +77,15 @@ class BotScheduler:
             id="db_health",
             replace_existing=True,
         )
+        self._scheduler.add_job(
+            self._auto_delete_sweep_job,
+            "interval",
+            seconds=30,
+            id="auto_delete_sweep",
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True,
+        )
         if self._on_integrity_failure is not None:
             self._scheduler.add_job(
                 self._remote_guard_job,
@@ -85,7 +95,7 @@ class BotScheduler:
                 replace_existing=True,
             )
         self._scheduler.start()
-        logger.info("APScheduler started with recurring maintenance & integrity jobs.")
+        logger.info("APScheduler started with recurring maintenance, auto-delete & integrity jobs.")
 
     def stop(self) -> None:
         if self._scheduler.running:
@@ -140,6 +150,16 @@ class BotScheduler:
         status = await self._db.health_check()
         if not status.get("ok"):
             logger.warning("Periodic MongoDB health check reported degraded state: %s", status)
+
+    async def run_startup_auto_delete_sweep(self) -> None:
+        """Delete any overdue movie/file messages left pending across restarts."""
+        await self._auto_delete_sweep_job()
+
+    async def _auto_delete_sweep_job(self) -> None:
+        try:
+            await sweep_due_deletions(self._bot, self._repos)
+        except Exception as exc:
+            logger.error("Auto-delete sweep job failed: %s", exc)
 
     async def _remote_guard_job(self) -> None:
         if self._on_integrity_failure is None:

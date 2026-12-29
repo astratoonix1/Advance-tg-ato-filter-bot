@@ -4,26 +4,60 @@
 #                             Keep original copyright & creator credit intact.
 # ---------------------------------------------------------------------------
 
-"""TMDB discovery handlers: Trending, Top Rated, Popular, Latest, Available Movies."""
+"""TMDB & Available Movies discovery handlers with poster Get File & selector flows."""
 
 from __future__ import annotations
 
-from typing import Callable
+import hashlib
+import logging
+from typing import Any, Callable
 
-from aiogram import F, Router
+from aiogram import Bot, F, Router
 from aiogram.filters import Command
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, LinkPreviewOptions, Message
 
+from config import Settings
 from database.repositories import DatabaseRepositories
-from keyboards.user_kb import back_home_keyboard, discovery_pagination_keyboard, top_searches_keyboard
+from keyboards.user_kb import (
+    discovery_pagination_keyboard,
+    file_selector_keyboard,
+    movie_poster_keyboard,
+    top_searches_keyboard,
+)
+from services.cache import CacheService
+from services.file_delivery import deliver_indexed_file
 from tmdb.client import TMDBClient
 from tmdb.formatter import format_movie_card, poster_url
+from utils.log_channel import LogChannelService
 from utils.pagination import paginate_items, parse_callback_data
-from utils.security import escape_html
-from utils.telegram_ui import safe_edit_or_send
+from utils.security import escape_html, sanitize_query
+from utils.telegram_ui import is_media_message, safe_edit_or_send
 
+logger = logging.getLogger(__name__)
 router = Router(name="user_discovery")
 Translator = Callable[..., str]
+_NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
+
+
+def _short_token(raw: str) -> str:
+    return hashlib.sha1((raw or "movie").encode("utf-8")).hexdigest()[:10]
+
+
+def _extract_year(movie: dict[str, Any]) -> int | None:
+    raw = str(movie.get("release_date") or movie.get("year") or "").strip()[:4]
+    if raw.isdigit():
+        return int(raw)
+    return None
+
+
+def _serialize_selector_file(doc: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "fingerprint": str(doc.get("fingerprint", "")),
+        "title": str(doc.get("title") or doc.get("file_name") or "Movie"),
+        "file_name": str(doc.get("file_name", "")),
+        "quality": str(doc.get("quality") or "Unknown"),
+        "file_size": int(doc.get("file_size") or 0),
+    }
 
 
 async def _show_discovery(
@@ -64,7 +98,6 @@ async def _show_discovery(
         )
         return "\n".join(lines), kb
 
-    # Database fallback for Latest, Available, or when TMDB key is not set
     if category == "available":
         movies = await repos.list_movies(sort_field="popularity", limit=40)
         paged = paginate_items(movies, page=page, per_page=8)
@@ -101,13 +134,54 @@ async def _show_discovery(
     return "\n".join(lines), kb
 
 
+async def _send_movie_poster_card(
+    target_message: Message,
+    *,
+    details: dict[str, Any],
+    tmdb_id: int,
+    movie_token: str,
+    repos: DatabaseRepositories,
+    back_callback: str = "disc:available:1",
+) -> None:
+    title = str(details.get("title") or "")
+    year = _extract_year(details)
+    matching_files = await repos.find_files_for_movie(
+        tmdb_id=tmdb_id or None,
+        title=title,
+        year=year,
+        limit=50,
+    )
+    file_count = len(matching_files)
+    caption = format_movie_card(details, available_files=file_count)
+    poster = poster_url(details.get("poster_path"))
+    kb = movie_poster_keyboard(
+        file_count=file_count,
+        tmdb_id=tmdb_id,
+        movie_token=movie_token,
+        back_callback=back_callback,
+    )
+
+    if poster:
+        try:
+            await target_message.answer_photo(photo=poster, caption=caption, reply_markup=kb)
+            return
+        except Exception as exc:
+            logger.warning(
+                "Poster photo failed (%s: %s) for tmdb_id=%s; falling back to text card.",
+                type(exc).__name__,
+                exc,
+                tmdb_id,
+            )
+    await target_message.answer(caption, reply_markup=kb, link_preview_options=_NO_PREVIEW)
+
+
 @router.message(Command("trending"))
 
 # --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
 async def cmd_trending(message: Message, tmdb: TMDBClient, repos: DatabaseRepositories, t: Translator) -> None:
     text, kb = await _show_discovery(category="trending", page=1, tmdb=tmdb, repos=repos, t=t)
-    await message.answer(text, reply_markup=kb)
+    await message.answer(text, reply_markup=kb, link_preview_options=_NO_PREVIEW)
 
 
 @router.message(Command("top"))
@@ -116,13 +190,51 @@ async def cmd_top(message: Message, t: Translator) -> None:
         "🔥 <b>Top Searches</b>\n\n"
         "Pick a category below to explore trending, popular, latest, or top rated movies."
     )
-    await message.answer(text, reply_markup=top_searches_keyboard(t))
+    await message.answer(text, reply_markup=top_searches_keyboard(t), link_preview_options=_NO_PREVIEW)
 
 
 @router.message(Command("latest"))
 async def cmd_latest(message: Message, tmdb: TMDBClient, repos: DatabaseRepositories, t: Translator) -> None:
     text, kb = await _show_discovery(category="latest", page=1, tmdb=tmdb, repos=repos, t=t)
-    await message.answer(text, reply_markup=kb)
+    await message.answer(text, reply_markup=kb, link_preview_options=_NO_PREVIEW)
+
+
+@router.message(Command("tmdb"))
+async def cmd_tmdb_search(message: Message, tmdb: TMDBClient, t: Translator) -> None:
+    if not tmdb.is_configured:
+        await message.answer(
+            "TMDB search is not configured yet. Please send any movie name to search indexed files directly.",
+            link_preview_options=_NO_PREVIEW,
+        )
+        return
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) < 2:
+        await message.answer(
+            "Usage: <code>/tmdb Inception</code>\nSend a movie title to view posters and fetch files.",
+            link_preview_options=_NO_PREVIEW,
+        )
+        return
+    query = sanitize_query(parts[1], max_length=100)
+    results = await tmdb.search_movies(query, page=1)
+    if not results:
+        await message.answer(
+            f"No TMDB matches found for <b>{escape_html(query)}</b>.",
+            link_preview_options=_NO_PREVIEW,
+        )
+        return
+    lines = [f"<b>🎬 TMDB Results for:</b> <code>{escape_html(query)}</code>"]
+    for idx, movie in enumerate(results[:8], start=1):
+        year = str(movie.get("release_date") or "")[:4] or "N/A"
+        rating = float(movie.get("vote_average") or 0.0)
+        lines.append(f"{idx}. <b>{escape_html(movie.get('title'))}</b> ({year}) · ⭐ {rating:.1f}")
+    kb = discovery_pagination_keyboard(
+        category="popular",
+        page=1,
+        total_pages=1,
+        items=results[:8],
+        t=t,
+    )
+    await message.answer("\n".join(lines), reply_markup=kb, link_preview_options=_NO_PREVIEW)
 
 
 @router.callback_query(F.data.startswith("disc:"))
@@ -151,7 +263,7 @@ async def cb_tmdb_details(
     callback: CallbackQuery,
     tmdb: TMDBClient,
     repos: DatabaseRepositories,
-    t: Translator,
+    cache: CacheService,
 ) -> None:
     parts = parse_callback_data(callback.data, "tmdb")
     if not parts:
@@ -170,20 +282,245 @@ async def cb_tmdb_details(
         await callback.answer("Movie details unavailable.", show_alert=True)
         return
 
-    file_count = await repos.db["files"].count_documents({"tmdb_id": tmdb_id})
-    caption = format_movie_card(details, available_files=file_count)
-    poster = poster_url(details.get("poster_path"))
-    kb = back_home_keyboard(t)
-
+    token = _short_token(f"tmdb:{tmdb_id}")
+    await cache.set_json(
+        f"mvtok:{token}",
+        {
+            "tmdb_id": tmdb_id,
+            "title": str(details.get("title") or ""),
+            "year": _extract_year(details),
+            "back": "disc:available:1",
+        },
+        ttl=3600,
+    )
     await callback.answer()
     if callback.message:
-        if poster:
-            try:
-                await callback.message.answer_photo(photo=poster, caption=caption, reply_markup=kb)
-                return
-            except Exception:
-                pass
-        await callback.message.answer(caption, reply_markup=kb)
+        await _send_movie_poster_card(
+            callback.message,
+            details=details,
+            tmdb_id=tmdb_id,
+            movie_token=token,
+            repos=repos,
+            back_callback="disc:available:1",
+        )
+
+
+@router.callback_query(F.data.startswith("dbmv:"))
+async def cb_db_movie_details(
+    callback: CallbackQuery,
+    repos: DatabaseRepositories,
+    cache: CacheService,
+) -> None:
+    """Open poster/detail card for an indexed Available Movie lacking a TMDB ID."""
+    parts = parse_callback_data(callback.data, "dbmv")
+    if not parts:
+        await callback.answer()
+        return
+    movie = await repos.get_movie_by_id(parts[0])
+    if not movie:
+        await callback.answer("Movie not found in database.", show_alert=True)
+        return
+
+    tmdb_id = int(movie.get("tmdb_id") or 0)
+    token = _short_token(f"dbmv:{parts[0]}")
+    await cache.set_json(
+        f"mvtok:{token}",
+        {
+            "tmdb_id": tmdb_id,
+            "title": str(movie.get("title") or ""),
+            "year": _extract_year(movie),
+            "back": "disc:available:1",
+        },
+        ttl=3600,
+    )
+    await callback.answer()
+    if callback.message:
+        await _send_movie_poster_card(
+            callback.message,
+            details=movie,
+            tmdb_id=tmdb_id,
+            movie_token=token,
+            repos=repos,
+            back_callback="disc:available:1",
+        )
+
+
+@router.callback_query(F.data.startswith("getfile:"))
+async def cb_get_file(
+    callback: CallbackQuery,
+    bot: Bot,
+    settings: Settings,
+    repos: DatabaseRepositories,
+    cache: CacheService,
+    t: Translator,
+) -> None:
+    """Deliver immediately if 1 file matches, else open a paginated quality/file selector."""
+    parts = parse_callback_data(callback.data, "getfile")
+    if not parts:
+        await callback.answer()
+        return
+
+    tmdb_id = 0
+    title = ""
+    year: int | None = None
+    back_cb = "disc:available:1"
+
+    if parts[0] == "k" and len(parts) >= 2:
+        meta = await cache.get_json(f"mvtok:{parts[1]}")
+        if not isinstance(meta, dict):
+            await callback.answer("Session expired. Please open the movie again.", show_alert=True)
+            return
+        tmdb_id = int(meta.get("tmdb_id") or 0)
+        title = str(meta.get("title") or "")
+        year = int(meta["year"]) if meta.get("year") else None
+        back_cb = str(meta.get("back") or "disc:available:1")
+    else:
+        try:
+            tmdb_id = int(parts[0])
+        except ValueError:
+            await callback.answer("Invalid movie selection.", show_alert=True)
+            return
+        meta = await cache.get_json(f"mvtok:{_short_token(f'tmdb:{tmdb_id}')}")
+        if isinstance(meta, dict):
+            title = str(meta.get("title") or "")
+            year = int(meta["year"]) if meta.get("year") else None
+        else:
+            db_movie = await repos.get_movie_by_tmdb_id(tmdb_id)
+            if db_movie:
+                title = str(db_movie.get("title") or "")
+                year = _extract_year(db_movie)
+
+    matches = await repos.find_files_for_movie(
+        tmdb_id=tmdb_id or None,
+        title=title,
+        year=year,
+        limit=50,
+    )
+    if not matches:
+        await callback.answer("❌ Not available yet. Tap Request Movie to ask the admin.", show_alert=True)
+        return
+
+    if len(matches) == 1:
+        await callback.answer("Sending authorized file...")
+        target_chat_id = callback.from_user.id
+        await deliver_indexed_file(
+            bot,
+            chat_id=target_chat_id,
+            doc=matches[0],
+            settings=settings,
+            repos=repos,
+            t=t,
+            fallback_message=callback.message,
+        )
+        return
+
+    serialized = [_serialize_selector_file(doc) for doc in matches]
+    sel_token = _short_token(f"sel:{tmdb_id}:{title}:{len(serialized)}")
+    await cache.set_json(
+        f"gsel:{sel_token}",
+        {"items": serialized, "title": title or serialized[0]["title"], "back": back_cb},
+        ttl=1800,
+    )
+    paged = paginate_items(serialized, page=1, per_page=8)
+    header = (
+        f"📥 <b>Select File / Quality</b>\n"
+        f"Movie: <b>{escape_html(title or serialized[0]['title'])}</b>\n"
+        f"Found <b>{len(serialized)}</b> files · Page {paged.page}/{paged.total_pages}"
+    )
+    kb = file_selector_keyboard(paged, selector_token=sel_token, back_callback=back_cb, t=t)
+    await callback.answer()
+    if callback.message:
+        if is_media_message(callback.message):
+            await callback.message.answer(header, reply_markup=kb, link_preview_options=_NO_PREVIEW)
+        else:
+            await safe_edit_or_send(callback, header, reply_markup=kb)
+
+
+@router.callback_query(F.data.startswith("getpg:"))
+async def cb_get_file_page(
+    callback: CallbackQuery,
+    cache: CacheService,
+    t: Translator,
+) -> None:
+    parts = parse_callback_data(callback.data, "getpg")
+    if not parts or len(parts) < 2:
+        await callback.answer()
+        return
+    sel_token = parts[0]
+    try:
+        page = max(1, int(parts[1]))
+    except ValueError:
+        page = 1
+
+    stored = await cache.get_json(f"gsel:{sel_token}")
+    if not isinstance(stored, dict) or not stored.get("items"):
+        await callback.answer("File selector expired. Please tap Get File again.", show_alert=True)
+        return
+
+    items = list(stored["items"])
+    title = str(stored.get("title") or "Movie")
+    back_cb = str(stored.get("back") or "disc:available:1")
+    paged = paginate_items(items, page=page, per_page=8)
+    header = (
+        f"📥 <b>Select File / Quality</b>\n"
+        f"Movie: <b>{escape_html(title)}</b>\n"
+        f"Found <b>{len(items)}</b> files · Page {paged.page}/{paged.total_pages}"
+    )
+    kb = file_selector_keyboard(paged, selector_token=sel_token, back_callback=back_cb, t=t)
+    await safe_edit_or_send(callback, header, reply_markup=kb)
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("reqmv:"))
+async def cb_request_movie(
+    callback: CallbackQuery,
+    bot: Bot,
+    repos: DatabaseRepositories,
+    cache: CacheService,
+    log_channel: LogChannelService,
+) -> None:
+    """Log a user's movie request when no indexed file exists yet."""
+    parts = parse_callback_data(callback.data, "reqmv")
+    if not parts:
+        await callback.answer()
+        return
+
+    tmdb_id = 0
+    title = "Unknown Movie"
+    if parts[0] == "k" and len(parts) >= 2:
+        meta = await cache.get_json(f"mvtok:{parts[1]}")
+        if isinstance(meta, dict):
+            tmdb_id = int(meta.get("tmdb_id") or 0)
+            title = str(meta.get("title") or title)
+    else:
+        try:
+            tmdb_id = int(parts[0])
+        except ValueError:
+            tmdb_id = 0
+        meta = await cache.get_json(f"mvtok:{_short_token(f'tmdb:{tmdb_id}')}")
+        if isinstance(meta, dict) and meta.get("title"):
+            title = str(meta["title"])
+        elif tmdb_id:
+            db_movie = await repos.get_movie_by_tmdb_id(tmdb_id)
+            if db_movie and db_movie.get("title"):
+                title = str(db_movie["title"])
+
+    uid = callback.from_user.id if callback.from_user else 0
+    await repos.log_activity(
+        "movie_request",
+        f"User {uid} requested '{title}' (tmdb_id={tmdb_id}).",
+        actor_id=uid,
+        metadata={"tmdb_id": tmdb_id, "title": title},
+    )
+    if log_channel.enabled:
+        await log_channel.log_event(
+            bot,
+            "📩 New Movie Request",
+            user_id=uid,
+            movie=title,
+            tmdb_id=tmdb_id or "N/A",
+        )
+    await callback.answer(f"Request sent for {title[:40]}! Admins have been notified.", show_alert=True)
 
 # ---------------------------------------------------------------------------
 # End of file — Original Creator & Author : Raj Dev (@raj_dev_01)

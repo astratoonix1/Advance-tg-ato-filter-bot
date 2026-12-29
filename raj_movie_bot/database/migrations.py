@@ -145,9 +145,68 @@ async def _migration_002_normalize_file_fields(
     )
 
 
+async def _migration_003_update_inr_plans_and_pending_deletes(
+    db: AsyncIOMotorDatabase, settings: Settings
+) -> None:
+    """Upsert the 5 INR (₹) subscription plans and ensure pending_deletes indexes exist."""
+    from pymongo import ASCENDING, IndexModel
+
+    now = utc_now()
+    premium_limit = int(settings.premium_daily_search_limit)
+
+    for plan in DEFAULT_PLANS:
+        doc = {
+            **plan,
+            "currency": "INR",
+            "daily_search_limit": premium_limit,
+            "active": True,
+            "updated_at": now,
+        }
+        await db[Collections.SUBSCRIPTIONS].update_one(
+            {"plan_id": plan["plan_id"]},
+            {
+                "$set": doc,
+                "$setOnInsert": {"created_at": now},
+            },
+            upsert=True,
+        )
+
+    await db[Collections.PENDING_DELETES].create_indexes(
+        [
+            IndexModel([("delete_at", ASCENDING)], name="idx_pending_delete_at"),
+            IndexModel([("chat_id", ASCENDING), ("message_id", ASCENDING)], unique=True, name="uniq_pending_delete_msg"),
+        ]
+    )
+
+    if settings.upi_id:
+        await db[Collections.BOT_SETTINGS].update_one(
+            {"key": "payment_config"},
+            {
+                "$set": {
+                    "value.currency": "INR",
+                    "value.upi_id": settings.upi_id,
+                    "updated_at": now,
+                }
+            },
+            upsert=True,
+        )
+    else:
+        await db[Collections.BOT_SETTINGS].update_one(
+            {"key": "payment_config"},
+            {
+                "$set": {
+                    "value.currency": "INR",
+                    "updated_at": now,
+                }
+            },
+            upsert=True,
+        )
+
+
 MIGRATIONS: list[tuple[int, str, MigrationFn]] = [
     (1, "seed_settings_and_plans", _migration_001_seed_settings_and_plans),
     (2, "normalize_file_fields", _migration_002_normalize_file_fields),
+    (3, "update_inr_plans_and_pending_deletes", _migration_003_update_inr_plans_and_pending_deletes),
 ]
 
 

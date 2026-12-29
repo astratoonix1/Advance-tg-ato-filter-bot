@@ -13,17 +13,16 @@ import re
 from typing import Any, Callable
 
 from aiogram import Bot, F, Router
-from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import Command
 from aiogram.types import CallbackQuery, Message
 
 from config import Settings
-from core.remote_guard import resolve_operator_identity
 from database.repositories import DatabaseRepositories
 from indexing.matcher import correct_spelling, rank_file_matches
 from indexing.parser import parse_search_filters
-from keyboards.user_kb import back_home_keyboard, file_delivery_keyboard, search_results_keyboard
+from keyboards.user_kb import back_home_keyboard, search_results_keyboard
 from services.cache import CacheService
+from services.file_delivery import deliver_indexed_file
 from services.premium import PremiumService
 from utils.pagination import paginate_items, parse_callback_data
 from utils.security import escape_html, sanitize_query
@@ -291,54 +290,16 @@ async def cb_send_file(
         await callback.answer(t("file_not_found"), show_alert=True)
         return
 
-    profile = await repos.get_setting("bot_profile", {}) or {}
-    ident = resolve_operator_identity(settings, profile)
-    delivery_kb = file_delivery_keyboard(
-        movie_group=ident["movie_group"],
-        update_channel=ident["update_channel"],
-    )
-
-    year_val = doc.get("year")
-    year_suffix = f" ({year_val})" if year_val else ""
-    langs_list = doc.get("languages") or []
-    lang_text = ", ".join(str(lang).title() for lang in langs_list)
-    lang_suffix = f" · Languages: {escape_html(lang_text)}" if lang_text else ""
-    caption = (
-        f"<b>{escape_html(doc.get('title', 'Movie'))}</b>{year_suffix}\n"
-        f"Quality: <b>{escape_html(doc.get('quality', 'Unknown'))}</b>{lang_suffix}\n"
-        f"File: <code>{escape_html(doc.get('file_name', ''))}</code>"
-    )
     await callback.answer("Sending authorized file...")
-    try:
-        await bot.copy_message(
-            chat_id=callback.from_user.id,
-            from_chat_id=int(doc["channel_id"]),
-            message_id=int(doc["message_id"]),
-            caption=caption,
-            reply_markup=delivery_kb,
-        )
-        await repos.increment_file_access(str(doc["fingerprint"]))
-    except TelegramAPIError:
-        # Fallback using stored file_id if original channel copy fails
-        try:
-            if doc.get("media_type") == "video":
-                await bot.send_video(
-                    callback.from_user.id,
-                    str(doc["file_id"]),
-                    caption=caption,
-                    reply_markup=delivery_kb,
-                )
-            else:
-                await bot.send_document(
-                    callback.from_user.id,
-                    str(doc["file_id"]),
-                    caption=caption,
-                    reply_markup=delivery_kb,
-                )
-            await repos.increment_file_access(str(doc["fingerprint"]))
-        except TelegramAPIError:
-            if callback.message:
-                await callback.message.answer(t("file_not_found"))
+    await deliver_indexed_file(
+        bot,
+        chat_id=callback.from_user.id,
+        doc=doc,
+        settings=settings,
+        repos=repos,
+        t=t,
+        fallback_message=callback.message,
+    )
 
 
 @router.message(F.text & ~F.text.startswith("/"))

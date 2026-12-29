@@ -1,0 +1,224 @@
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
+"""Unit tests for Get File poster flow, auto-delete timer, 5 rotating banners, and INR Migration 003."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import pathlib
+import random
+import unittest
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
+
+import branding
+from config import load_settings
+from database.collections import DEFAULT_PLANS, Collections
+from payments.plans import format_amount, plan_button_label
+from services.auto_delete import (
+    append_auto_delete_notice,
+    format_auto_delete_notice,
+    schedule_message_deletion,
+    sweep_due_deletions,
+)
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+
+class _FakeDeleteRepos:
+    def __init__(self) -> None:
+        self.records: dict[tuple[int, int], dict] = {}
+
+    async def schedule_pending_delete(self, *, chat_id: int, message_id: int, delete_at: datetime) -> None:
+        self.records[(chat_id, message_id)] = {
+            "chat_id": chat_id,
+            "message_id": message_id,
+            "delete_at": delete_at,
+        }
+
+    async def list_due_pending_deletes(self, *, now: datetime | None = None, limit: int = 100):
+        cutoff = now or datetime.now(timezone.utc)
+        due = [row for row in self.records.values() if row["delete_at"] <= cutoff]
+        return sorted(due, key=lambda r: r["delete_at"])[:limit]
+
+    async def remove_pending_delete(self, chat_id: int, message_id: int) -> None:
+        self.records.pop((chat_id, message_id), None)
+
+
+class _FakeBot:
+    def __init__(self, fail_map: dict[tuple[int, int], Exception] | None = None) -> None:
+        self.deleted: list[tuple[int, int]] = []
+        self.fail_map = fail_map or {}
+
+    async def delete_message(self, *, chat_id: int, message_id: int) -> None:
+        err = self.fail_map.get((chat_id, message_id))
+        if err is not None:
+            raise err
+        self.deleted.append((chat_id, message_id))
+
+
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
+
+class TestFeaturesV3(unittest.TestCase):
+    def test_five_rotating_banner_images_exist_and_are_valid_jpegs(self) -> None:
+        banners = branding.list_local_banner_paths()
+        self.assertEqual(len(banners), 5, f"Expected 5 banners under assets/banners/, found {banners}")
+        for idx, path in enumerate(banners, start=1):
+            self.assertEqual(path.name, f"banner_{idx}.jpg")
+            data = path.read_bytes()
+            self.assertGreater(len(data), 10_000, f"{path.name} is unexpectedly small")
+            self.assertLess(len(data), 1_000_000, f"{path.name} exceeds 1 MB")
+            self.assertEqual(data[:3], b"\xff\xd8\xff", f"{path.name} is not a valid JPEG")
+
+    def test_banner_rotation_never_repeats_previous_index(self) -> None:
+        candidates = ["b1", "b2", "b3", "b4", "b5"]
+        rng = random.Random(42)
+        last: int | None = None
+        seen: set[int] = set()
+        for _ in range(30):
+            idx, item = branding.select_rotating_banner(candidates, last, rng=rng)
+            if last is not None:
+                self.assertNotEqual(idx, last)
+            self.assertEqual(item, candidates[idx])
+            seen.add(idx)
+            last = idx
+        self.assertEqual(seen, {0, 1, 2, 3, 4})
+
+    def test_start_handler_supports_banner_urls_rotation_order(self) -> None:
+        start_py = (ROOT / "handlers" / "user" / "start.py").read_text(encoding="utf-8")
+        self.assertIn("settings.banner_urls", start_py)
+        self.assertIn("settings.banner_url", start_py)
+        self.assertIn("list_local_banner_paths()", start_py)
+        self.assertIn("select_rotating_banner(", start_py)
+        self.assertIn("_LAST_BANNER_INDEX_BY_USER", start_py)
+        self.assertIn("link_preview_options=_NO_PREVIEW", start_py)
+        self.assertIn("deliver_indexed_file(", start_py)
+
+    def test_poster_get_file_and_request_fallback_wiring(self) -> None:
+        user_kb = (ROOT / "keyboards" / "user_kb.py").read_text(encoding="utf-8")
+        poster_block = user_kb.split("def movie_poster_keyboard", 1)[1].split("\ndef ", 1)[0]
+        self.assertIn('text="📥 Get File"', poster_block)
+        self.assertIn('text="📩 Request Movie"', poster_block)
+        self.assertIn('callback_data="msg:close"', poster_block)
+
+        disc_kb_block = user_kb.split("def discovery_pagination_keyboard", 1)[1].split("\ndef ", 1)[0]
+        self.assertIn('build_callback_data("dbmv", movie_id)', disc_kb_block)
+
+        disc_py = (ROOT / "handlers" / "user" / "discovery.py").read_text(encoding="utf-8")
+        self.assertIn('@router.callback_query(F.data.startswith("getfile:"))', disc_py)
+        self.assertIn('@router.callback_query(F.data.startswith("getpg:"))', disc_py)
+        self.assertIn('@router.callback_query(F.data.startswith("dbmv:"))', disc_py)
+        self.assertIn('@router.callback_query(F.data.startswith("reqmv:"))', disc_py)
+        self.assertIn("deliver_indexed_file(", disc_py)
+        self.assertIn("file_selector_keyboard(", disc_py)
+        self.assertIn("movie_poster_keyboard(", disc_py)
+        self.assertIn("is_media_message(callback.message)", disc_py)
+
+    def test_auto_delete_notice_and_disable_on_zero(self) -> None:
+        self.assertEqual(format_auto_delete_notice(0), "")
+        self.assertEqual(format_auto_delete_notice(-5), "")
+        self.assertEqual(append_auto_delete_notice("<b>Title</b>", 0), "<b>Title</b>")
+        notice = format_auto_delete_notice(10)
+        self.assertIn("10 minutes", notice)
+        self.assertIn("Saved Messages", notice)
+        combined = append_auto_delete_notice("<b>Title</b>", 10)
+        self.assertTrue(combined.startswith("<b>Title</b>\n\n⏳"))
+
+    def test_auto_delete_scheduling_and_sweep(self) -> None:
+        async def run() -> None:
+            repos = _FakeDeleteRepos()
+            base_now = datetime(2026, 12, 29, 12, 0, tzinfo=timezone.utc)
+
+            disabled = await schedule_message_deletion(repos, chat_id=100, message_id=1, minutes=0, now=base_now)
+            self.assertIsNone(disabled)
+            self.assertEqual(repos.records, {})
+
+            due_at = await schedule_message_deletion(repos, chat_id=100, message_id=2, minutes=10, now=base_now)
+            self.assertEqual(due_at, base_now + timedelta(minutes=10))
+            await schedule_message_deletion(repos, chat_id=100, message_id=3, minutes=20, now=base_now)
+
+            bot = _FakeBot()
+            # Before due time: nothing deleted
+            res_early = await sweep_due_deletions(bot, repos, now=base_now + timedelta(minutes=5))
+            self.assertEqual(res_early["deleted"], 0)
+            self.assertEqual(len(repos.records), 2)
+
+            # At 10 minutes: message 2 deleted and removed, message 3 stays
+            res_due = await sweep_due_deletions(bot, repos, now=base_now + timedelta(minutes=10))
+            self.assertEqual(res_due["deleted"], 1)
+            self.assertEqual(bot.deleted, [(100, 2)])
+            self.assertIn((100, 3), repos.records)
+            self.assertNotIn((100, 2), repos.records)
+
+        asyncio.run(run())
+
+    def test_inr_default_plans_and_migration_003_present(self) -> None:
+        expected = [
+            ("plan_7d", 7, 10, "⭐ 7 Days — ₹10"),
+            ("plan_30d", 30, 35, "🔥 30 Days — ₹35"),
+            ("plan_90d", 90, 99, "💎 90 Days — ₹99"),
+            ("plan_180d", 180, 179, "🚀 180 Days — ₹179"),
+            ("plan_365d", 365, 299, "👑 365 Days — ₹299"),
+        ]
+        self.assertEqual(len(DEFAULT_PLANS), 5)
+        for plan, (pid, days, price, label) in zip(DEFAULT_PLANS, expected):
+            self.assertEqual(plan["plan_id"], pid)
+            self.assertEqual(plan["duration_days"], days)
+            self.assertEqual(plan["price"], price)
+            self.assertEqual(plan["currency"], "INR")
+            self.assertEqual(format_amount(price, "INR"), f"₹{price}")
+            self.assertEqual(plan_button_label(plan), label)
+
+        self.assertEqual(Collections.PENDING_DELETES, "pending_deletes")
+        migrations_py = (ROOT / "database" / "migrations.py").read_text(encoding="utf-8")
+        self.assertIn("update_inr_plans_and_pending_deletes", migrations_py)
+        self.assertIn('(3, "update_inr_plans_and_pending_deletes"', migrations_py)
+        self.assertIn("Collections.PENDING_DELETES", migrations_py)
+        self.assertIn("premium_daily_search_limit", migrations_py)
+
+        indexes_py = (ROOT / "database" / "indexes.py").read_text(encoding="utf-8")
+        self.assertIn("Collections.PENDING_DELETES", indexes_py)
+        self.assertIn("idx_pending_delete_at", indexes_py)
+
+    def test_payment_qr_flow_and_env_loading(self) -> None:
+        env = {
+            "BOT_TOKEN": "123456:TESTTOKEN",
+            "OWNER_ID": "12345",
+            "MONGO_URI": "mongodb://localhost:27017",
+            "AUTO_DELETE_MINUTES": "15",
+            "BANNER_URLS": "https://example.com/1.jpg, https://example.com/2.jpg",
+            "PAYMENT_QR_URL": "https://example.com/qr.jpg",
+            "UPI_ID": "merchant@upi",
+            "PAYMENT_NOTE": "Include Telegram ID in remarks",
+        }
+        with patch.dict(os.environ, env, clear=False):
+            cfg = load_settings(validate=True)
+        self.assertEqual(cfg.auto_delete_minutes, 15)
+        self.assertEqual(cfg.banner_urls, ("https://example.com/1.jpg", "https://example.com/2.jpg"))
+        self.assertEqual(cfg.payment_qr_url, "https://example.com/qr.jpg")
+        self.assertEqual(cfg.upi_id, "merchant@upi")
+        self.assertEqual(cfg.payment_note, "Include Telegram ID in remarks")
+
+        pay_py = (ROOT / "handlers" / "user" / "payments.py").read_text(encoding="utf-8")
+        self.assertIn("def _resolve_qr_source(", pay_py)
+        self.assertIn("def _send_payment_qr_card(", pay_py)
+        self.assertIn("settings.payment_qr_url", pay_py)
+        self.assertIn("settings.upi_id", pay_py)
+        self.assertIn("settings.payment_note", pay_py)
+        self.assertIn("link_preview_options=_NO_PREVIEW", pay_py)
+        self.assertIn("log_channel.log_event(", pay_py)
+        self.assertIn("payment_qr_keyboard(", pay_py)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

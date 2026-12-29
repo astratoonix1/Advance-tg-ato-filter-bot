@@ -4,10 +4,11 @@
 #                             Keep original copyright & creator credit intact.
 # ---------------------------------------------------------------------------
 
-"""Async MongoDB repository layer covering all 13 collections."""
+"""Async MongoDB repository layer covering all 14 collections."""
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import datetime, timedelta
 from typing import Any
@@ -320,6 +321,16 @@ class DatabaseRepositories:
     async def get_movie_by_tmdb_id(self, tmdb_id: int) -> dict[str, Any] | None:
         return await self.db[Collections.MOVIES].find_one({"tmdb_id": tmdb_id})
 
+    async def get_movie_by_id(self, movie_id: str) -> dict[str, Any] | None:
+        from bson import ObjectId
+        from bson.errors import InvalidId
+
+        try:
+            oid = ObjectId(str(movie_id))
+        except (InvalidId, TypeError, ValueError):
+            return None
+        return await self.db[Collections.MOVIES].find_one({"_id": oid})
+
     async def list_movies(self, *, sort_field: str = "created_at", limit: int = 20, skip: int = 0) -> list[dict[str, Any]]:
         allowed = {"created_at", "popularity", "rating", "year"}
         field = sort_field if sort_field in allowed else "created_at"
@@ -393,6 +404,57 @@ class DatabaseRepositories:
 
     async def count_all_files(self) -> int:
         return await self.db[Collections.FILES].count_documents({})
+
+    async def find_files_for_movie(
+        self,
+        *,
+        tmdb_id: int | None = None,
+        title: str = "",
+        year: int | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """Match indexed files by tmdb_id first, falling back to normalized title/year."""
+        if tmdb_id:
+            by_tmdb = (
+                await self.db[Collections.FILES]
+                .find({"tmdb_id": int(tmdb_id)})
+                .sort("indexed_at", DESCENDING)
+                .limit(limit)
+                .to_list(length=limit)
+            )
+            if by_tmdb:
+                return by_tmdb
+
+        clean = re.sub(r"[^a-z0-9\s]", " ", (title or "").lower())
+        tokens = [re.escape(tok) for tok in clean.split() if len(tok) >= 2][:6]
+        if not tokens:
+            return []
+
+        norm_title = " ".join(clean.split())
+        exact_query: dict[str, Any] = {"normalized_title": norm_title}
+        if year:
+            exact_query["year"] = int(year)
+        exact_hits = (
+            await self.db[Collections.FILES]
+            .find(exact_query)
+            .sort("indexed_at", DESCENDING)
+            .limit(limit)
+            .to_list(length=limit)
+        )
+        if exact_hits:
+            return exact_hits
+
+        return await self.search_files(tokens=tokens, year=int(year) if year else None, limit=limit)
+
+    async def count_files_for_movie(
+        self,
+        *,
+        tmdb_id: int | None = None,
+        title: str = "",
+        year: int | None = None,
+    ) -> int:
+        hits = await self.find_files_for_movie(tmdb_id=tmdb_id, title=title, year=year, limit=50)
+        return len(hits)
 
     async def export_all_files(self) -> list[dict[str, Any]]:
         """Fetch every indexed movie/file document preserving all original MongoDB fields."""
@@ -728,6 +790,51 @@ class DatabaseRepositories:
             .sort("started_at", DESCENDING)
             .limit(limit)
             .to_list(length=limit)
+        )
+
+    # ---------- PENDING DELETES (AUTO-DELETE TIMER) ----------
+
+    async def schedule_pending_delete(
+        self,
+        *,
+        chat_id: int,
+        message_id: int,
+        delete_at: datetime,
+    ) -> None:
+        """Persist a scheduled auto-delete entry so timers survive restarts."""
+        now = utc_now()
+        await self.db[Collections.PENDING_DELETES].update_one(
+            {"chat_id": int(chat_id), "message_id": int(message_id)},
+            {
+                "$set": {
+                    "chat_id": int(chat_id),
+                    "message_id": int(message_id),
+                    "delete_at": ensure_utc(delete_at),
+                    "updated_at": now,
+                },
+                "$setOnInsert": {"created_at": now},
+            },
+            upsert=True,
+        )
+
+    async def list_due_pending_deletes(
+        self,
+        *,
+        now: datetime | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        cutoff = ensure_utc(now) or utc_now()
+        return (
+            await self.db[Collections.PENDING_DELETES]
+            .find({"delete_at": {"$lte": cutoff}})
+            .sort("delete_at", 1)
+            .limit(limit)
+            .to_list(length=limit)
+        )
+
+    async def remove_pending_delete(self, chat_id: int, message_id: int) -> None:
+        await self.db[Collections.PENDING_DELETES].delete_one(
+            {"chat_id": int(chat_id), "message_id": int(message_id)}
         )
 
     # ---------- STATS ----------

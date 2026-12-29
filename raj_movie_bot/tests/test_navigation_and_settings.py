@@ -94,8 +94,13 @@ class TestNavigationAndSettings(unittest.TestCase):
         self.assertIn('text="🎬 Movie Group"', deliv_block)
         self.assertIn('text="📢 Update Channel"', deliv_block)
 
+        delivery_py = (ROOT / "services" / "file_delivery.py").read_text(encoding="utf-8")
+        self.assertEqual(delivery_py.count("reply_markup=delivery_kb"), 3)
+        self.assertIn("schedule_message_deletion(", delivery_py)
+        self.assertIn("append_auto_delete_notice(", delivery_py)
+
         search_py = (ROOT / "handlers" / "user" / "search.py").read_text(encoding="utf-8")
-        self.assertEqual(search_py.count("reply_markup=delivery_kb"), 3)
+        self.assertIn("deliver_indexed_file(", search_py)
 
         start_py = (ROOT / "handlers" / "user" / "start.py").read_text(encoding="utf-8")
         info_block = start_py.split("async def cb_info_from_file", 1)[1].split("\n@router.", 1)[0]

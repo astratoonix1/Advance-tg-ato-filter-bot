@@ -9,9 +9,16 @@
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from services.auto_delete import (
+        append_auto_delete_notice,
+        format_auto_delete_notice,
+        schedule_message_deletion,
+        sweep_due_deletions,
+    )
     from services.broadcaster import BroadcasterService
     from services.cache import CacheService
     from services.exporter import write_plain_json_exports
+    from services.file_delivery import build_file_caption, deliver_indexed_file
     from services.force_sub import ForceSubscribeService
     from services.premium import PremiumService
     from services.scheduler import BotScheduler
@@ -24,6 +31,12 @@ __all__ = [
     "ForceSubscribeService",
     "PremiumService",
     "StatsService",
+    "append_auto_delete_notice",
+    "build_file_caption",
+    "deliver_indexed_file",
+    "format_auto_delete_notice",
+    "schedule_message_deletion",
+    "sweep_due_deletions",
     "write_plain_json_exports",
 ]
 
@@ -34,6 +47,12 @@ _EXPORTS = {
     "ForceSubscribeService": ("services.force_sub", "ForceSubscribeService"),
     "PremiumService": ("services.premium", "PremiumService"),
     "StatsService": ("services.stats", "StatsService"),
+    "append_auto_delete_notice": ("services.auto_delete", "append_auto_delete_notice"),
+    "build_file_caption": ("services.file_delivery", "build_file_caption"),
+    "deliver_indexed_file": ("services.file_delivery", "deliver_indexed_file"),
+    "format_auto_delete_notice": ("services.auto_delete", "format_auto_delete_notice"),
+    "schedule_message_deletion": ("services.auto_delete", "schedule_message_deletion"),
+    "sweep_due_deletions": ("services.auto_delete", "sweep_due_deletions"),
     "write_plain_json_exports": ("services.exporter", "write_plain_json_exports"),
 }
 

@@ -12,7 +12,7 @@ from typing import Any, Tuple
 
 
 class Collections:
-    """Canonical names for all 13 MongoDB collections."""
+    """Canonical names for all 14 MongoDB collections."""
 
     USERS = "users"
     ADMINS = "admins"
@@ -27,6 +27,7 @@ class Collections:
     BROADCASTS = "broadcasts"
     ACTIVITY_LOGS = "activity_logs"
     INDEXING_JOBS = "indexing_jobs"
+    PENDING_DELETES = "pending_deletes"
 
 
 ALL_COLLECTIONS: Tuple[str, ...] = (
@@ -43,6 +44,7 @@ ALL_COLLECTIONS: Tuple[str, ...] = (
     Collections.BROADCASTS,
     Collections.ACTIVITY_LOGS,
     Collections.INDEXING_JOBS,
+    Collections.PENDING_DELETES,
 )
 
 # --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
@@ -50,43 +52,63 @@ ALL_COLLECTIONS: Tuple[str, ...] = (
 DEFAULT_PLANS: list[dict[str, Any]] = [
     {
         "plan_id": "plan_7d",
-        "name": "Weekly Starter",
+        "name": "Starter — 7 Days",
+        "emoji": "⭐",
+        "badge": "~₹1.43/day",
         "duration_days": 7,
-        "price": 49,
-        "currency": "INR",
-        "daily_search_limit": 120,
-        "active": True,
-        "description": "7 days priority search, extended history, and quality filters.",
-    },
-    {
-        "plan_id": "plan_30d",
-        "name": "Monthly Pro",
-        "duration_days": 30,
-        "price": 149,
+        "price": 10,
         "currency": "INR",
         "daily_search_limit": 250,
         "active": True,
-        "description": "30 days high-limit priority search, full history, and badge.",
+        "description": "Fast direct delivery, priority movie requests, and full daily search quota.",
+    },
+    {
+        "plan_id": "plan_30d",
+        "name": "Monthly — 30 Days",
+        "emoji": "🔥",
+        "badge": "Popular · Save ~18%",
+        "duration_days": 30,
+        "price": 35,
+        "currency": "INR",
+        "daily_search_limit": 250,
+        "active": True,
+        "description": "Popular monthly pass (~₹1.17/day) with fast direct delivery and priority movie requests.",
     },
     {
         "plan_id": "plan_90d",
-        "name": "Quarterly Plus",
+        "name": "Quarterly — 90 Days",
+        "emoji": "💎",
+        "badge": "Save ~23%",
         "duration_days": 90,
-        "price": 399,
+        "price": 99,
         "currency": "INR",
-        "daily_search_limit": 400,
+        "daily_search_limit": 250,
         "active": True,
-        "description": "90 days priority access with best monthly value.",
+        "description": "90-day access (~₹1.10/day) with fast direct delivery and priority movie requests.",
     },
     {
         "plan_id": "plan_180d",
-        "name": "Half-Yearly Max",
+        "name": "Half-Yearly — 180 Days",
+        "emoji": "🚀",
+        "badge": "Save ~30%",
         "duration_days": 180,
-        "price": 699,
+        "price": 179,
         "currency": "INR",
-        "daily_search_limit": 600,
+        "daily_search_limit": 250,
         "active": True,
-        "description": "180 days Ultimate Pro Max experience and priority support.",
+        "description": "180-day access (~₹0.99/day) with fast direct delivery and priority movie requests.",
+    },
+    {
+        "plan_id": "plan_365d",
+        "name": "Yearly — 365 Days",
+        "emoji": "👑",
+        "badge": "Best Value · Save ~43%",
+        "duration_days": 365,
+        "price": 299,
+        "currency": "INR",
+        "daily_search_limit": 250,
+        "active": True,
+        "description": "Full year access (~₹0.82/day) with fast direct delivery and priority movie requests.",
     },
 ]
 

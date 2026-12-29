@@ -273,6 +273,7 @@ async def main() -> None:
         await register_bot_commands(bot, settings, repos)
         me = await bot.get_me()
         logger.info("Bot authenticated as @%s (id=%s)", me.username, me.id)
+        await scheduler.run_startup_auto_delete_sweep()
         if log_channel.enabled:
             await log_channel.log_event(
                 bot,
