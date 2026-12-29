@@ -120,7 +120,7 @@ async def cb_quick_add_db_channel(
             bot,
             "➕ Auto-Index DB Channel Added",
             channel_id=ch_id,
-            title=escape_html(title),
+            channel_title=escape_html(title),
             added_by=callback.from_user.id,
         )
     await callback.answer(f"Added {title} as auto-index DB channel!", show_alert=True)
@@ -178,7 +178,7 @@ async def cmd_add_channel(
             bot,
             "📡 Channel Connected",
             channel_id=ch_id,
-            title=escape_html(title),
+            channel_title=escape_html(title),
             type=ctype,
             added_by=message.from_user.id,
         )

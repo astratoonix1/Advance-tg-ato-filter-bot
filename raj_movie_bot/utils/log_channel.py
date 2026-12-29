@@ -47,7 +47,7 @@ class LogChannelService:
             logger.warning("Unexpected LOG_CHANNEL_ID error: %s", exc)
             return False
 
-    async def log_event(self, bot: Bot, title: str, **details: Any) -> bool:
+    async def log_event(self, bot: Bot, title: str, /, **details: Any) -> bool:
         lines = [f"<b>{title}</b>"]
         for key, value in details.items():
             label = key.replace("_", " ").title()

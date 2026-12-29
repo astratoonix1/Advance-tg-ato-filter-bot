@@ -274,7 +274,7 @@ async def main() -> None:
             await log_channel.log_event(
                 bot,
                 "🚀 Bot Started",
-                bot=f"@{me.username}",
+                bot_username=f"@{me.username}",
                 version=settings.bot_version,
                 env=settings.environment,
             )
