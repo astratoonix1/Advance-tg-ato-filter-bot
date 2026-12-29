@@ -1,0 +1,33 @@
+# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+# Koyeb Service Specification (Docker)
+name: raj-movie-bot
+services:
+  - name: bot
+    type: web
+    docker:
+      dockerfile: ./Dockerfile
+    ports:
+      - port: 8000
+        protocol: http
+    routes:
+      - path: /
+        port: 8000
+    health_checks:
+      - http:
+          port: 8000
+          path: /healthz
+    env:
+      - key: PORT
+        value: "8000"
+      - key: OWNER_NAME
+        value: Raj
+      - key: OWNER_USERNAME
+        value: raj_dev_01
+      - key: DEVELOPER_CREDIT
+        value: "Raj (@raj_dev_01)"
+      - key: MONGO_DB_NAME
+        value: raj_movie_bot
+      - key: HOSTING_PROVIDER
+        value: Koyeb
+      - key: LOG_LEVEL
+        value: INFO

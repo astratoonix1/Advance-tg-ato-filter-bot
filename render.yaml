@@ -1,0 +1,36 @@
+# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+services:
+  - type: web
+    name: raj-movie-bot
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    plan: free
+    healthCheckPath: /healthz
+    envVars:
+      - key: BOT_TOKEN
+        sync: false
+      - key: OWNER_ID
+        sync: false
+      - key: OWNER_NAME
+        value: Raj
+      - key: OWNER_USERNAME
+        value: raj_dev_01
+      - key: DEVELOPER_CREDIT
+        value: "Raj (@raj_dev_01)"
+      - key: ADMIN_IDS
+        sync: false
+      - key: MONGO_URI
+        sync: false
+      - key: MONGO_DB_NAME
+        value: raj_movie_bot
+      - key: REDIS_URL
+        sync: false
+      - key: TMDB_API_KEY
+        sync: false
+      - key: PORT
+        value: "8000"
+      - key: HOSTING_PROVIDER
+        value: Render
+      - key: LOG_LEVEL
+        value: INFO

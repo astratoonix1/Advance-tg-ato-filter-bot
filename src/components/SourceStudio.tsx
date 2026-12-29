@@ -161,7 +161,28 @@ export function SourceStudio({ tree, stats, loadingTree }: SourceStudioProps) {
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-[290px_minmax(0,1fr)] gap-4 lg:h-[calc(100vh-230px)] min-h-[560px]">
+      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+        <span className="text-slate-500 dark:text-slate-400 mr-1">Deploy Files:</span>
+        {['Dockerfile', 'docker-compose.yml', 'requirements.txt', 'render.yaml', 'koyeb.yaml', 'Procfile', '.env.example', 'bot.py'].map((quickFile) => (
+          <button
+            key={quickFile}
+            type="button"
+            onClick={() => {
+              setSearchQuery('');
+              setSelectedPath(quickFile);
+            }}
+            className={`px-2.5 py-1 font-mono rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              selectedPath === quickFile
+                ? 'bg-sky-600 text-white border-sky-600'
+                : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-sky-500'
+            }`}
+          >
+            {quickFile}
+          </button>
+        ))}
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-[290px_minmax(0,1fr)] gap-4 lg:h-[calc(100vh-270px)] min-h-[560px]">
         <aside className="flex flex-col min-h-0 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
           <div className="p-2.5 border-b border-slate-200 dark:border-slate-800">
             <div className="relative">
