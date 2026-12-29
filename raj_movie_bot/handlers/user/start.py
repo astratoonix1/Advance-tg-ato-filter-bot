@@ -8,13 +8,20 @@ from typing import Callable
 
 from aiogram import Bot, F, Router
 from aiogram.filters import Command
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, FSInputFile, Message
 
-from branding import DEVELOPER_HTML_LINK, DEVELOPER_NAME, ensure_developer_credit
+from branding import (
+    DEVELOPER_HTML_LINK,
+    DEVELOPER_NAME,
+    DEVELOPER_PHOTO_PATH,
+    DEVELOPER_USERNAME,
+    developer_photo_exists,
+    ensure_developer_credit,
+)
 from config import Settings
 from database.connection import DatabaseManager
 from database.repositories import DatabaseRepositories
-from keyboards.user_kb import main_menu_keyboard
+from keyboards.user_kb import developer_profile_keyboard, main_menu_keyboard
 from services.force_sub import ForceSubscribeService
 from utils.security import escape_html
 from utils.time_utils import format_uptime
@@ -227,6 +234,55 @@ async def cb_verify_force_sub(
     )
     if callback.message:
         await callback.message.answer(text, reply_markup=kb)
+
+
+async def _send_developer_profile(
+    target_message: Message,
+    settings: Settings,
+    repos: DatabaseRepositories,
+    t: Translator,
+) -> None:
+    profile = await repos.get_setting("bot_profile", {}) or {}
+    update_ch = str(profile.get("update_channel") or settings.update_channel)
+    caption = (
+        f"👨‍💻 <b>Developer Profile</b>\n\n"
+        f"• Name: <b>{DEVELOPER_NAME}</b>\n"
+        f"• Username: {DEVELOPER_HTML_LINK} (<code>{DEVELOPER_USERNAME}</code>)\n"
+        f"• Bot: <b>{escape_html(settings.bot_name)}</b> v{escape_html(settings.bot_version)}\n"
+        f"• Stack: Python {platform.python_version()} · Aiogram 3.25+ · MongoDB · Redis · TMDB\n\n"
+        f"<i>Built with clean modular architecture and colorful Telegram buttons.</i>"
+    )
+    kb = developer_profile_keyboard(t, update_channel=update_ch)
+    if developer_photo_exists():
+        await target_message.answer_photo(
+            photo=FSInputFile(str(DEVELOPER_PHOTO_PATH)),
+            caption=caption,
+            reply_markup=kb,
+        )
+    else:
+        await target_message.answer(caption, reply_markup=kb)
+
+
+@router.message(Command("developer"))
+async def cmd_developer(
+    message: Message,
+    settings: Settings,
+    repos: DatabaseRepositories,
+    t: Translator,
+) -> None:
+    await _send_developer_profile(message, settings, repos, t)
+
+
+@router.callback_query(F.data == "menu:developer")
+async def cb_developer(
+    callback: CallbackQuery,
+    settings: Settings,
+    repos: DatabaseRepositories,
+    t: Translator,
+) -> None:
+    await callback.answer()
+    if callback.message:
+        await _send_developer_profile(callback.message, settings, repos, t)
 
 
 @router.callback_query(F.data == "noop")

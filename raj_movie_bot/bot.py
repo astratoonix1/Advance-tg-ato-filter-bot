@@ -62,6 +62,7 @@ async def register_bot_commands(bot: Bot) -> None:
         BotCommand(command="settings", description="User settings"),
         BotCommand(command="help", description="Help & search tips"),
         BotCommand(command="about", description="Bot & developer details"),
+        BotCommand(command="developer", description="Developer profile & photo (@raj_dev_01)"),
     ]
     await bot.set_my_commands(commands, scope=BotCommandScopeDefault())
 

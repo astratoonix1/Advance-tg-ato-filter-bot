@@ -3,7 +3,7 @@ import { Check, Search, ShieldCheck, Send } from 'lucide-react';
 import { SIM_SAMPLE_CATALOG, SIM_TRANSLATIONS, type SimMovieItem } from '../data/architectureData';
 import type { SimLang, SimRole } from '../types';
 
-type Screen = 'home' | 'search' | 'movie' | 'account' | 'premium' | 'history' | 'admin' | 'help' | 'about';
+type Screen = 'home' | 'search' | 'movie' | 'account' | 'premium' | 'history' | 'admin' | 'help' | 'about' | 'developer';
 
 interface PaymentRequest {
   id: string;
@@ -291,6 +291,23 @@ export function BotSimulator() {
                       </button>
                     ))}
                   </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setScreen('developer')}
+                      className="px-3 py-2 text-xs font-medium text-white bg-emerald-600 hover:bg-emerald-700 rounded-md transition-colors cursor-pointer truncate"
+                    >
+                      {t.developer}
+                    </button>
+                    <a
+                      href="https://t.me/raj_dev_01"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="px-3 py-2 text-xs font-medium text-white bg-sky-600 hover:bg-sky-700 rounded-md transition-colors cursor-pointer truncate text-center"
+                    >
+                      {t.developerProfile}
+                    </a>
+                  </div>
                   {role === 'admin' && (
                     <button
                       type="button"
@@ -554,7 +571,7 @@ export function BotSimulator() {
                 <div className="text-xs text-slate-700 dark:text-slate-300 space-y-1.5 font-mono">
                   <div className="text-sm font-sans font-semibold text-slate-900 dark:text-slate-100">Commands</div>
                   <div>/start · /search · /trending · /top · /latest</div>
-                  <div>/history · /account · /myplan · /language · /about</div>
+                  <div>/history · /account · /myplan · /language · /about · /developer</div>
                   <div className="text-slate-500 pt-1">Tip: try typing &ldquo;avngers&rdquo; to trigger fuzzy spelling suggestion.</div>
                 </div>
               )}
@@ -562,9 +579,46 @@ export function BotSimulator() {
               {screen === 'about' && (
                 <div className="text-xs text-slate-700 dark:text-slate-300 space-y-1 font-mono">
                   <div className="text-sm font-sans font-semibold text-slate-900 dark:text-slate-100">About Raj Movie Bot</div>
-                  <div>Version 3.0.0 · Python 3.12 · Aiogram 3</div>
+                  <div>Version 3.0.0 · Python 3.12 · Aiogram 3.25+</div>
+                  <div>Developer: Raj (@raj_dev_01)</div>
                   <div>Database: MongoDB (Motor) · Cache: Redis</div>
                   <div>TMDB API v3 · APScheduler · Docker</div>
+                </div>
+              )}
+
+              {screen === 'developer' && (
+                <div className="space-y-3 text-xs">
+                  <div className="overflow-hidden rounded-lg border border-slate-200 dark:border-slate-700 max-w-[280px] bg-slate-100 dark:bg-slate-950">
+                    <img
+                      src="/assets/aistudio/1797266607180_2_0d57e964.jpg"
+                      alt="Raj (@raj_dev_01) developer profile"
+                      referrerPolicy="no-referrer"
+                      className="w-full aspect-square object-cover"
+                    />
+                  </div>
+                  <div className="space-y-1 text-slate-700 dark:text-slate-300 font-mono">
+                    <div className="text-sm font-sans font-semibold text-slate-900 dark:text-slate-100">Developer Profile</div>
+                    <div>Name: Raj · Username: @raj_dev_01</div>
+                    <div>Project: Raj Movie Bot — Ultimate Pro Max v3.0.0</div>
+                    <div>Asset: raj_movie_bot/assets/developer_profile.jpg</div>
+                  </div>
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    <a
+                      href="https://t.me/raj_dev_01"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="px-3.5 py-2 text-xs font-medium text-white bg-sky-600 hover:bg-sky-700 rounded-md transition-colors"
+                    >
+                      Contact @raj_dev_01
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => setScreen('home')}
+                      className="px-3.5 py-2 text-xs font-medium text-white bg-emerald-600 hover:bg-emerald-700 rounded-md transition-colors cursor-pointer"
+                    >
+                      Back to Menu
+                    </button>
+                  </div>
                 </div>
               )}
             </div>

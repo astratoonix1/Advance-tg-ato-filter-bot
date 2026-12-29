@@ -10,6 +10,7 @@ interface SourceStudioProps {
 }
 
 const DEFAULT_EXPANDED = new Set([
+  'assets',
   'handlers',
   'handlers/user',
   'handlers/admin',
@@ -18,6 +19,8 @@ const DEFAULT_EXPANDED = new Set([
   'services',
   'tests',
 ]);
+
+const isImageFile = (p: string) => /\.(jpg|jpeg|png|webp|gif)$/i.test(p);
 
 export function SourceStudio({ tree, stats, loadingTree }: SourceStudioProps) {
   const [expanded, setExpanded] = useState<Set<string>>(DEFAULT_EXPANDED);
@@ -30,6 +33,12 @@ export function SourceStudio({ tree, stats, loadingTree }: SourceStudioProps) {
   const [errorMsg, setErrorMsg] = useState<string>('');
 
   useEffect(() => {
+    if (isImageFile(selectedPath)) {
+      setFileData(null);
+      setLoadingFile(false);
+      setErrorMsg('');
+      return;
+    }
     let active = true;
     const loadFile = async () => {
       setLoadingFile(true);
@@ -155,7 +164,7 @@ export function SourceStudio({ tree, stats, loadingTree }: SourceStudioProps) {
           <div>
             <div className="text-xs text-slate-500 dark:text-slate-400">Automated Tests</div>
             <div className="text-xl font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
-              26 passing · {stats.testFiles} suites
+              27 passing · {stats.testFiles} suites
             </div>
           </div>
         </div>
@@ -163,7 +172,7 @@ export function SourceStudio({ tree, stats, loadingTree }: SourceStudioProps) {
 
       <div className="flex flex-wrap items-center gap-1.5 text-xs">
         <span className="text-slate-500 dark:text-slate-400 mr-1">Deploy Files:</span>
-        {['Dockerfile', 'docker-compose.yml', 'requirements.txt', 'render.yaml', 'koyeb.yaml', 'Procfile', '.env.example', 'bot.py'].map((quickFile) => (
+        {['Dockerfile', 'docker-compose.yml', 'requirements.txt', 'render.yaml', 'koyeb.yaml', 'Procfile', '.env.example', 'bot.py', 'assets/developer_profile.jpg'].map((quickFile) => (
           <button
             key={quickFile}
             type="button"
@@ -247,7 +256,32 @@ export function SourceStudio({ tree, stats, loadingTree }: SourceStudioProps) {
         </aside>
 
         <div className="min-h-0 h-full">
-          {errorMsg ? (
+          {isImageFile(selectedPath) ? (
+            <div className="h-full flex flex-col bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+              <div className="flex items-center justify-between gap-4 px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/80">
+                <span className="font-mono text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                  raj_movie_bot/{selectedPath}
+                </span>
+                <a
+                  href={`/api/project/asset?path=${encodeURIComponent(selectedPath)}`}
+                  download={selectedPath.split('/').pop()}
+                  className="px-3 py-1.5 text-xs font-medium text-white bg-sky-600 hover:bg-sky-700 rounded-md whitespace-nowrap shrink-0"
+                >
+                  Save Image
+                </a>
+              </div>
+              <div className="flex-1 flex flex-col items-center justify-center p-6 gap-4 bg-slate-50 dark:bg-slate-950/60 overflow-auto">
+                <img
+                  src={`/api/project/asset?path=${encodeURIComponent(selectedPath)}`}
+                  alt="Developer Profile — @raj_dev_01"
+                  className="max-h-[420px] w-auto rounded-lg object-cover border border-slate-200 dark:border-slate-800"
+                />
+                <div className="text-xs text-slate-500 dark:text-slate-400">
+                  Bundled developer profile photo shown by <code className="font-mono">/developer</code> and the bottom Developer button.
+                </div>
+              </div>
+            </div>
+          ) : errorMsg ? (
             <div className="p-6 text-sm text-rose-700 dark:text-rose-400 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg">
               {errorMsg}
             </div>

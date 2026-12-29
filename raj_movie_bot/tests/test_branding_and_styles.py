@@ -55,6 +55,11 @@ class TestBrandingAndButtonStyles(unittest.TestCase):
                         unstyled.append(f"{kb_file.name}:{node.lineno}")
         self.assertEqual(unstyled, [], f"Buttons missing color style: {unstyled}")
 
+    def test_developer_profile_photo_exists(self) -> None:
+        self.assertTrue(branding.developer_photo_exists(), "Missing raj_movie_bot/assets/developer_profile.jpg")
+        header = branding.DEVELOPER_PHOTO_PATH.read_bytes()[:3]
+        self.assertEqual(header, b"\xff\xd8\xff", "developer_profile.jpg must be a valid JPEG image")
+
 
 if __name__ == "__main__":
     unittest.main()

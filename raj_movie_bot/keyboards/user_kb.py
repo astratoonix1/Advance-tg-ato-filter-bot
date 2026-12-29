@@ -60,9 +60,46 @@ def main_menu_keyboard(
     if ext_row:
         rows.append(ext_row)
 
+    rows.append(
+        [
+            InlineKeyboardButton(
+                text=t("btn_developer"),
+                callback_data="menu:developer",
+                style=STYLE_GREEN,
+            ),
+            InlineKeyboardButton(
+                text=t("btn_developer_profile"),
+                url="https://t.me/raj_dev_01",
+                style=STYLE_BLUE,
+            ),
+        ]
+    )
+
     if is_admin:
         rows.append([InlineKeyboardButton(text=t("btn_admin"), callback_data="adm:dash", style=STYLE_RED)])
 
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def developer_profile_keyboard(
+    t: Translator,
+    *,
+    update_channel: str = "",
+) -> InlineKeyboardMarkup:
+    """Colorful keyboard attached to the Developer Profile photo card."""
+    rows: list[list[InlineKeyboardButton]] = [
+        [
+            InlineKeyboardButton(
+                text="👤 Contact @raj_dev_01",
+                url="https://t.me/raj_dev_01",
+                style=STYLE_BLUE,
+            )
+        ]
+    ]
+    update_url = normalize_tg_link(update_channel)
+    if update_url:
+        rows.append([InlineKeyboardButton(text=t("btn_update_channel"), url=update_url, style=STYLE_GREEN)])
+    rows.append([InlineKeyboardButton(text=t("btn_home"), callback_data="menu:home", style=STYLE_BLUE)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
