@@ -23,6 +23,7 @@ CREDIT_FOOTER = f"© Creator: {DEVELOPER_NAME} ({DEVELOPER_HTML_LINK})"
 ASSETS_DIR = Path(__file__).resolve().parent / "assets"
 BANNER_PHOTO_PATH = ASSETS_DIR / "banner.jpg"
 DEVELOPER_PHOTO_PATH = ASSETS_DIR / "developer_profile.jpg"
+DEVELOPER_ALT_PHOTO_PATH = ASSETS_DIR / "developer.jpg"
 
 __author__ = DEVELOPER_USERNAME
 __creator_url__ = DEVELOPER_URL
@@ -33,9 +34,17 @@ def banner_photo_exists() -> bool:
     return BANNER_PHOTO_PATH.is_file() and BANNER_PHOTO_PATH.stat().st_size > 0
 
 
+def resolve_developer_photo_path() -> Path | None:
+    """Return the first existing developer photo path (developer.jpg or developer_profile.jpg)."""
+    for candidate in (DEVELOPER_ALT_PHOTO_PATH, DEVELOPER_PHOTO_PATH):
+        if candidate.is_file() and candidate.stat().st_size > 0:
+            return candidate
+    return None
+
+
 def developer_photo_exists() -> bool:
-    """Return True if the bundled developer profile photo is present on disk."""
-    return DEVELOPER_PHOTO_PATH.is_file() and DEVELOPER_PHOTO_PATH.stat().st_size > 0
+    """Return True if a bundled developer profile photo is present on disk."""
+    return resolve_developer_photo_path() is not None
 
 
 def ensure_developer_credit(text: str) -> str:

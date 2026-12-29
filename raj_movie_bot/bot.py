@@ -176,7 +176,10 @@ async def main() -> None:
     # 5. Bot & Dispatcher
     bot = Bot(
         token=settings.bot_token,
-        default=DefaultBotProperties(parse_mode=ParseMode.HTML),
+        default=DefaultBotProperties(
+            parse_mode=ParseMode.HTML,
+            link_preview_is_disabled=True,
+        ),
     )
     dp = Dispatcher(storage=MemoryStorage())
 

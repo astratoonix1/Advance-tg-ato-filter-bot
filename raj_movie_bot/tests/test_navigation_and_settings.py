@@ -52,8 +52,7 @@ class TestNavigationAndSettings(unittest.TestCase):
 
     def test_start_and_admin_handlers_use_safe_edit(self) -> None:
         start_py = (ROOT / "handlers" / "user" / "start.py").read_text(encoding="utf-8")
-        self.assertIn("safe_edit_or_send(callback, text, reply_markup=back_home_keyboard(t))", start_py)
-        self.assertIn("safe_edit_or_send(callback, caption, reply_markup=kb)", start_py)
+        self.assertIn("safe_edit_or_send(callback, text, reply_markup=kb)", start_py)
         self.assertIn("top_searches_keyboard(t)", start_py)
         self.assertIn("LinkPreviewOptions(is_disabled=True)", start_py)
         self.assertNotIn("Python 3.12", start_py)
@@ -61,6 +60,68 @@ class TestNavigationAndSettings(unittest.TestCase):
         payments_py = (ROOT / "handlers" / "admin" / "payments.py").read_text(encoding="utf-8")
         self.assertIn("safe_edit_caption_or_text(", payments_py)
         self.assertIn("admin_back_keyboard()", payments_py)
+
+    def test_start_caption_is_clean_and_disables_link_previews(self) -> None:
+        start_py = (ROOT / "handlers" / "user" / "start.py").read_text(encoding="utf-8")
+        # Extract _render_start_caption body only
+        fn_block = start_py.split("async def _render_start_caption", 1)[1].split("\nasync def ", 1)[0]
+        self.assertNotIn("Owner:", fn_block)
+        self.assertNotIn("Update Channel:", fn_block)
+        self.assertNotIn("Support Group:", fn_block)
+        self.assertNotIn("https://t.me/", fn_block)
+        self.assertIn("Bot Status:", fn_block)
+
+        # Global link_preview_is_disabled in bot.py + explicit _NO_PREVIEW in telegram_ui.py
+        bot_py = (ROOT / "bot.py").read_text(encoding="utf-8")
+        self.assertIn("link_preview_is_disabled=True", bot_py)
+        ui_py = (ROOT / "utils" / "telegram_ui.py").read_text(encoding="utf-8")
+        self.assertIn("link_preview_options=_NO_PREVIEW", ui_py)
+
+    def test_start_keyboard_layout_moves_support_into_info(self) -> None:
+        user_kb = (ROOT / "keyboards" / "user_kb.py").read_text(encoding="utf-8")
+        main_block = user_kb.split("def main_menu_keyboard", 1)[1].split("\ndef ", 1)[0]
+        self.assertIn('text="🎬 Movie Group"', main_block)
+        self.assertIn('text="📢 Update Channel"', main_block)
+        self.assertIn('text="❓ Help"', main_block)
+        self.assertIn('text="ℹ️ Info", callback_data="menu:info"', main_block)
+        self.assertNotIn("Support Group", main_block)
+        self.assertNotIn("Help & About", main_block)
+
+    def test_movie_delivery_keyboard_and_safe_info_callback(self) -> None:
+        user_kb = (ROOT / "keyboards" / "user_kb.py").read_text(encoding="utf-8")
+        deliv_block = user_kb.split("def file_delivery_keyboard", 1)[1].split("\ndef ", 1)[0]
+        self.assertIn('text="ℹ️ Info", callback_data="info:creator"', deliv_block)
+        self.assertIn('text="🎬 Movie Group"', deliv_block)
+        self.assertIn('text="📢 Update Channel"', deliv_block)
+
+        search_py = (ROOT / "handlers" / "user" / "search.py").read_text(encoding="utf-8")
+        self.assertEqual(search_py.count("reply_markup=delivery_kb"), 3)
+
+        start_py = (ROOT / "handlers" / "user" / "start.py").read_text(encoding="utf-8")
+        info_block = start_py.split("async def cb_info_from_file", 1)[1].split("\n@router.", 1)[0]
+        self.assertIn("is_media_message(callback.message)", info_block)
+        self.assertIn("await callback.message.answer(", info_block)
+        self.assertIn("link_preview_options=_NO_PREVIEW", info_block)
+
+    def test_info_and_developer_always_use_remote_creator_links(self) -> None:
+        start_py = (ROOT / "handlers" / "user" / "start.py").read_text(encoding="utf-8")
+        for fn_name in ("_build_info_payload", "_send_developer_profile"):
+            block = start_py.split(f"async def {fn_name}", 1)[1].split("\n@router.", 1)[0]
+            self.assertIn('creator_movie_group=ident["creator_movie_group"]', block)
+            self.assertIn('creator_update_channel=ident["creator_update_channel"]', block)
+            self.assertIn('creator_support_group=ident["creator_support_group"]', block)
+
+        user_kb = (ROOT / "keyboards" / "user_kb.py").read_text(encoding="utf-8")
+        info_kb_block = user_kb.split("def info_keyboard", 1)[1].split("\ndef ", 1)[0]
+        self.assertIn("💬 Support Group", info_kb_block)
+        self.assertIn("👨‍💻 Developer", info_kb_block)
+        self.assertIn('callback_data="msg:close"', info_kb_block)
+
+        dev_kb_block = user_kb.split("def developer_profile_keyboard", 1)[1].split("\ndef ", 1)[0]
+        self.assertIn("🎬 Movie Group", dev_kb_block)
+        self.assertIn("📢 Update Channel", dev_kb_block)
+        self.assertIn("💬 Support Group", dev_kb_block)
+        self.assertIn("⬅️ Back to Info", dev_kb_block)
 
     def test_fuzzy_search_toggle_defaults_to_true(self) -> None:
         settings_py = (ROOT / "handlers" / "admin" / "settings.py").read_text(encoding="utf-8")

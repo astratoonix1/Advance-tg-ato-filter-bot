@@ -98,6 +98,7 @@ class Settings:
     bot_name: str = "Advance Auto-Filter Movie Bot"
     bot_version: str = "3.1.0"
     banner_url: str = ""
+    developer_photo_url: str = ""
     developer_credit: str = DEVELOPER_CREDIT
     developer_username: str = f"@{DEVELOPER_HANDLE}"
     movie_group: str = ""
@@ -215,6 +216,7 @@ def load_settings(env_file: Path | None = None, *, validate: bool = True) -> Set
         bot_name=os.getenv("BOT_NAME", "Advance Auto-Filter Movie Bot").strip() or "Advance Auto-Filter Movie Bot",
         bot_version=os.getenv("BOT_VERSION", "3.1.0").strip() or "3.1.0",
         banner_url=os.getenv("BANNER_URL", "").strip(),
+        developer_photo_url=os.getenv("DEVELOPER_PHOTO_URL", "").strip(),
         developer_credit=os.getenv("DEVELOPER_CREDIT", DEVELOPER_CREDIT).strip() or DEVELOPER_CREDIT,
         movie_group=os.getenv("MOVIE_GROUP", "").strip(),
         update_channel=os.getenv("UPDATE_CHANNEL", "").strip(),

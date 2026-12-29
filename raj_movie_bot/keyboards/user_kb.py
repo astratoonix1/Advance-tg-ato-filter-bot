@@ -26,12 +26,12 @@ def main_menu_keyboard(
     is_admin: bool = False,
     movie_group: str = "",
     update_channel: str = "",
-    support_group: str = "",
+    support_group: str = "",  # retained for backwards call compatibility; moved to ℹ️ Info
 ) -> InlineKeyboardMarkup:
-    """Compact 5-row user menu + optional Row 6 Admin Panel (admins only)."""
+    """Compact 5-row user menu (Operator's 2 channels only) + Row 6 Admin Panel (admins only)."""
+    del support_group
     movie_url = normalize_tg_link(movie_group)
     update_url = normalize_tg_link(update_channel)
-    support_url = normalize_tg_link(support_group)
 
     rows: list[list[InlineKeyboardButton]] = [
         [
@@ -52,12 +52,6 @@ def main_menu_keyboard(
     if row3:
         rows.append(row3)
 
-    row4: list[InlineKeyboardButton] = []
-    if support_url:
-        row4.append(InlineKeyboardButton(text="💬 Support Group", url=support_url, style=STYLE_BLUE))
-    row4.append(InlineKeyboardButton(text="❓ Help & About", callback_data="menu:help", style=STYLE_BLUE))
-    rows.append(row4)
-
     rows.append(
         [
             InlineKeyboardButton(text="💎 Premium Plans", callback_data="menu:premium", style=STYLE_GREEN),
@@ -65,9 +59,68 @@ def main_menu_keyboard(
         ]
     )
 
+    rows.append(
+        [
+            InlineKeyboardButton(text="❓ Help", callback_data="menu:help", style=STYLE_BLUE),
+            InlineKeyboardButton(text="ℹ️ Info", callback_data="menu:info", style=STYLE_GREEN),
+        ]
+    )
+
     if is_admin:
         rows.append([InlineKeyboardButton(text="🛡 Admin Panel", callback_data="admin:dash", style=STYLE_RED)])
 
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def file_delivery_keyboard(
+    *,
+    movie_group: str = "",
+    update_channel: str = "",
+) -> InlineKeyboardMarkup:
+    """Inline keyboard attached below every delivered movie/file message."""
+    rows: list[list[InlineKeyboardButton]] = [
+        [InlineKeyboardButton(text="ℹ️ Info", callback_data="info:creator", style=STYLE_BLUE)]
+    ]
+    ch_row: list[InlineKeyboardButton] = []
+    movie_url = normalize_tg_link(movie_group)
+    update_url = normalize_tg_link(update_channel)
+    if movie_url:
+        ch_row.append(InlineKeyboardButton(text="🎬 Movie Group", url=movie_url, style=STYLE_GREEN))
+    if update_url:
+        ch_row.append(InlineKeyboardButton(text="📢 Update Channel", url=update_url, style=STYLE_BLUE))
+    if ch_row:
+        rows.append(ch_row)
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def info_keyboard(
+    *,
+    creator_movie_group: str = "",
+    creator_update_channel: str = "",
+    creator_support_group: str = "",
+    from_file: bool = False,
+) -> InlineKeyboardMarkup:
+    """Info / About keyboard exposing locked Original Creator links & Developer photo trigger."""
+    dev_cb = "info:developer:file" if from_file else "info:developer"
+    rows: list[list[InlineKeyboardButton]] = [
+        [InlineKeyboardButton(text="👨‍💻 Developer", callback_data=dev_cb, style=STYLE_BLUE)]
+    ]
+    row2: list[InlineKeyboardButton] = []
+    c_movie = normalize_tg_link(creator_movie_group)
+    c_update = normalize_tg_link(creator_update_channel)
+    c_support = normalize_tg_link(creator_support_group)
+    if c_movie:
+        row2.append(InlineKeyboardButton(text="🎬 Movie Group", url=c_movie, style=STYLE_GREEN))
+    if c_update:
+        row2.append(InlineKeyboardButton(text="📢 Update Channel", url=c_update, style=STYLE_BLUE))
+    if row2:
+        rows.append(row2)
+    if c_support:
+        rows.append([InlineKeyboardButton(text="💬 Support Group", url=c_support, style=STYLE_BLUE)])
+    if from_file:
+        rows.append([InlineKeyboardButton(text="✖️ Close", callback_data="msg:close", style=STYLE_RED)])
+    else:
+        rows.append([InlineKeyboardButton(text="⬅️ Back to Menu", callback_data="menu:home", style=STYLE_BLUE)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -107,11 +160,11 @@ def account_menu_keyboard(t: Translator) -> InlineKeyboardMarkup:
 
 
 def help_about_keyboard(t: Translator) -> InlineKeyboardMarkup:
-    """Combined Help & About footer buttons."""
+    """Help screen footer linking to ℹ️ Info and Main Menu."""
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text="ℹ️ About Bot", callback_data="menu:about", style=STYLE_GREEN),
+                InlineKeyboardButton(text="ℹ️ Info", callback_data="menu:info", style=STYLE_GREEN),
                 InlineKeyboardButton(text="⬅️ Back to Menu", callback_data="menu:home", style=STYLE_BLUE),
             ]
         ]
@@ -121,18 +174,29 @@ def help_about_keyboard(t: Translator) -> InlineKeyboardMarkup:
 def developer_profile_keyboard(
     t: Translator,
     *,
+    creator_movie_group: str = "",
+    creator_update_channel: str = "",
+    creator_support_group: str = "",
     creator_url: str = "",
     update_channel: str = "",
+    back_callback: str = "menu:info",
 ) -> InlineKeyboardMarkup:
-    """Colorful keyboard attached to the Developer Profile photo card (/developer)."""
+    """Developer photo card keyboard with locked Original Creator's 3 links & Back to Info."""
+    del creator_url
     rows: list[list[InlineKeyboardButton]] = []
-    profile_url = normalize_tg_link(creator_url)
-    if profile_url:
-        rows.append([InlineKeyboardButton(text="👤 Creator Profile", url=profile_url, style=STYLE_BLUE)])
-    update_url = normalize_tg_link(update_channel)
-    if update_url:
-        rows.append([InlineKeyboardButton(text=t("btn_update_channel"), url=update_url, style=STYLE_GREEN)])
-    rows.append([InlineKeyboardButton(text="⬅️ Back to Menu", callback_data="menu:home", style=STYLE_BLUE)])
+    c_movie = normalize_tg_link(creator_movie_group)
+    c_update = normalize_tg_link(creator_update_channel or update_channel)
+    c_support = normalize_tg_link(creator_support_group)
+    row1: list[InlineKeyboardButton] = []
+    if c_movie:
+        row1.append(InlineKeyboardButton(text="🎬 Movie Group", url=c_movie, style=STYLE_GREEN))
+    if c_update:
+        row1.append(InlineKeyboardButton(text="📢 Update Channel", url=c_update, style=STYLE_BLUE))
+    if row1:
+        rows.append(row1)
+    if c_support:
+        rows.append([InlineKeyboardButton(text="💬 Support Group", url=c_support, style=STYLE_BLUE)])
+    rows.append([InlineKeyboardButton(text="⬅️ Back to Info", callback_data=back_callback, style=STYLE_BLUE)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 

@@ -4,7 +4,7 @@
 #                             Keep original copyright & creator credit intact.
 # ---------------------------------------------------------------------------
 
-"""User start banner, Top Searches submenu, Help/About (two-layer identity), and force-sub verify."""
+"""User start banner, Top Searches submenu, Help, Info/Creator card, and Developer photo."""
 
 from __future__ import annotations
 
@@ -18,24 +18,23 @@ from aiogram.types import CallbackQuery, FSInputFile, LinkPreviewOptions, Messag
 
 from branding import (
     BANNER_PHOTO_PATH,
-    DEVELOPER_PHOTO_PATH,
     banner_photo_exists,
-    developer_photo_exists,
+    resolve_developer_photo_path,
 )
 from config import Settings
 from core.remote_guard import resolve_operator_identity
 from database.connection import DatabaseManager
 from database.repositories import DatabaseRepositories
 from keyboards.user_kb import (
-    back_home_keyboard,
     developer_profile_keyboard,
     help_about_keyboard,
+    info_keyboard,
     main_menu_keyboard,
     top_searches_keyboard,
 )
 from services.force_sub import ForceSubscribeService
 from utils.security import escape_html
-from utils.telegram_ui import safe_edit_or_send
+from utils.telegram_ui import is_media_message, safe_edit_or_send
 from utils.time_utils import format_uptime
 
 logger = logging.getLogger(__name__)
@@ -68,15 +67,14 @@ async def _render_start_caption(
     db_manager: DatabaseManager,
     t: Translator,
 ) -> tuple[str, dict[str, str]]:
+    """Build clean minimal /start caption with zero raw URLs or Owner lines."""
+    del db_manager, t
     profile = await repos.get_setting("bot_profile", {}) or {}
     flags = await repos.get_setting("runtime_flags", {}) or {}
     ident = resolve_operator_identity(settings, profile)
 
     maintenance_on = bool(flags.get("maintenance_mode", settings.maintenance_mode_default))
     bot_status = "Maintenance" if maintenance_on else "Online"
-    owner_name = escape_html(ident["owner_name"])
-    owner_user = ident["owner_username"]
-    owner_line = f"{owner_name} (@{escape_html(owner_user)})" if owner_user else owner_name
 
     custom_welcome = str(profile.get("welcome_message") or "").strip()
     if custom_welcome:
@@ -90,13 +88,7 @@ async def _render_start_caption(
             "• Smart Auto-Filter &amp; Suggestions"
         )
 
-    caption = (
-        f"{body}\n\n"
-        f"• Owner: {owner_line}\n"
-        f"• Bot Status: <b>{bot_status}</b>\n"
-        f"• Update Channel: {escape_html(ident['update_channel'])}\n"
-        f"• Support Group: {escape_html(ident['support_group'])}"
-    )
+    caption = f"{body}\n\n• <b>Bot Status:</b> {bot_status}"
     return caption, ident
 
 
@@ -116,19 +108,34 @@ async def _send_start_banner(
                 reply_markup=reply_markup,
             )
             return
-        except TelegramAPIError as exc:
-            logger.warning("BANNER_URL photo failed, trying local fallback: %s", exc)
+        except Exception as exc:
+            logger.warning(
+                "BANNER_URL photo failed (%s: %s) for %r; trying local banner fallback.",
+                type(exc).__name__,
+                exc,
+                settings.banner_url,
+                exc_info=True,
+            )
 
+    banner_path = BANNER_PHOTO_PATH.resolve()
     if banner_photo_exists():
         try:
             await target_message.answer_photo(
-                photo=FSInputFile(str(BANNER_PHOTO_PATH)),
+                photo=FSInputFile(str(banner_path)),
                 caption=caption,
                 reply_markup=reply_markup,
             )
             return
-        except TelegramAPIError as exc:
-            logger.warning("Local banner.jpg failed, falling back to text: %s", exc)
+        except Exception as exc:
+            logger.error(
+                "Local banner photo failed (%s: %s) at path=%s; falling back to text.",
+                type(exc).__name__,
+                exc,
+                banner_path,
+                exc_info=True,
+            )
+    else:
+        logger.warning("Local banner photo missing or empty at path=%s; falling back to text.", banner_path)
 
     await target_message.answer(
         caption,
@@ -157,7 +164,6 @@ async def cmd_start(
         is_admin=is_admin,
         movie_group=ident["movie_group"],
         update_channel=ident["update_channel"],
-        support_group=ident["support_group"],
     )
     await _send_start_banner(message, caption=caption, reply_markup=kb, settings=settings)
 
@@ -182,16 +188,19 @@ async def cb_home(
         is_admin=is_admin,
         movie_group=ident["movie_group"],
         update_channel=ident["update_channel"],
-        support_group=ident["support_group"],
     )
     if callback.message and getattr(callback.message, "photo", None):
         try:
             await callback.message.edit_caption(caption=caption, reply_markup=kb)
             await callback.answer()
             return
-        except TelegramAPIError:
-            pass
-    await safe_edit_or_send(callback, caption, reply_markup=kb)
+        except TelegramAPIError as exc:
+            if "message is not modified" in str(exc).lower():
+                await callback.answer()
+                return
+            logger.debug("edit_caption on /start banner failed (%s); sending fresh banner.", exc)
+    if callback.message:
+        await _send_start_banner(callback.message, caption=caption, reply_markup=kb, settings=settings)
     await callback.answer()
 
 
@@ -228,12 +237,15 @@ async def cb_help(callback: CallbackQuery, t: Translator, is_admin: bool = False
     await callback.answer()
 
 
-async def _build_about_text(
+async def _build_info_payload(
     settings: Settings,
     repos: DatabaseRepositories,
     db_manager: DatabaseManager,
     started_at,
-) -> str:
+    *,
+    from_file: bool = False,
+) -> tuple[str, object]:
+    """Build Info / About card with operator summary and locked Original Creator links."""
     profile = await repos.get_setting("bot_profile", {}) or {}
     ident = resolve_operator_identity(settings, profile)
     custom_about = str(profile.get("about_message") or "").strip()
@@ -245,27 +257,35 @@ async def _build_about_text(
     )
     creator_link = f'<a href="{escape_html(ident["creator_url"])}">@{escape_html(ident["creator_handle"])}</a>'
 
-    if custom_about:
-        return (
-            f"{escape_html(custom_about)}\n\n"
-            f"• Operator: {owner_display}\n"
-            f"• Movie Group: {escape_html(ident['movie_group'])}\n"
-            f"• Update Channel: {escape_html(ident['update_channel'])}\n"
-            f"• Support Group: {escape_html(ident['support_group'])}\n\n"
-            f"<i>Original Architecture Credit: {creator_link}</i>"
-        )
-
-    return (
-        f"<b>About {escape_html(settings.bot_name)}</b>\n\n"
-        f"• Operator: {owner_display}\n"
-        f"• Movie Group: {escape_html(ident['movie_group'])}\n"
-        f"• Update Channel: {escape_html(ident['update_channel'])}\n"
-        f"• Support Group: {escape_html(ident['support_group'])}\n"
-        f"• Version: <b>{escape_html(settings.bot_version)}</b>\n"
-        f"• Database: {'Online' if db_manager.is_connected else 'Reconnecting'}\n"
-        f"• Uptime: {format_uptime(started_at)}\n\n"
-        f"<i>Original Creator: {creator_link}</i>"
+    header_block = (
+        f"<b>ℹ️ Info — {escape_html(settings.bot_name)}</b> (v{escape_html(settings.bot_version)})\n"
     )
+    if custom_about:
+        body_lines = [
+            header_block,
+            f"{escape_html(custom_about)}\n",
+            f"• Active Operator: {owner_display}",
+        ]
+    else:
+        body_lines = [
+            header_block,
+            f"• Active Operator: {owner_display}",
+            f"• Database: {'Online' if db_manager.is_connected else 'Reconnecting'}",
+            f"• Uptime: {format_uptime(started_at)}",
+        ]
+
+    body_lines.append(
+        f"\n👑 <b>Original Creator:</b> {creator_link}\n"
+        "<i>Verified original architecture &amp; creator links are listed below. "
+        "Tap 👨‍💻 Developer to view the creator photo card.</i>"
+    )
+    kb = info_keyboard(
+        creator_movie_group=ident["creator_movie_group"],
+        creator_update_channel=ident["creator_update_channel"],
+        creator_support_group=ident["creator_support_group"],
+        from_file=from_file,
+    )
+    return "\n".join(body_lines), kb
 
 
 @router.message(Command("about"))
@@ -275,27 +295,57 @@ async def cmd_about(
     repos: DatabaseRepositories,
     db_manager: DatabaseManager,
     started_at,
-    t: Translator,
 ) -> None:
-    text = await _build_about_text(settings, repos, db_manager, started_at)
+    text, kb = await _build_info_payload(settings, repos, db_manager, started_at, from_file=False)
     await message.answer(
         text,
-        reply_markup=back_home_keyboard(t),
+        reply_markup=kb,
         link_preview_options=_NO_PREVIEW,
     )
 
 
-@router.callback_query(F.data == "menu:about")
-async def cb_about(
+@router.callback_query(F.data.in_({"menu:info", "menu:about"}))
+async def cb_menu_info(
     callback: CallbackQuery,
     settings: Settings,
     repos: DatabaseRepositories,
     db_manager: DatabaseManager,
     started_at,
-    t: Translator,
 ) -> None:
-    text = await _build_about_text(settings, repos, db_manager, started_at)
-    await safe_edit_or_send(callback, text, reply_markup=back_home_keyboard(t))
+    text, kb = await _build_info_payload(settings, repos, db_manager, started_at, from_file=False)
+    await safe_edit_or_send(callback, text, reply_markup=kb)
+    await callback.answer()
+
+
+@router.callback_query(F.data == "info:creator")
+async def cb_info_from_file(
+    callback: CallbackQuery,
+    settings: Settings,
+    repos: DatabaseRepositories,
+    db_manager: DatabaseManager,
+    started_at,
+) -> None:
+    """Open Info card from a delivered movie/file message without editing/overwriting the file."""
+    text, kb = await _build_info_payload(settings, repos, db_manager, started_at, from_file=True)
+    if callback.message:
+        if is_media_message(callback.message):
+            await callback.message.answer(
+                text,
+                reply_markup=kb,
+                link_preview_options=_NO_PREVIEW,
+            )
+        else:
+            await safe_edit_or_send(callback, text, reply_markup=kb)
+    await callback.answer()
+
+
+@router.callback_query(F.data == "msg:close")
+async def cb_close_message(callback: CallbackQuery) -> None:
+    if callback.message:
+        try:
+            await callback.message.delete()
+        except TelegramAPIError:
+            pass
     await callback.answer()
 
 
@@ -326,7 +376,6 @@ async def cb_verify_force_sub(
         is_admin=is_admin,
         movie_group=ident["movie_group"],
         update_channel=ident["update_channel"],
-        support_group=ident["support_group"],
     )
     if callback.message:
         await _send_start_banner(callback.message, caption=caption, reply_markup=kb, settings=settings)
@@ -337,31 +386,64 @@ async def _send_developer_profile(
     settings: Settings,
     repos: DatabaseRepositories,
     t: Translator,
+    *,
+    back_callback: str = "menu:info",
 ) -> None:
+    """Send Original Creator Developer photo card (URL -> bundled assets -> text fallback)."""
     profile = await repos.get_setting("bot_profile", {}) or {}
     ident = resolve_operator_identity(settings, profile)
     creator_link = f'<a href="{escape_html(ident["creator_url"])}">@{escape_html(ident["creator_handle"])}</a>'
     caption = (
-        f"👨‍💻 <b>Creator Profile</b>\n\n"
-        f"• Username: {creator_link}\n"
+        f"👨‍💻 <b>Developer — Original Creator</b>\n\n"
+        f"• Creator: {creator_link}\n"
         f"• Bot: <b>{escape_html(settings.bot_name)}</b> v{escape_html(settings.bot_version)}\n"
-        f"• Movie Group: {escape_html(ident['creator_movie_group'])}\n"
-        f"• Update Channel: {escape_html(ident['creator_update_channel'])}\n"
-        f"• Support Group: {escape_html(ident['creator_support_group'])}"
+        "<i>Use the buttons below to visit the creator's official links.</i>"
     )
     kb = developer_profile_keyboard(
         t,
-        creator_url=ident["creator_url"],
-        update_channel=ident["creator_update_channel"],
+        creator_movie_group=ident["creator_movie_group"],
+        creator_update_channel=ident["creator_update_channel"],
+        creator_support_group=ident["creator_support_group"],
+        back_callback=back_callback,
     )
-    if developer_photo_exists():
-        await target_message.answer_photo(
-            photo=FSInputFile(str(DEVELOPER_PHOTO_PATH)),
-            caption=caption,
-            reply_markup=kb,
-        )
+
+    if settings.developer_photo_url:
+        try:
+            await target_message.answer_photo(
+                photo=settings.developer_photo_url,
+                caption=caption,
+                reply_markup=kb,
+            )
+            return
+        except Exception as exc:
+            logger.warning(
+                "DEVELOPER_PHOTO_URL failed (%s: %s); trying local developer photo fallback.",
+                type(exc).__name__,
+                exc,
+                exc_info=True,
+            )
+
+    dev_path = resolve_developer_photo_path()
+    if dev_path is not None:
+        try:
+            await target_message.answer_photo(
+                photo=FSInputFile(str(dev_path.resolve())),
+                caption=caption,
+                reply_markup=kb,
+            )
+            return
+        except Exception as exc:
+            logger.error(
+                "Local developer photo failed (%s: %s) at path=%s; falling back to text.",
+                type(exc).__name__,
+                exc,
+                dev_path,
+                exc_info=True,
+            )
     else:
-        await target_message.answer(caption, reply_markup=kb, link_preview_options=_NO_PREVIEW)
+        logger.warning("Local developer photo missing; falling back to text.")
+
+    await target_message.answer(caption, reply_markup=kb, link_preview_options=_NO_PREVIEW)
 
 
 @router.message(Command("developer"))
@@ -371,11 +453,11 @@ async def cmd_developer(
     repos: DatabaseRepositories,
     t: Translator,
 ) -> None:
-    await _send_developer_profile(message, settings, repos, t)
+    await _send_developer_profile(message, settings, repos, t, back_callback="menu:info")
 
 
-@router.callback_query(F.data == "menu:developer")
-async def cb_developer(
+@router.callback_query(F.data.in_({"info:developer", "menu:developer"}))
+async def cb_developer_from_menu(
     callback: CallbackQuery,
     settings: Settings,
     repos: DatabaseRepositories,
@@ -383,7 +465,19 @@ async def cb_developer(
 ) -> None:
     await callback.answer()
     if callback.message:
-        await _send_developer_profile(callback.message, settings, repos, t)
+        await _send_developer_profile(callback.message, settings, repos, t, back_callback="menu:info")
+
+
+@router.callback_query(F.data == "info:developer:file")
+async def cb_developer_from_file(
+    callback: CallbackQuery,
+    settings: Settings,
+    repos: DatabaseRepositories,
+    t: Translator,
+) -> None:
+    await callback.answer()
+    if callback.message:
+        await _send_developer_profile(callback.message, settings, repos, t, back_callback="info:creator")
 
 
 @router.callback_query(F.data == "noop")

@@ -18,10 +18,11 @@ from aiogram.filters import Command
 from aiogram.types import CallbackQuery, Message
 
 from config import Settings
+from core.remote_guard import resolve_operator_identity
 from database.repositories import DatabaseRepositories
 from indexing.matcher import correct_spelling, rank_file_matches
 from indexing.parser import parse_search_filters
-from keyboards.user_kb import back_home_keyboard, search_results_keyboard
+from keyboards.user_kb import back_home_keyboard, file_delivery_keyboard, search_results_keyboard
 from services.cache import CacheService
 from services.premium import PremiumService
 from utils.pagination import paginate_items, parse_callback_data
@@ -273,6 +274,7 @@ async def cb_search_suggestion(
 async def cb_send_file(
     callback: CallbackQuery,
     bot: Bot,
+    settings: Settings,
     repos: DatabaseRepositories,
     t: Translator,
 ) -> None:
@@ -288,6 +290,13 @@ async def cb_send_file(
     if not doc:
         await callback.answer(t("file_not_found"), show_alert=True)
         return
+
+    profile = await repos.get_setting("bot_profile", {}) or {}
+    ident = resolve_operator_identity(settings, profile)
+    delivery_kb = file_delivery_keyboard(
+        movie_group=ident["movie_group"],
+        update_channel=ident["update_channel"],
+    )
 
     year_val = doc.get("year")
     year_suffix = f" ({year_val})" if year_val else ""
@@ -306,15 +315,26 @@ async def cb_send_file(
             from_chat_id=int(doc["channel_id"]),
             message_id=int(doc["message_id"]),
             caption=caption,
+            reply_markup=delivery_kb,
         )
         await repos.increment_file_access(str(doc["fingerprint"]))
     except TelegramAPIError:
         # Fallback using stored file_id if original channel copy fails
         try:
             if doc.get("media_type") == "video":
-                await bot.send_video(callback.from_user.id, str(doc["file_id"]), caption=caption)
+                await bot.send_video(
+                    callback.from_user.id,
+                    str(doc["file_id"]),
+                    caption=caption,
+                    reply_markup=delivery_kb,
+                )
             else:
-                await bot.send_document(callback.from_user.id, str(doc["file_id"]), caption=caption)
+                await bot.send_document(
+                    callback.from_user.id,
+                    str(doc["file_id"]),
+                    caption=caption,
+                    reply_markup=delivery_kb,
+                )
             await repos.increment_file_access(str(doc["fingerprint"]))
         except TelegramAPIError:
             if callback.message:
