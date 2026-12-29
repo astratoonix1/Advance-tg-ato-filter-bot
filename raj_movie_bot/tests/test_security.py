@@ -1,4 +1,9 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
 """Unit tests for security helpers, secret redaction, pagination, and callback encoding."""
 
 from __future__ import annotations
@@ -10,6 +15,8 @@ from utils.logging_setup import redact_secrets
 from utils.pagination import build_callback_data, paginate_items, parse_callback_data
 from utils.security import escape_html, is_valid_url, mask_secret, safe_backup_path, sanitize_query, validate_telegram_id
 
+
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
 class TestSecurityAndUtils(unittest.TestCase):
     def test_redact_secrets_scrubs_tokens_and_uris(self) -> None:
@@ -56,3 +63,8 @@ class TestSecurityAndUtils(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

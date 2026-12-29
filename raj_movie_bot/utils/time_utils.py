@@ -1,4 +1,9 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
 """UTC-safe datetime, uptime, and duration formatting utilities."""
 
 from __future__ import annotations
@@ -27,6 +32,8 @@ def format_datetime(dt: datetime | None, fmt: str = "%Y-%m-%d %H:%M UTC") -> str
         return "N/A"
     return aware.strftime(fmt)
 
+
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
 def format_uptime(started_at: datetime, now: datetime | None = None) -> str:
     """Format bot uptime as concise human-readable duration."""
@@ -61,3 +68,8 @@ def today_key(now: datetime | None = None) -> str:
 def month_key(now: datetime | None = None) -> str:
     """Return YYYY-MM key for monthly statistics."""
     return (ensure_utc(now) or utc_now()).strftime("%Y-%m")
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

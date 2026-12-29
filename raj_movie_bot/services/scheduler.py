@@ -1,4 +1,9 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
 """APScheduler background jobs: expiry sweeps, renewal reminders, and cache maintenance."""
 
 from __future__ import annotations
@@ -9,6 +14,9 @@ from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
+from typing import Awaitable, Callable
+
+from core.remote_guard import revalidate_remote_config
 from database.connection import DatabaseManager
 from database.repositories import DatabaseRepositories
 from services.cache import CacheService
@@ -16,6 +24,8 @@ from utils.time_utils import format_datetime
 
 logger = logging.getLogger(__name__)
 
+
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
 class BotScheduler:
     """Manages periodic background tasks cleanly with graceful shutdown."""
@@ -28,11 +38,13 @@ class BotScheduler:
         repos: DatabaseRepositories,
         cache: CacheService,
         timezone: str = "UTC",
+        on_integrity_failure: Callable[[str], Awaitable[None]] | None = None,
     ) -> None:
         self._bot = bot
         self._db = db_manager
         self._repos = repos
         self._cache = cache
+        self._on_integrity_failure = on_integrity_failure
         self._scheduler = AsyncIOScheduler(timezone=timezone)
 
     def start(self) -> None:
@@ -64,8 +76,16 @@ class BotScheduler:
             id="db_health",
             replace_existing=True,
         )
+        if self._on_integrity_failure is not None:
+            self._scheduler.add_job(
+                self._remote_guard_job,
+                "interval",
+                hours=6,
+                id="remote_integrity_check",
+                replace_existing=True,
+            )
         self._scheduler.start()
-        logger.info("APScheduler started with 4 recurring maintenance jobs.")
+        logger.info("APScheduler started with recurring maintenance & integrity jobs.")
 
     def stop(self) -> None:
         if self._scheduler.running:
@@ -120,3 +140,13 @@ class BotScheduler:
         status = await self._db.health_check()
         if not status.get("ok"):
             logger.warning("Periodic MongoDB health check reported degraded state: %s", status)
+
+    async def _remote_guard_job(self) -> None:
+        if self._on_integrity_failure is None:
+            return
+        await revalidate_remote_config(self._on_integrity_failure)
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

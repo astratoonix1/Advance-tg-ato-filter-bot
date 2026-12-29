@@ -1,4 +1,9 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
 """Deterministic file deduplication fingerprinting."""
 
 from __future__ import annotations
@@ -27,3 +32,8 @@ def build_file_fingerprint(
         norm = normalize_title(title)
         material = f"meta:{norm}:{year or 0}:{quality.lower()}:{int(file_size)}"
     return hashlib.sha256(material.encode("utf-8")).hexdigest()[:32]
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

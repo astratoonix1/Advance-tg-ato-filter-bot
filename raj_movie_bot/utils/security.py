@@ -1,4 +1,9 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
 """Security helpers for sanitization, validation, escaping, and secret masking."""
 
 from __future__ import annotations
@@ -40,6 +45,8 @@ def sanitize_text_input(raw: str, max_length: int = 1000) -> str:
     cleaned = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]+", "", raw or "")
     return cleaned.strip()[:max_length]
 
+
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
 def validate_telegram_id(raw: str | int) -> int | None:
     """Parse and validate a Telegram numeric user or channel ID."""
@@ -93,3 +100,8 @@ def safe_backup_path(base_dir: Path, filename: str) -> Path:
     if target.parent != resolved_base:
         raise ValueError("Backup path escapes allowed directory.")
     return target
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

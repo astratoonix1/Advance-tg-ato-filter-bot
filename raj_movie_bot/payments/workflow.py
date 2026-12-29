@@ -1,4 +1,9 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
 """Strict manual payment verification workflow.
 
 Unverified payments are NEVER automatically approved. Every approval or
@@ -37,6 +42,8 @@ def can_transition(current: str, target: PaymentStatus) -> bool:
         return False
     return target in ALLOWED_TRANSITIONS[curr_enum]
 
+
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
 class PaymentWorkflow:
     """Handles manual payment submission, admin approval, and rejection."""
@@ -153,3 +160,8 @@ class PaymentWorkflow:
             metadata={"payment_id": payment_id},
         )
         return updated
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

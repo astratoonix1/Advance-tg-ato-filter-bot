@@ -1,4 +1,9 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
 """User account, search history, language picker, and settings handlers."""
 
 from __future__ import annotations
@@ -10,7 +15,7 @@ from aiogram.filters import Command
 from aiogram.types import CallbackQuery, Message
 
 from database.repositories import DatabaseRepositories
-from keyboards.user_kb import back_home_keyboard, history_keyboard, language_keyboard
+from keyboards.user_kb import account_menu_keyboard, back_home_keyboard, history_keyboard, language_keyboard
 from localization.manager import SUPPORTED_LANGUAGES, LocalizationManager
 from services.premium import PremiumService
 from utils.security import escape_html
@@ -48,18 +53,21 @@ async def _build_account_text(
 async def cmd_account(message: Message, premium: PremiumService, user_lang: str, t: Translator) -> None:
     user = message.from_user
     text = await _build_account_text(user.id, user.first_name or "User", user.username or "", user_lang, premium)
-    await message.answer(text, reply_markup=back_home_keyboard(t))
+    await message.answer(text, reply_markup=account_menu_keyboard(t))
 
 
 @router.callback_query(F.data == "menu:account")
 async def cb_account(callback: CallbackQuery, premium: PremiumService, user_lang: str, t: Translator) -> None:
     user = callback.from_user
     text = await _build_account_text(user.id, user.first_name or "User", user.username or "", user_lang, premium)
-    await safe_edit_or_send(callback, text, reply_markup=back_home_keyboard(t))
+    await safe_edit_or_send(callback, text, reply_markup=account_menu_keyboard(t))
     await callback.answer()
 
 
 @router.message(Command("history"))
+
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
+
 async def cmd_history(message: Message, repos: DatabaseRepositories, premium: PremiumService, t: Translator) -> None:
     tier = await premium.get_user_tier_info(message.from_user.id)
     items = await repos.get_user_history(message.from_user.id, limit=int(tier["history_limit"]))
@@ -130,3 +138,8 @@ async def cmd_settings(message: Message, user_lang: str, t: Translator) -> None:
         "• Select a language below to update menus and alerts."
     )
     await message.answer(text, reply_markup=language_keyboard(user_lang, t))
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

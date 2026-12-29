@@ -1,5 +1,10 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
-"""User-facing colorful inline keyboard builders using Telegram ButtonStyle (blue/green/red)."""
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
+"""Clean user-facing & admin-facing colorful inline keyboard builders."""
 
 from __future__ import annotations
 
@@ -19,89 +24,119 @@ def main_menu_keyboard(
     t: Translator,
     *,
     is_admin: bool = False,
+    movie_group: str = "",
     update_channel: str = "",
     support_group: str = "",
 ) -> InlineKeyboardMarkup:
-    """Premium 12-item colorful main menu plus channel/support and admin buttons."""
+    """Compact 5-row user menu + optional Row 6 Admin Panel (admins only)."""
+    movie_url = normalize_tg_link(movie_group)
+    update_url = normalize_tg_link(update_channel)
+    support_url = normalize_tg_link(support_group)
+
     rows: list[list[InlineKeyboardButton]] = [
         [
-            InlineKeyboardButton(text=t("btn_search"), callback_data="menu:search", style=STYLE_BLUE),
-            InlineKeyboardButton(text=t("btn_trending"), callback_data="disc:trending:1", style=STYLE_GREEN),
+            InlineKeyboardButton(text="🔍 Search Movies", callback_data="menu:search", style=STYLE_BLUE),
+            InlineKeyboardButton(text="🔥 Top Searches", callback_data="menu:top", style=STYLE_GREEN),
         ],
         [
-            InlineKeyboardButton(text=t("btn_top"), callback_data="disc:top:1", style=STYLE_BLUE),
-            InlineKeyboardButton(text=t("btn_popular"), callback_data="disc:popular:1", style=STYLE_BLUE),
-        ],
-        [
-            InlineKeyboardButton(text=t("btn_latest"), callback_data="disc:latest:1", style=STYLE_GREEN),
-            InlineKeyboardButton(text=t("btn_available"), callback_data="disc:available:1", style=STYLE_BLUE),
-        ],
-        [
-            InlineKeyboardButton(text=t("btn_account"), callback_data="menu:account", style=STYLE_BLUE),
-            InlineKeyboardButton(text=t("btn_premium"), callback_data="menu:premium", style=STYLE_GREEN),
-        ],
-        [
-            InlineKeyboardButton(text=t("btn_history"), callback_data="menu:history", style=STYLE_BLUE),
-            InlineKeyboardButton(text=t("btn_language"), callback_data="menu:language", style=STYLE_BLUE),
-        ],
-        [
-            InlineKeyboardButton(text=t("btn_help"), callback_data="menu:help", style=STYLE_BLUE),
-            InlineKeyboardButton(text=t("btn_about"), callback_data="menu:about", style=STYLE_BLUE),
+            InlineKeyboardButton(text="📂 Available Movies", callback_data="disc:available:1", style=STYLE_BLUE),
+            InlineKeyboardButton(text="👤 My Account", callback_data="menu:account", style=STYLE_BLUE),
         ],
     ]
 
-    ext_row: list[InlineKeyboardButton] = []
-    update_url = normalize_tg_link(update_channel)
-    support_url = normalize_tg_link(support_group)
+    row3: list[InlineKeyboardButton] = []
+    if movie_url:
+        row3.append(InlineKeyboardButton(text="🎬 Movie Group", url=movie_url, style=STYLE_GREEN))
     if update_url:
-        ext_row.append(InlineKeyboardButton(text=t("btn_update_channel"), url=update_url, style=STYLE_GREEN))
+        row3.append(InlineKeyboardButton(text="📢 Update Channel", url=update_url, style=STYLE_BLUE))
+    if row3:
+        rows.append(row3)
+
+    row4: list[InlineKeyboardButton] = []
     if support_url:
-        ext_row.append(InlineKeyboardButton(text=t("btn_support_group"), url=support_url, style=STYLE_BLUE))
-    if ext_row:
-        rows.append(ext_row)
+        row4.append(InlineKeyboardButton(text="💬 Support Group", url=support_url, style=STYLE_BLUE))
+    row4.append(InlineKeyboardButton(text="❓ Help & About", callback_data="menu:help", style=STYLE_BLUE))
+    rows.append(row4)
 
     rows.append(
         [
-            InlineKeyboardButton(
-                text=t("btn_developer"),
-                callback_data="menu:developer",
-                style=STYLE_GREEN,
-            ),
-            InlineKeyboardButton(
-                text=t("btn_developer_profile"),
-                url="https://t.me/raj_dev_01",
-                style=STYLE_BLUE,
-            ),
+            InlineKeyboardButton(text="💎 Premium Plans", callback_data="menu:premium", style=STYLE_GREEN),
+            InlineKeyboardButton(text="🕒 Search History", callback_data="menu:history", style=STYLE_BLUE),
         ]
     )
 
     if is_admin:
-        rows.append([InlineKeyboardButton(text=t("btn_admin"), callback_data="adm:dash", style=STYLE_RED)])
+        rows.append([InlineKeyboardButton(text="🛡 Admin Panel", callback_data="admin:dash", style=STYLE_RED)])
 
     return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def top_searches_keyboard(t: Translator) -> InlineKeyboardMarkup:
+    """Dedicated 🔥 Top Searches inline submenu."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="🔥 Trending Movies", callback_data="disc:trending:1", style=STYLE_GREEN),
+                InlineKeyboardButton(text="🎬 Popular Movies", callback_data="disc:popular:1", style=STYLE_BLUE),
+            ],
+            [
+                InlineKeyboardButton(text="🆕 Latest Movies", callback_data="disc:latest:1", style=STYLE_GREEN),
+                InlineKeyboardButton(text="⭐ Top Rated Movies", callback_data="disc:top:1", style=STYLE_BLUE),
+            ],
+            [
+                InlineKeyboardButton(text="⬅️ Back to Menu", callback_data="menu:home", style=STYLE_BLUE),
+            ],
+        ]
+    )
+
+
+def account_menu_keyboard(t: Translator) -> InlineKeyboardMarkup:
+    """Account card footer tucking Language Settings & Search History neatly inside."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="🌐 Language Settings", callback_data="menu:language", style=STYLE_BLUE),
+                InlineKeyboardButton(text="🕒 Search History", callback_data="menu:history", style=STYLE_BLUE),
+            ],
+            [
+                InlineKeyboardButton(text="💎 Premium Plans", callback_data="menu:premium", style=STYLE_GREEN),
+                InlineKeyboardButton(text="⬅️ Back to Menu", callback_data="menu:home", style=STYLE_BLUE),
+            ],
+        ]
+    )
+
+
+def help_about_keyboard(t: Translator) -> InlineKeyboardMarkup:
+    """Combined Help & About footer buttons."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="ℹ️ About Bot", callback_data="menu:about", style=STYLE_GREEN),
+                InlineKeyboardButton(text="⬅️ Back to Menu", callback_data="menu:home", style=STYLE_BLUE),
+            ]
+        ]
+    )
 
 
 def developer_profile_keyboard(
     t: Translator,
     *,
+    creator_url: str = "",
     update_channel: str = "",
 ) -> InlineKeyboardMarkup:
-    """Colorful keyboard attached to the Developer Profile photo card."""
-    rows: list[list[InlineKeyboardButton]] = [
-        [
-            InlineKeyboardButton(
-                text="👤 Contact @raj_dev_01",
-                url="https://t.me/raj_dev_01",
-                style=STYLE_BLUE,
-            )
-        ]
-    ]
+    """Colorful keyboard attached to the Developer Profile photo card (/developer)."""
+    rows: list[list[InlineKeyboardButton]] = []
+    profile_url = normalize_tg_link(creator_url)
+    if profile_url:
+        rows.append([InlineKeyboardButton(text="👤 Creator Profile", url=profile_url, style=STYLE_BLUE)])
     update_url = normalize_tg_link(update_channel)
     if update_url:
         rows.append([InlineKeyboardButton(text=t("btn_update_channel"), url=update_url, style=STYLE_GREEN)])
-    rows.append([InlineKeyboardButton(text=t("btn_home"), callback_data="menu:home", style=STYLE_BLUE)])
+    rows.append([InlineKeyboardButton(text="⬅️ Back to Menu", callback_data="menu:home", style=STYLE_BLUE)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
+
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
 def search_results_keyboard(
     page_result: PageResult[dict[str, Any]],
@@ -136,7 +171,6 @@ def search_results_keyboard(
             ]
         )
 
-    # Quality filter bar: active filter is Green, others Blue
     qual_row: list[InlineKeyboardButton] = []
     for q in ("all", "480p", "720p", "1080p", "2160p"):
         mark = "• " if quality_filter == q else ""
@@ -171,7 +205,7 @@ def search_results_keyboard(
             )
         )
     rows.append(nav_row)
-    rows.append([InlineKeyboardButton(text=t("btn_home"), callback_data="menu:home", style=STYLE_BLUE)])
+    rows.append([InlineKeyboardButton(text="⬅️ Back to Menu", callback_data="menu:home", style=STYLE_BLUE)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -228,7 +262,12 @@ def discovery_pagination_keyboard(
             )
         )
     rows.append(nav)
-    rows.append([InlineKeyboardButton(text=t("btn_home"), callback_data="menu:home", style=STYLE_BLUE)])
+    rows.append(
+        [
+            InlineKeyboardButton(text="🔥 Top Searches", callback_data="menu:top", style=STYLE_GREEN),
+            InlineKeyboardButton(text="⬅️ Main Menu", callback_data="menu:home", style=STYLE_BLUE),
+        ]
+    )
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -261,7 +300,7 @@ def language_keyboard(current_lang: str, t: Translator) -> InlineKeyboardMarkup:
             pair = []
     if pair:
         rows.append(pair)
-    rows.append([InlineKeyboardButton(text=t("btn_home"), callback_data="menu:home", style=STYLE_BLUE)])
+    rows.append([InlineKeyboardButton(text="⬅️ Back to Menu", callback_data="menu:home", style=STYLE_BLUE)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -282,7 +321,7 @@ def plans_keyboard(plans: Sequence[dict[str, Any]], t: Translator) -> InlineKeyb
                 )
             ]
         )
-    rows.append([InlineKeyboardButton(text=t("btn_home"), callback_data="menu:home", style=STYLE_BLUE)])
+    rows.append([InlineKeyboardButton(text="⬅️ Back to Menu", callback_data="menu:home", style=STYLE_BLUE)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -290,12 +329,17 @@ def history_keyboard(t: Translator, *, has_items: bool) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
     if has_items:
         rows.append([InlineKeyboardButton(text=t("btn_clear_history"), callback_data="hist:clear", style=STYLE_RED)])
-    rows.append([InlineKeyboardButton(text=t("btn_home"), callback_data="menu:home", style=STYLE_BLUE)])
+    rows.append([InlineKeyboardButton(text="⬅️ Back to Menu", callback_data="menu:home", style=STYLE_BLUE)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def back_home_keyboard(t: Translator) -> InlineKeyboardMarkup:
     """Single colorful Main Menu button so users never get stuck on sub-pages."""
     return InlineKeyboardMarkup(
-        inline_keyboard=[[InlineKeyboardButton(text=t("btn_home"), callback_data="menu:home", style=STYLE_BLUE)]]
+        inline_keyboard=[[InlineKeyboardButton(text="⬅️ Back to Menu", callback_data="menu:home", style=STYLE_BLUE)]]
     )
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

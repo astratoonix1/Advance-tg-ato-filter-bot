@@ -1,4 +1,9 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
 """Environment-driven configuration with strict runtime validation.
 
 All secrets are loaded exclusively from environment variables (or a local .env
@@ -76,6 +81,9 @@ def _parse_float(raw: str | None, default: float, *, min_value: float | None = N
 
 
 @dataclass(frozen=True)
+
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
+
 class Settings:
     """Immutable application settings validated at startup."""
 
@@ -86,15 +94,18 @@ class Settings:
     owner_username: str
     admin_ids: Tuple[int, ...] = field(default_factory=tuple)
 
-    # Branding & Channels
-    bot_name: str = "Raj Movie Bot"
-    bot_version: str = "3.0.0"
+    # Branding, Banner & Channels
+    bot_name: str = "Advance Auto-Filter Movie Bot"
+    bot_version: str = "3.1.0"
+    banner_url: str = ""
     developer_credit: str = DEVELOPER_CREDIT
     developer_username: str = f"@{DEVELOPER_HANDLE}"
+    movie_group: str = ""
     update_channel: str = ""
     official_channel: str = ""
     support_group: str = ""
     default_force_sub_channels: Tuple[int, ...] = field(default_factory=tuple)
+    db_channel_ids: Tuple[int, ...] = field(default_factory=tuple)
     log_channel_id: int = 0
     hosting_provider: str = "Docker / Cloud"
 
@@ -193,20 +204,24 @@ def load_settings(env_file: Path | None = None, *, validate: bool = True) -> Set
     owner_id = _parse_int(os.getenv("OWNER_ID"), 0, min_value=0, name="OWNER_ID")
     admin_ids = _parse_int_tuple(os.getenv("ADMIN_IDS", ""))
     force_sub = _parse_int_tuple(os.getenv("FORCE_SUB_CHANNELS", ""))
+    db_channels = _parse_int_tuple(os.getenv("DB_CHANNEL_IDS", ""))
 
     settings = Settings(
         bot_token=os.getenv("BOT_TOKEN", "").strip(),
         owner_id=owner_id,
         owner_name=os.getenv("OWNER_NAME", DEVELOPER_NAME).strip() or DEVELOPER_NAME,
-        owner_username=os.getenv("OWNER_USERNAME", DEVELOPER_HANDLE).strip().lstrip("@") or DEVELOPER_HANDLE,
+        owner_username=os.getenv("OWNER_USERNAME", "").strip().lstrip("@"),
         admin_ids=admin_ids,
-        bot_name=os.getenv("BOT_NAME", "Raj Movie Bot").strip() or "Raj Movie Bot",
-        bot_version=os.getenv("BOT_VERSION", "3.0.0").strip() or "3.0.0",
+        bot_name=os.getenv("BOT_NAME", "Advance Auto-Filter Movie Bot").strip() or "Advance Auto-Filter Movie Bot",
+        bot_version=os.getenv("BOT_VERSION", "3.1.0").strip() or "3.1.0",
+        banner_url=os.getenv("BANNER_URL", "").strip(),
         developer_credit=os.getenv("DEVELOPER_CREDIT", DEVELOPER_CREDIT).strip() or DEVELOPER_CREDIT,
+        movie_group=os.getenv("MOVIE_GROUP", "").strip(),
         update_channel=os.getenv("UPDATE_CHANNEL", "").strip(),
         official_channel=os.getenv("OFFICIAL_CHANNEL", "").strip(),
         support_group=os.getenv("SUPPORT_GROUP", "").strip(),
         default_force_sub_channels=force_sub,
+        db_channel_ids=db_channels,
         log_channel_id=_parse_int(os.getenv("LOG_CHANNEL_ID"), 0, name="LOG_CHANNEL_ID"),
         hosting_provider=os.getenv("HOSTING_PROVIDER", "Docker / Cloud").strip() or "Docker / Cloud",
         mongo_uri=os.getenv("MONGO_URI", "mongodb://localhost:27017").strip(),
@@ -248,3 +263,8 @@ def load_settings(env_file: Path | None = None, *, validate: bool = True) -> Set
     if validate:
         settings.validate()
     return settings
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

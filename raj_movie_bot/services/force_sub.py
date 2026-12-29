@@ -1,4 +1,9 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
 """Multi-channel force-subscribe verification service."""
 
 from __future__ import annotations
@@ -17,6 +22,8 @@ logger = logging.getLogger(__name__)
 
 MEMBER_STATUSES = {"member", "administrator", "creator"}
 
+
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
 class ForceSubscribeService:
     """Checks membership across public and private force-subscribe channels."""
@@ -92,3 +99,8 @@ class ForceSubscribeService:
             except TelegramAPIError:
                 link = ""
         return {**ch, "resolved_link": link}
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

@@ -1,4 +1,9 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
 """Safe Telegram message edit/reply helpers that handle media & unchanged messages."""
 
 from __future__ import annotations
@@ -19,6 +24,8 @@ def is_media_message(message: Any) -> bool:
         or getattr(message, "audio", None)
     )
 
+
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
 async def safe_edit_or_send(
     callback: CallbackQuery,
@@ -83,3 +90,8 @@ async def safe_edit_caption_or_text(
         if "message is not modified" in err:
             return
         await message.answer(text, reply_markup=reply_markup)
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

@@ -1,4 +1,9 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
 """Admin bot settings, owner info, maintenance toggle, limits, and plan price editor."""
 
 from __future__ import annotations
@@ -37,16 +42,16 @@ async def _render_settings(repos: DatabaseRepositories) -> tuple[str, object]:
     return text, kb
 
 
-@router.callback_query(F.data == "adm:settings")
+@router.callback_query(F.data == "admin:settings")
 async def cb_settings(callback: CallbackQuery, repos: DatabaseRepositories) -> None:
     text, kb = await _render_settings(repos)
     await safe_edit_or_send(callback, text, reply_markup=kb)
     await callback.answer()
 
 
-@router.callback_query(F.data.startswith("adm:toggle:"))
+@router.callback_query(F.data.startswith("admin:toggle:"))
 async def cb_toggle_flag(callback: CallbackQuery, repos: DatabaseRepositories) -> None:
-    flag = (callback.data or "").split("adm:toggle:", 1)[1]
+    flag = (callback.data or "").split("admin:toggle:", 1)[1]
     allowed_defaults = {
         "maintenance_mode": False,
         "force_sub_enabled": False,
@@ -69,6 +74,9 @@ async def cb_toggle_flag(callback: CallbackQuery, repos: DatabaseRepositories) -
 
 
 @router.message(Command("maintenance"))
+
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
+
 async def cmd_maintenance(message: Message, repos: DatabaseRepositories) -> None:
     parts = (message.text or "").split()
     if len(parts) < 2 or parts[1].lower() not in ("on", "off"):
@@ -133,3 +141,8 @@ async def cmd_set_limit(message: Message, repos: DatabaseRepositories) -> None:
     field = "free_daily_search_limit" if parts[1].lower() == "free" else "premium_daily_search_limit"
     await repos.update_setting_field("runtime_flags", field, max(1, int(parts[2])))
     await message.answer(f"✅ Updated {parts[1].lower()} daily limit to <b>{int(parts[2])}</b>.")
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

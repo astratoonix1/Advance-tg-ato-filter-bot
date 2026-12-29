@@ -1,4 +1,9 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
 """Admin manual payment review queue with strict server-side verification."""
 
 from __future__ import annotations
@@ -18,7 +23,7 @@ from utils.time_utils import format_datetime
 router = Router(name="admin_payments")
 
 
-@router.callback_query(F.data == "adm:payments")
+@router.callback_query(F.data == "admin:payments")
 async def cb_pending_payments(callback: CallbackQuery, repos: DatabaseRepositories) -> None:
     pending = await repos.list_payments(status="pending", limit=10)
     await callback.answer()
@@ -46,6 +51,9 @@ async def cb_pending_payments(callback: CallbackQuery, repos: DatabaseRepositori
 
 
 @router.callback_query(F.data.startswith("payadm:"))
+
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
+
 async def cb_review_payment(
     callback: CallbackQuery,
     bot: Bot,
@@ -101,3 +109,8 @@ async def cb_review_payment(
                 pass
     except (ValueError, PermissionError) as exc:
         await callback.answer(str(exc)[:180], show_alert=True)
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

@@ -1,4 +1,9 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
 """Fuzzy search, spelling correction, partial matching, and result ranking."""
 
 from __future__ import annotations
@@ -41,6 +46,8 @@ def token_similarity(query: str, candidate: str) -> float:
     seq_score = difflib.SequenceMatcher(None, q_norm, c_norm).ratio() * 88.0
     return round(max(token_score, seq_score), 2)
 
+
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
 def correct_spelling(query: str, vocabulary: Iterable[str], *, cutoff: float = 0.62) -> str | None:
     """Suggest the closest matching movie title if the query looks misspelled."""
@@ -99,3 +106,8 @@ def rank_file_matches(
 
     ranked.sort(key=lambda m: (-m.score, str(m.item.get("title", ""))))
     return ranked
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

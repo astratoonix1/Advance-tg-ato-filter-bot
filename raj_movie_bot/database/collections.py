@@ -1,4 +1,9 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
 """MongoDB collection names and default document builders."""
 
 from __future__ import annotations
@@ -39,6 +44,8 @@ ALL_COLLECTIONS: Tuple[str, ...] = (
     Collections.ACTIVITY_LOGS,
     Collections.INDEXING_JOBS,
 )
+
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
 DEFAULT_PLANS: list[dict[str, Any]] = [
     {
@@ -82,3 +89,8 @@ DEFAULT_PLANS: list[dict[str, Any]] = [
         "description": "180 days Ultimate Pro Max experience and priority support.",
     },
 ]
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

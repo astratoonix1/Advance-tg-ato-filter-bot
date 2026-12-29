@@ -1,88 +1,361 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
-"""Admin user management: /users, /ban, /unban, /addadmin, /removeadmin, /addpremium, /removepremium."""
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
+"""Admin user management: browse, blocked list, ID lookup, block/unblock, delete, and roles."""
 
 from __future__ import annotations
+
+import math
 
 from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import Command
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
 
 from config import Settings
 from database.repositories import DatabaseRepositories
 from filters.admin import IsOwnerFilter
-from keyboards.admin_kb import admin_back_keyboard
+from keyboards.admin_kb import (
+    delete_user_confirm_keyboard,
+    user_detail_keyboard,
+    users_list_keyboard,
+)
+from services.cache import CacheService
+from utils.log_channel import LogChannelService
+from utils.pagination import parse_callback_data
 from utils.security import escape_html, validate_telegram_id
 from utils.telegram_ui import safe_edit_or_send
 from utils.time_utils import format_datetime
 
 router = Router(name="admin_users")
+PAGE_SIZE = 8
 
 
-async def _format_recent_users(repos: DatabaseRepositories) -> str:
-    users = await repos.list_users(limit=15)
-    if not users:
-        return "<b>Users</b>\n\nNo users registered yet."
-    lines = ["<b>Recent Users</b>\n"]
-    for u in users:
-        status = "BANNED" if u.get("is_banned") else "ACTIVE"
-        name = escape_html(u.get("first_name", "User"))
-        lines.append(
-            f"• {name} (<code>{u['user_id']}</code>) · {status} · {u.get('language', 'en').upper()}"
+class UserSearchForm(StatesGroup):
+    """FSM for looking up a user by numeric Telegram ID."""
+
+    waiting_user_id = State()
+
+
+def _is_protected_user(uid: int, settings: Settings) -> bool:
+    return uid == settings.owner_id or uid in settings.all_admin_ids
+
+
+async def _invalidate_block_cache(cache: CacheService | None, uid: int) -> None:
+    if cache is not None:
+        await cache.delete(f"usrblk:{uid}")
+
+
+async def _render_user_detail(
+    uid: int,
+    repos: DatabaseRepositories,
+    settings: Settings,
+) -> tuple[str, object]:
+    user = await repos.get_user(uid)
+    if not user:
+        return (
+            f"User <code>{uid}</code> was not found in the database.",
+            users_list_keyboard([], page=1, total_pages=1, mode="all"),
         )
-    return "\n".join(lines)
+    blocked = bool(user.get("is_blocked") or user.get("is_banned"))
+    prem = await repos.get_premium(uid)
+    protected = _is_protected_user(uid, settings) or await repos.is_admin(uid)
+    username = f"@{escape_html(user['username'])}" if user.get("username") else "N/A"
+    reason = escape_html(user.get("block_reason") or user.get("ban_reason") or "None")
+    text = (
+        f"👤 <b>User Details</b>\n\n"
+        f"• Name: <b>{escape_html(user.get('first_name', 'User'))}</b>\n"
+        f"• User ID: <code>{uid}</code>\n"
+        f"• Username: {username}\n"
+        f"• Language: <b>{escape_html(str(user.get('language', 'en')).upper())}</b>\n"
+        f"• Status: <b>{'🚫 BLOCKED' if blocked else '✅ ACTIVE'}</b>\n"
+        f"• Block Reason: {reason}\n"
+        f"• Protected Role: <b>{'Yes (Owner/Admin)' if protected else 'No'}</b>\n"
+        f"• Premium: <b>{'Active until ' + format_datetime(prem.get('expires_at')) if prem else 'Free Tier'}</b>\n"
+        f"• Searches Today / Total: <b>{user.get('daily_searches', 0)} / {user.get('total_searches', 0)}</b>\n"
+        f"• Joined: {format_datetime(user.get('joined_at'))}\n"
+        f"• Last Active: {format_datetime(user.get('last_active_at'))}"
+    )
+    kb = user_detail_keyboard(uid, is_blocked=blocked, protected=protected)
+    return text, kb
+
+
+async def _render_users_page(
+    repos: DatabaseRepositories,
+    *,
+    page: int,
+    mode: str = "all",
+) -> tuple[str, object]:
+    only_blocked = mode == "blocked"
+    total = await repos.count_users(only_blocked=only_blocked)
+    total_pages = max(1, math.ceil(total / PAGE_SIZE))
+    safe_page = max(1, min(page, total_pages))
+    skip = (safe_page - 1) * PAGE_SIZE
+    users = (
+        await repos.list_blocked_users(skip=skip, limit=PAGE_SIZE)
+        if only_blocked
+        else await repos.list_users(skip=skip, limit=PAGE_SIZE)
+    )
+    heading = "🚫 Blocked Users" if only_blocked else "👥 Manage Users"
+    text = (
+        f"<b>{heading}</b>\n"
+        f"Total: <b>{total:,}</b> · Page <b>{safe_page}/{total_pages}</b>\n\n"
+        "Tap a user below to inspect, block/unblock, or delete."
+    )
+    return text, users_list_keyboard(users, page=safe_page, total_pages=total_pages, mode=mode)
 
 
 @router.message(Command("users"))
 async def cmd_users(message: Message, repos: DatabaseRepositories) -> None:
-    await message.answer(await _format_recent_users(repos))
+    text, kb = await _render_users_page(repos, page=1, mode="all")
+    await message.answer(text, reply_markup=kb)
 
 
-@router.callback_query(F.data == "adm:users")
-async def cb_users(callback: CallbackQuery, repos: DatabaseRepositories) -> None:
+@router.callback_query(F.data.startswith("users:list:"))
+async def cb_users_list(callback: CallbackQuery, repos: DatabaseRepositories) -> None:
+    parts = parse_callback_data(callback.data, "users")
+    page = int(parts[1]) if parts and len(parts) >= 2 and parts[1].isdigit() else 1
+    text, kb = await _render_users_page(repos, page=page, mode="all")
+    await safe_edit_or_send(callback, text, reply_markup=kb)
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("users:blocked:"))
+async def cb_users_blocked(callback: CallbackQuery, repos: DatabaseRepositories) -> None:
+    parts = parse_callback_data(callback.data, "users")
+    page = int(parts[1]) if parts and len(parts) >= 2 and parts[1].isdigit() else 1
+    text, kb = await _render_users_page(repos, page=page, mode="blocked")
+    await safe_edit_or_send(callback, text, reply_markup=kb)
+    await callback.answer()
+
+
+@router.callback_query(F.data == "users:search")
+async def cb_users_search(callback: CallbackQuery, state: FSMContext) -> None:
+    await state.set_state(UserSearchForm.waiting_user_id)
+    await callback.answer()
+    if callback.message:
+        await callback.message.answer(
+            "🔎 Send the numeric Telegram <b>User ID</b> to inspect.\nSend /cancel to abort."
+        )
+
+
+@router.message(UserSearchForm.waiting_user_id)
+async def handle_user_search_input(
+    message: Message,
+    state: FSMContext,
+    repos: DatabaseRepositories,
+    settings: Settings,
+) -> None:
+    raw = (message.text or "").strip()
+    if raw.lower() == "/cancel":
+        await state.clear()
+        await message.answer("User lookup cancelled.")
+        return
+    uid = validate_telegram_id(raw)
+    if uid is None or uid <= 0:
+        await message.answer("Please send a valid positive numeric Telegram User ID.")
+        return
+    await state.clear()
+    text, kb = await _render_user_detail(uid, repos, settings)
+    await message.answer(text, reply_markup=kb)
+
+
+@router.callback_query(F.data.startswith("users:view:"))
+async def cb_user_view(callback: CallbackQuery, repos: DatabaseRepositories, settings: Settings) -> None:
+    parts = parse_callback_data(callback.data, "users")
+    uid = int(parts[1]) if parts and len(parts) >= 2 and parts[1].isdigit() else 0
+    if uid <= 0:
+        await callback.answer("Invalid user ID.", show_alert=True)
+        return
+    text, kb = await _render_user_detail(uid, repos, settings)
+    await safe_edit_or_send(callback, text, reply_markup=kb)
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("users:block:"))
+async def cb_user_block(
+    callback: CallbackQuery,
+    bot: Bot,
+    repos: DatabaseRepositories,
+    settings: Settings,
+    cache: CacheService | None = None,
+    log_channel: LogChannelService | None = None,
+) -> None:
+    parts = parse_callback_data(callback.data, "users")
+    uid = int(parts[1]) if parts and len(parts) >= 2 and parts[1].isdigit() else 0
+    if uid <= 0 or _is_protected_user(uid, settings) or await repos.is_admin(uid):
+        await callback.answer("Cannot block Owner or Admin accounts.", show_alert=True)
+        return
+    await repos.block_user(uid, reason="Restricted by administrator", blocked_by=callback.from_user.id)
+    await _invalidate_block_cache(cache, uid)
+    await repos.log_activity("user_blocked", f"Admin {callback.from_user.id} blocked user {uid}.", actor_id=callback.from_user.id)
+    if log_channel and log_channel.enabled:
+        await log_channel.log_event(bot, "🚫 User Blocked", user_id=uid, actor_id=callback.from_user.id)
+    text, kb = await _render_user_detail(uid, repos, settings)
+    await safe_edit_or_send(callback, text, reply_markup=kb)
+    await callback.answer("User blocked.")
+
+
+@router.callback_query(F.data.startswith("users:unblock:"))
+async def cb_user_unblock(
+    callback: CallbackQuery,
+    bot: Bot,
+    repos: DatabaseRepositories,
+    settings: Settings,
+    cache: CacheService | None = None,
+    log_channel: LogChannelService | None = None,
+) -> None:
+    parts = parse_callback_data(callback.data, "users")
+    uid = int(parts[1]) if parts and len(parts) >= 2 and parts[1].isdigit() else 0
+    if uid <= 0:
+        await callback.answer("Invalid user ID.", show_alert=True)
+        return
+    await repos.unblock_user(uid)
+    await _invalidate_block_cache(cache, uid)
+    await repos.log_activity("user_unblocked", f"Admin {callback.from_user.id} unblocked user {uid}.", actor_id=callback.from_user.id)
+    if log_channel and log_channel.enabled:
+        await log_channel.log_event(bot, "✅ User Unblocked", user_id=uid, actor_id=callback.from_user.id)
+    text, kb = await _render_user_detail(uid, repos, settings)
+    await safe_edit_or_send(callback, text, reply_markup=kb)
+    await callback.answer("User unblocked.")
+
+
+@router.callback_query(F.data.startswith("users:delprompt:"))
+
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
+
+async def cb_user_del_prompt(callback: CallbackQuery, settings: Settings, repos: DatabaseRepositories) -> None:
+    parts = parse_callback_data(callback.data, "users")
+    uid = int(parts[1]) if parts and len(parts) >= 2 and parts[1].isdigit() else 0
+    if uid <= 0 or _is_protected_user(uid, settings) or await repos.is_admin(uid):
+        await callback.answer("Cannot delete Owner or Admin accounts.", show_alert=True)
+        return
     await safe_edit_or_send(
         callback,
-        await _format_recent_users(repos),
-        reply_markup=admin_back_keyboard(),
+        f"🗑 <b>Delete User <code>{uid}</code>?</b>\n\n"
+        "This permanently removes the user record, search history, premium status, and payment records.",
+        reply_markup=delete_user_confirm_keyboard(uid),
     )
     await callback.answer()
 
 
-@router.message(Command("ban"))
-async def cmd_ban(message: Message, repos: DatabaseRepositories, settings: Settings) -> None:
-    parts = (message.text or "").split(maxsplit=2)
-    if len(parts) < 2:
-        await message.answer("Usage: <code>/ban &lt;user_id&gt; [reason]</code>")
+@router.callback_query(F.data.startswith("users:delconfirm:"))
+async def cb_user_del_confirm(
+    callback: CallbackQuery,
+    bot: Bot,
+    repos: DatabaseRepositories,
+    settings: Settings,
+    cache: CacheService | None = None,
+    log_channel: LogChannelService | None = None,
+) -> None:
+    parts = parse_callback_data(callback.data, "users")
+    uid = int(parts[1]) if parts and len(parts) >= 2 and parts[1].isdigit() else 0
+    if uid <= 0 or _is_protected_user(uid, settings) or await repos.is_admin(uid):
+        await callback.answer("Cannot delete Owner or Admin accounts.", show_alert=True)
         return
-    uid = validate_telegram_id(parts[1])
-    if uid is None or uid == settings.owner_id:
-        await message.answer("Invalid user ID or protected owner account.")
-        return
-    reason = parts[2] if len(parts) >= 3 else "Policy violation"
-    ok = await repos.set_user_ban(uid, True, reason)
-    if ok:
-        await repos.log_activity("user_banned", f"User {uid} banned: {reason}", actor_id=message.from_user.id)
-        await message.answer(f"🚫 User <code>{uid}</code> has been banned.")
-    else:
-        await message.answer("User not found.")
+    deleted = await repos.delete_user_and_data(uid)
+    await _invalidate_block_cache(cache, uid)
+    await repos.log_activity("user_deleted", f"Admin {callback.from_user.id} deleted user {uid}.", actor_id=callback.from_user.id)
+    if log_channel and log_channel.enabled:
+        await log_channel.log_event(bot, "🗑 User Deleted", user_id=uid, actor_id=callback.from_user.id, summary=str(deleted))
+    text, kb = await _render_users_page(repos, page=1, mode="all")
+    await safe_edit_or_send(
+        callback,
+        f"✅ Deleted user <code>{uid}</code> ({deleted}).\n\n{text}",
+        reply_markup=kb,
+    )
+    await callback.answer("User deleted.")
 
 
-@router.message(Command("unban"))
-async def cmd_unban(message: Message, repos: DatabaseRepositories) -> None:
+@router.message(Command("userinfo"))
+async def cmd_user_info(message: Message, repos: DatabaseRepositories, settings: Settings) -> None:
     parts = (message.text or "").split()
     if len(parts) < 2:
-        await message.answer("Usage: <code>/unban &lt;user_id&gt;</code>")
+        await message.answer("Usage: <code>/userinfo &lt;user_id&gt;</code>")
         return
     uid = validate_telegram_id(parts[1])
-    if uid is None:
+    if uid is None or uid <= 0:
         await message.answer("Invalid user ID.")
         return
-    ok = await repos.set_user_ban(uid, False)
+    text, kb = await _render_user_detail(uid, repos, settings)
+    await message.answer(text, reply_markup=kb)
+
+
+@router.message(Command("block"))
+@router.message(Command("ban"))
+async def cmd_block(
+    message: Message,
+    bot: Bot,
+    repos: DatabaseRepositories,
+    settings: Settings,
+    cache: CacheService | None = None,
+    log_channel: LogChannelService | None = None,
+) -> None:
+    parts = (message.text or "").split(maxsplit=2)
+    if len(parts) < 2:
+        await message.answer("Usage: <code>/block &lt;user_id&gt; [reason]</code>")
+        return
+    uid = validate_telegram_id(parts[1])
+    if uid is None or uid <= 0 or _is_protected_user(uid, settings) or await repos.is_admin(uid):
+        await message.answer("Invalid user ID or protected Owner/Admin account.")
+        return
+    reason = parts[2] if len(parts) >= 3 else "Restricted by administrator"
+    await repos.block_user(uid, reason=reason, blocked_by=message.from_user.id)
+    await _invalidate_block_cache(cache, uid)
+    await repos.log_activity("user_blocked", f"User {uid} blocked: {reason}", actor_id=message.from_user.id)
+    if log_channel and log_channel.enabled:
+        await log_channel.log_event(bot, "🚫 User Blocked", user_id=uid, reason=escape_html(reason), actor_id=message.from_user.id)
+    await message.answer(f"🚫 User <code>{uid}</code> has been blocked.")
+
+
+@router.message(Command("unblock"))
+@router.message(Command("unban"))
+async def cmd_unblock(
+    message: Message,
+    bot: Bot,
+    repos: DatabaseRepositories,
+    cache: CacheService | None = None,
+    log_channel: LogChannelService | None = None,
+) -> None:
+    parts = (message.text or "").split()
+    if len(parts) < 2:
+        await message.answer("Usage: <code>/unblock &lt;user_id&gt;</code>")
+        return
+    uid = validate_telegram_id(parts[1])
+    if uid is None or uid <= 0:
+        await message.answer("Invalid user ID.")
+        return
+    ok = await repos.unblock_user(uid)
+    await _invalidate_block_cache(cache, uid)
     if ok:
-        await repos.log_activity("user_unbanned", f"User {uid} unbanned.", actor_id=message.from_user.id)
-        await message.answer(f"✅ User <code>{uid}</code> has been unbanned.")
+        await repos.log_activity("user_unblocked", f"User {uid} unblocked.", actor_id=message.from_user.id)
+        if log_channel and log_channel.enabled:
+            await log_channel.log_event(bot, "✅ User Unblocked", user_id=uid, actor_id=message.from_user.id)
+        await message.answer(f"✅ User <code>{uid}</code> has been unblocked.")
     else:
         await message.answer("User not found.")
+
+
+@router.message(Command("deleteuser"))
+async def cmd_delete_user(message: Message, repos: DatabaseRepositories, settings: Settings) -> None:
+    parts = (message.text or "").split()
+    if len(parts) < 2:
+        await message.answer("Usage: <code>/deleteuser &lt;user_id&gt;</code>")
+        return
+    uid = validate_telegram_id(parts[1])
+    if uid is None or uid <= 0 or _is_protected_user(uid, settings) or await repos.is_admin(uid):
+        await message.answer("Invalid user ID or protected Owner/Admin account.")
+        return
+    await message.answer(
+        f"🗑 <b>Delete User <code>{uid}</code>?</b>\n\n"
+        "This permanently deletes their profile, search history, premium access, and payment history.",
+        reply_markup=delete_user_confirm_keyboard(uid),
+    )
 
 
 @router.message(Command("addadmin"), IsOwnerFilter())
@@ -92,7 +365,7 @@ async def cmd_add_admin(message: Message, repos: DatabaseRepositories) -> None:
         await message.answer("Usage: <code>/addadmin &lt;user_id&gt;</code>")
         return
     uid = validate_telegram_id(parts[1])
-    if uid is None:
+    if uid is None or uid <= 0:
         await message.answer("Invalid user ID.")
         return
     await repos.add_admin(uid, added_by=message.from_user.id)
@@ -107,7 +380,7 @@ async def cmd_remove_admin(message: Message, repos: DatabaseRepositories) -> Non
         await message.answer("Usage: <code>/removeadmin &lt;user_id&gt;</code>")
         return
     uid = validate_telegram_id(parts[1])
-    if uid is None:
+    if uid is None or uid <= 0:
         await message.answer("Invalid user ID.")
         return
     removed = await repos.remove_admin(uid)
@@ -130,7 +403,7 @@ async def cmd_add_premium(
         await message.answer("Usage: <code>/addpremium &lt;user_id&gt; &lt;days&gt; [daily_limit]</code>")
         return
     uid = validate_telegram_id(parts[1])
-    if uid is None:
+    if uid is None or uid <= 0:
         await message.answer("Invalid user ID.")
         return
     try:
@@ -176,7 +449,7 @@ async def cmd_remove_premium(message: Message, repos: DatabaseRepositories) -> N
         await message.answer("Usage: <code>/removepremium &lt;user_id&gt;</code>")
         return
     uid = validate_telegram_id(parts[1])
-    if uid is None:
+    if uid is None or uid <= 0:
         await message.answer("Invalid user ID.")
         return
     ok = await repos.revoke_premium(uid)
@@ -185,3 +458,8 @@ async def cmd_remove_premium(message: Message, repos: DatabaseRepositories) -> N
         await message.answer(f"Revoked Premium access for <code>{uid}</code>.")
     else:
         await message.answer("User does not have a Premium record.")
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

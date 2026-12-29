@@ -1,4 +1,9 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
 """Flood protection and per-user rate-limiting middleware."""
 
 from __future__ import annotations
@@ -12,6 +17,8 @@ from config import Settings
 from localization.manager import LocalizationManager
 from services.cache import CacheService
 
+
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
 class ThrottleMiddleware(BaseMiddleware):
     def __init__(
@@ -45,3 +52,8 @@ class ThrottleMiddleware(BaseMiddleware):
                 await event.answer(msg, show_alert=False)
             return None
         return await handler(event, data)
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

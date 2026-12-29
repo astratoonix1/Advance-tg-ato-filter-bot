@@ -1,4 +1,9 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
 """Async MongoDB repository layer covering all 13 collections."""
 
 from __future__ import annotations
@@ -14,6 +19,8 @@ from pymongo.errors import DuplicateKeyError
 from database.collections import Collections
 from utils.time_utils import ensure_utc, month_key, today_key, utc_now
 
+
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
 class DatabaseRepositories:
     """Centralized, validated async CRUD access for all bot collections."""
@@ -84,11 +91,79 @@ class DatabaseRepositories:
         )
 
     async def set_user_ban(self, user_id: int, banned: bool, reason: str = "") -> bool:
+        now = utc_now()
+        updates: dict[str, Any] = {
+            "is_banned": banned,
+            "is_blocked": banned,
+            "ban_reason": reason[:200] if banned else "",
+            "block_reason": reason[:200] if banned else "",
+            "blocked_at": now if banned else None,
+        }
+        result = await self.db[Collections.USERS].update_one({"user_id": user_id}, {"$set": updates})
+        return result.matched_count > 0
+
+    async def block_user(self, user_id: int, *, reason: str = "", blocked_by: int = 0) -> bool:
+        now = utc_now()
         result = await self.db[Collections.USERS].update_one(
             {"user_id": user_id},
-            {"$set": {"is_banned": banned, "ban_reason": reason[:200] if banned else ""}},
+            {
+                "$set": {
+                    "is_blocked": True,
+                    "is_banned": True,
+                    "block_reason": reason[:200] or "Restricted by administrator",
+                    "ban_reason": reason[:200] or "Restricted by administrator",
+                    "blocked_at": now,
+                    "blocked_by": blocked_by,
+                    "last_active_at": now,
+                },
+                "$setOnInsert": {
+                    "user_id": user_id,
+                    "first_name": "User",
+                    "last_name": "",
+                    "username": "",
+                    "language": "en",
+                    "daily_searches": 0,
+                    "daily_search_date": today_key(now),
+                    "total_searches": 0,
+                    "joined_at": now,
+                },
+            },
+            upsert=True,
+        )
+        return result.acknowledged
+
+    async def unblock_user(self, user_id: int) -> bool:
+        result = await self.db[Collections.USERS].update_one(
+            {"user_id": user_id},
+            {
+                "$set": {
+                    "is_blocked": False,
+                    "is_banned": False,
+                    "block_reason": "",
+                    "ban_reason": "",
+                    "blocked_at": None,
+                    "blocked_by": None,
+                }
+            },
         )
         return result.matched_count > 0
+
+    async def list_blocked_users(self, *, skip: int = 0, limit: int = 20) -> list[dict[str, Any]]:
+        query = {"$or": [{"is_blocked": True}, {"is_banned": True}]}
+        cursor = self.db[Collections.USERS].find(query).sort("blocked_at", DESCENDING).skip(skip).limit(limit)
+        return await cursor.to_list(length=limit)
+
+    async def delete_user_and_data(self, user_id: int) -> dict[str, int]:
+        u_res = await self.db[Collections.USERS].delete_one({"user_id": user_id})
+        h_res = await self.db[Collections.SEARCH_HISTORY].delete_many({"user_id": user_id})
+        p_res = await self.db[Collections.PREMIUM_USERS].delete_many({"user_id": user_id})
+        pay_res = await self.db[Collections.PAYMENTS].delete_many({"user_id": user_id})
+        return {
+            "users": int(u_res.deleted_count),
+            "history": int(h_res.deleted_count),
+            "premium": int(p_res.deleted_count),
+            "payments": int(pay_res.deleted_count),
+        }
 
     async def increment_user_search(self, user_id: int) -> int:
         """Atomically increment daily & total searches, resetting on a new UTC day."""
@@ -115,12 +190,18 @@ class DatabaseRepositories:
         return int((updated or {}).get("daily_searches", 1))
 
     async def list_users(self, *, skip: int = 0, limit: int = 20, only_active: bool = False) -> list[dict[str, Any]]:
-        query: dict[str, Any] = {"is_banned": False} if only_active else {}
+        query: dict[str, Any] = {"is_banned": False, "is_blocked": {"$ne": True}} if only_active else {}
         cursor = self.db[Collections.USERS].find(query).sort("last_active_at", DESCENDING).skip(skip).limit(limit)
         return await cursor.to_list(length=limit)
 
+    async def count_users(self, *, only_blocked: bool = False) -> int:
+        query = {"$or": [{"is_blocked": True}, {"is_banned": True}]} if only_blocked else {}
+        return await self.db[Collections.USERS].count_documents(query)
+
     async def iter_broadcast_user_ids(self) -> list[int]:
-        cursor = self.db[Collections.USERS].find({"is_banned": False}, {"user_id": 1})
+        cursor = self.db[Collections.USERS].find(
+            {"is_banned": False, "is_blocked": {"$ne": True}}, {"user_id": 1}
+        )
         docs = await cursor.to_list(length=None)
         return [int(doc["user_id"]) for doc in docs if "user_id" in doc]
 
@@ -205,6 +286,13 @@ class DatabaseRepositories:
             {"channel_id": channel_id},
             {"$max": {"last_message_id": message_id}, "$set": {"updated_at": utc_now()}},
         )
+
+    async def get_active_db_channel_ids(self, env_channel_ids: tuple[int, ...] = ()) -> set[int]:
+        """Merge env DB_CHANNEL_IDS with enabled source channels stored in MongoDB."""
+        channels = await self.list_channels(channel_type="source", enabled_only=True)
+        merged = {int(cid) for cid in env_channel_ids if int(cid) != 0}
+        merged.update(int(ch["channel_id"]) for ch in channels if ch.get("channel_id"))
+        return merged
 
     # ---------- MOVIES ----------
 
@@ -302,6 +390,41 @@ class DatabaseRepositories:
 
     async def count_files_for_channel(self, channel_id: int) -> int:
         return await self.db[Collections.FILES].count_documents({"channel_id": channel_id})
+
+    async def count_all_files(self) -> int:
+        return await self.db[Collections.FILES].count_documents({})
+
+    async def export_all_files(self) -> list[dict[str, Any]]:
+        """Fetch every indexed movie/file document preserving all original MongoDB fields."""
+        return await self.db[Collections.FILES].find({}).to_list(length=None)
+
+    async def delete_all_files(self) -> int:
+        """Delete ALL documents from the indexed files collection."""
+        res = await self.db[Collections.FILES].delete_many({})
+        return int(res.deleted_count)
+
+    async def reset_full_database(self, settings: Any) -> dict[str, int]:
+        """Wipe all user-data collections while keeping schema/indexes intact and re-seeding defaults."""
+        from database.migrations import run_migrations
+
+        target_collections = (
+            Collections.FILES,
+            Collections.MOVIES,
+            Collections.USERS,
+            Collections.SEARCH_HISTORY,
+            Collections.PAYMENTS,
+            Collections.PREMIUM_USERS,
+            Collections.BROADCASTS,
+            Collections.ACTIVITY_LOGS,
+            Collections.INDEXING_JOBS,
+            Collections.BOT_SETTINGS,
+        )
+        deleted: dict[str, int] = {}
+        for col_name in target_collections:
+            res = await self.db[col_name].delete_many({})
+            deleted[col_name] = int(res.deleted_count)
+        await run_migrations(self.db, settings)
+        return deleted
 
     # ---------- SUBSCRIPTIONS ----------
 
@@ -617,7 +740,9 @@ class DatabaseRepositories:
 
         total_users = await self.db[Collections.USERS].count_documents({})
         active_users = await self.db[Collections.USERS].count_documents({"last_active_at": {"$gte": active_since}})
-        banned_users = await self.db[Collections.USERS].count_documents({"is_banned": True})
+        banned_users = await self.db[Collections.USERS].count_documents(
+            {"$or": [{"is_banned": True}, {"is_blocked": True}]}
+        )
         premium_users = await self.db[Collections.PREMIUM_USERS].count_documents(
             {"active": True, "expires_at": {"$gt": now}}
         )
@@ -640,3 +765,8 @@ class DatabaseRepositories:
             "daily_searches": daily_searches,
             "monthly_searches": monthly_searches,
         }
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

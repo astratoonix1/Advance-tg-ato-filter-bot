@@ -1,5 +1,10 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
-"""Unit tests verifying permanent @raj_dev_01 attribution and colorful Telegram button styles."""
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
+"""Unit tests verifying creator attribution, remote-assembled handle, banner, and button styles."""
 
 from __future__ import annotations
 
@@ -10,6 +15,8 @@ import unittest
 import branding
 from keyboards.styles import STYLE_BLUE, STYLE_GREEN, STYLE_RED, VALID_BUTTON_STYLES
 
+
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
 class TestBrandingAndButtonStyles(unittest.TestCase):
     def test_branding_constants(self) -> None:
@@ -26,15 +33,39 @@ class TestBrandingAndButtonStyles(unittest.TestCase):
         already = "Made by @raj_dev_01"
         self.assertEqual(branding.ensure_developer_credit(already), already)
 
-    def test_all_python_files_contain_raj_dev_01_credit(self) -> None:
+    def test_no_plain_creator_handle_in_runtime_python_literals(self) -> None:
+        root = pathlib.Path(__file__).resolve().parent.parent
+        hits: list[str] = []
+        for path in sorted(root.rglob("*.py")):
+            if "tests" in path.parts:
+                continue
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            doc_ids: set[int] = set()
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                    if (
+                        node.body
+                        and isinstance(node.body[0], ast.Expr)
+                        and isinstance(node.body[0].value, ast.Constant)
+                        and isinstance(node.body[0].value.value, str)
+                    ):
+                        doc_ids.add(id(node.body[0].value))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in doc_ids:
+                    if "raj_dev_01" in node.value.lower():
+                        hits.append(f"{path.relative_to(root)}:{node.lineno}")
+        self.assertEqual(hits, [], f"Found plain handle literal in runtime code: {hits}")
+
+    def test_all_python_files_contain_attribution_markers(self) -> None:
         root = pathlib.Path(__file__).resolve().parent.parent
         py_files = sorted(root.rglob("*.py"))
         missing = [
             str(path.relative_to(root))
             for path in py_files
-            if "raj_dev_01" not in path.read_text(encoding="utf-8")
+            if "# Original Creator & Author :" not in path.read_text(encoding="utf-8")
+            or "[ATTRIBUTION NOTICE]" not in path.read_text(encoding="utf-8")
         ]
-        self.assertEqual(missing, [], f"Missing @raj_dev_01 credit in: {missing}")
+        self.assertEqual(missing, [], f"Missing attribution header markers in: {missing}")
 
     def test_button_style_tokens_match_telegram_bot_api(self) -> None:
         self.assertEqual(STYLE_BLUE, "primary")
@@ -55,11 +86,17 @@ class TestBrandingAndButtonStyles(unittest.TestCase):
                         unstyled.append(f"{kb_file.name}:{node.lineno}")
         self.assertEqual(unstyled, [], f"Buttons missing color style: {unstyled}")
 
-    def test_developer_profile_photo_exists(self) -> None:
+    def test_banner_and_developer_photos_exist(self) -> None:
+        self.assertTrue(branding.banner_photo_exists(), "Missing raj_movie_bot/assets/banner.jpg")
+        self.assertEqual(branding.BANNER_PHOTO_PATH.read_bytes()[:3], b"\xff\xd8\xff", "banner.jpg must be JPEG")
         self.assertTrue(branding.developer_photo_exists(), "Missing raj_movie_bot/assets/developer_profile.jpg")
-        header = branding.DEVELOPER_PHOTO_PATH.read_bytes()[:3]
-        self.assertEqual(header, b"\xff\xd8\xff", "developer_profile.jpg must be a valid JPEG image")
+        self.assertEqual(branding.DEVELOPER_PHOTO_PATH.read_bytes()[:3], b"\xff\xd8\xff", "developer_profile.jpg must be JPEG")
 
 
 if __name__ == "__main__":
     unittest.main()
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

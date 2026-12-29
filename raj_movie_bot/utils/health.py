@@ -1,4 +1,9 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
 """Lightweight aiohttp health check server for Koyeb, Render, and Docker."""
 
 from __future__ import annotations
@@ -15,6 +20,8 @@ logger = logging.getLogger(__name__)
 
 HealthProbe = Callable[[], Awaitable[dict[str, object]]]
 
+
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
 class HealthServer:
     """Exposes /healthz and /readyz HTTP endpoints without leaking secrets."""
@@ -84,3 +91,8 @@ class HealthServer:
             self._runner = None
             self._site = None
             logger.info("Health server stopped.")
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

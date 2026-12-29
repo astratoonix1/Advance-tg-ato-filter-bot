@@ -1,4 +1,9 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
 """Automatic movie title, year, quality, language, and metadata parser."""
 
 from __future__ import annotations
@@ -95,6 +100,8 @@ def extract_year(text: str) -> Optional[int]:
             return year
     return None
 
+
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
 def _strip_noise_for_title(raw: str) -> str:
     cleaned = _EXTENSION_RE.sub("", raw or "")
@@ -207,3 +214,8 @@ def parse_search_filters(raw_query: str) -> tuple[str, Optional[str], Optional[s
 
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     return cleaned or working, quality_opt, lang_opt, year_opt
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

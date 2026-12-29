@@ -1,8 +1,14 @@
-"""Main entrypoint for Raj Movie Bot — Ultimate Pro Max Edition.
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
 
-Boots MongoDB (Motor), Redis cache (with memory fallback), TMDB HTTPX client,
-APScheduler jobs, lightweight aiohttp health server, Aiogram 3 Dispatcher,
-and registers graceful shutdown hooks.
+"""Main entrypoint for Advance Auto-Filter Movie Bot.
+
+Boots remote integrity verification, MongoDB (Motor), Redis cache (with memory fallback),
+TMDB HTTPX client, APScheduler jobs (including 6-hour remote integrity check),
+scoped user/admin/owner bot commands, health server, and Aiogram 3 Dispatcher.
 """
 
 from __future__ import annotations
@@ -15,10 +21,18 @@ import sys
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import BotCommand, BotCommandScopeDefault
+from aiogram.types import (
+    BotCommand,
+    BotCommandScopeAllGroupChats,
+    BotCommandScopeChat,
+    BotCommandScopeDefault,
+)
 
-from config import load_settings
+from branding import DEVELOPER_USERNAME
+from config import Settings, load_settings
+from core.remote_guard import load_verified_remote_config
 from database.backup import BackupManager
 from database.connection import DatabaseManager
 from database.indexes import ensure_indexes
@@ -41,31 +55,73 @@ from services.scheduler import BotScheduler
 from services.stats import StatsService
 from tmdb.client import TMDBClient
 from utils.health import HealthServer
+from utils.log_channel import LogChannelService
 from utils.logging_setup import configure_logging
 from utils.time_utils import utc_now
 
 logger = logging.getLogger("raj_movie_bot")
 
 
-async def register_bot_commands(bot: Bot) -> None:
-    """Register clean Telegram command menu hints for users."""
-    commands = [
-        BotCommand(command="start", description="Open main menu & bot status"),
-        BotCommand(command="search", description="Search indexed movies"),
-        BotCommand(command="trending", description="Trending movies (TMDB)"),
-        BotCommand(command="top", description="Top rated movies (TMDB)"),
-        BotCommand(command="latest", description="Latest indexed files"),
-        BotCommand(command="history", description="View search history"),
-        BotCommand(command="account", description="View account & daily quota"),
-        BotCommand(command="myplan", description="Premium plans & status"),
-        BotCommand(command="language", description="Switch language (EN/HI/BN/AS)"),
-        BotCommand(command="settings", description="User settings"),
+def build_user_commands() -> list[BotCommand]:
+    return [
+        BotCommand(command="start", description="Open main menu"),
         BotCommand(command="help", description="Help & search tips"),
-        BotCommand(command="about", description="Bot & developer details"),
-        BotCommand(command="developer", description="Developer profile & photo (@raj_dev_01)"),
+        BotCommand(command="search", description="Search indexed movies"),
+        BotCommand(command="top", description="Trending, popular & top rated"),
+        BotCommand(command="account", description="View account & daily quota"),
+        BotCommand(command="history", description="View search history"),
+        BotCommand(command="plans", description="Premium plans & status"),
+        BotCommand(command="about", description="Bot & operator info"),
     ]
-    await bot.set_my_commands(commands, scope=BotCommandScopeDefault())
 
+
+def build_admin_commands(*, is_owner: bool = False) -> list[BotCommand]:
+    cmds = build_user_commands() + [
+        BotCommand(command="admin", description="Open Admin Panel"),
+        BotCommand(command="stats", description="Bot & DB statistics"),
+        BotCommand(command="index", description="Index movie channel range"),
+        BotCommand(command="reindex", description="Reindex DB channel"),
+        BotCommand(command="exportfiles", description="Export all files (.json)"),
+        BotCommand(command="deleteall", description="Delete all saved files"),
+        BotCommand(command="userinfo", description="Inspect user details"),
+        BotCommand(command="block", description="Block a user"),
+        BotCommand(command="unblock", description="Unblock a user"),
+        BotCommand(command="deleteuser", description="Delete user & data"),
+        BotCommand(command="channels", description="View/manage DB channels"),
+        BotCommand(command="broadcast", description="Broadcast announcement"),
+        BotCommand(command="logs", description="Inspect recent logs"),
+    ]
+    if is_owner:
+        cmds.append(BotCommand(command="resetdb", description="Full DB reset (Owner only)"))
+    return cmds
+
+
+async def register_bot_commands(bot: Bot, settings: Settings, repos: DatabaseRepositories) -> None:
+    """Register strictly scoped command menus for users, groups, admins, and owner."""
+    user_cmds = build_user_commands()
+    await bot.set_my_commands(user_cmds, scope=BotCommandScopeDefault())
+    await bot.set_my_commands(user_cmds, scope=BotCommandScopeAllGroupChats())
+
+    db_admins = await repos.list_admins()
+    admin_ids = set(settings.all_admin_ids)
+    for row in db_admins:
+        if row.get("user_id"):
+            admin_ids.add(int(row["user_id"]))
+
+    for admin_id in sorted(admin_ids):
+        if admin_id <= 0:
+            continue
+        is_owner = admin_id == settings.owner_id
+        try:
+            await bot.set_my_commands(
+                build_admin_commands(is_owner=is_owner),
+                scope=BotCommandScopeChat(chat_id=admin_id),
+            )
+        except TelegramBadRequest as exc:
+            logger.warning("Skipping command scope for admin %s (chat unreachable): %s", admin_id, exc)
+
+
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
 async def main() -> None:
     started_at = utc_now()
@@ -73,12 +129,16 @@ async def main() -> None:
     configure_logging(settings.log_level)
 
     logger.info(
-        "Starting %s v%s (%s) — Creator: @raj_dev_01",
+        "Starting %s v%s (%s) — Original Creator: %s",
         settings.bot_name,
         settings.bot_version,
         settings.environment,
+        DEVELOPER_USERNAME,
     )
     logger.info("Config summary: %s", settings.redacted_summary())
+
+    # 0. Verify attribution markers + 10-part remote creator config (fail-closed)
+    await load_verified_remote_config(exit_on_failure=True)
 
     # 1. Database initialization, indexes & versioned migrations
     db_manager = DatabaseManager(settings)
@@ -105,6 +165,7 @@ async def main() -> None:
     payment_workflow = PaymentWorkflow(repos)
     indexer = IndexingWorker(repos, tmdb)
     broadcaster = BroadcasterService(repos, delay_seconds=settings.broadcast_delay_seconds)
+    log_channel = LogChannelService(settings.log_channel_id)
     stats_service = StatsService(
         repos=repos,
         db_manager=db_manager,
@@ -119,7 +180,6 @@ async def main() -> None:
     )
     dp = Dispatcher(storage=MemoryStorage())
 
-    # Shared dependency injection for handlers & filters
     dp.workflow_data.update(
         {
             "settings": settings,
@@ -134,14 +194,14 @@ async def main() -> None:
             "payment_workflow": payment_workflow,
             "indexer": indexer,
             "broadcaster": broadcaster,
+            "log_channel": log_channel,
             "stats_service": stats_service,
             "started_at": started_at,
         }
     )
 
-    # Register outer middlewares in deterministic order
     error_mw = ErrorLoggingMiddleware(repos, i18n)
-    auth_mw = AuthContextMiddleware(repos, settings, i18n)
+    auth_mw = AuthContextMiddleware(repos, settings, i18n, cache=cache, log_channel=log_channel)
     i18n_mw = I18nMiddleware(i18n)
     throttle_mw = ThrottleMiddleware(cache, settings, i18n)
     fsub_mw = ForceSubscribeMiddleware(force_sub, i18n)
@@ -155,6 +215,14 @@ async def main() -> None:
 
     dp.include_router(build_root_router())
 
+    stop_event = asyncio.Event()
+
+    async def _on_integrity_failure(reason: str) -> None:
+        logger.critical("Stopping bot due to remote integrity failure: %s", reason)
+        if log_channel.enabled:
+            await log_channel.log_event(bot, "🚨 Remote Integrity Failure", reason=reason[:200])
+        stop_event.set()
+
     # 6. Background scheduler & HTTP health server
     scheduler = BotScheduler(
         bot=bot,
@@ -162,6 +230,7 @@ async def main() -> None:
         repos=repos,
         cache=cache,
         timezone=settings.scheduler_timezone,
+        on_integrity_failure=_on_integrity_failure,
     )
     scheduler.start()
 
@@ -185,8 +254,6 @@ async def main() -> None:
     )
     await health_server.start()
 
-    stop_event = asyncio.Event()
-
     def _signal_handler(*_args: object) -> None:
         logger.info("Shutdown signal received; initiating graceful stop...")
         stop_event.set()
@@ -200,9 +267,17 @@ async def main() -> None:
 
     try:
         await bot.delete_webhook(drop_pending_updates=True)
-        await register_bot_commands(bot)
+        await register_bot_commands(bot, settings, repos)
         me = await bot.get_me()
         logger.info("Bot authenticated as @%s (id=%s)", me.username, me.id)
+        if log_channel.enabled:
+            await log_channel.log_event(
+                bot,
+                "🚀 Bot Started",
+                bot=f"@{me.username}",
+                version=settings.bot_version,
+                env=settings.environment,
+            )
 
         polling_task = asyncio.create_task(
             dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
@@ -232,3 +307,8 @@ if __name__ == "__main__":
         asyncio.run(main())
     except KeyboardInterrupt:
         sys.exit(0)
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

@@ -1,4 +1,9 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
 """Editable subscription plan helpers."""
 
 from __future__ import annotations
@@ -26,3 +31,8 @@ def get_plan_summary(plan: dict[str, Any]) -> str:
         f"{plan.get('name', 'Plan')} ({plan.get('duration_days', 0)}d) — "
         f"{plan.get('currency', 'INR')} {plan.get('price', 0)}"
     )
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

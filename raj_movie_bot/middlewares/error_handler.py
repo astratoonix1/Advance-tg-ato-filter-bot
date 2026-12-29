@@ -1,4 +1,9 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
 """Global middleware catching unexpected exceptions and logging them cleanly."""
 
 from __future__ import annotations
@@ -14,6 +19,8 @@ from localization.manager import LocalizationManager
 
 logger = logging.getLogger(__name__)
 
+
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
 class ErrorLoggingMiddleware(BaseMiddleware):
     def __init__(self, repos: DatabaseRepositories, i18n: LocalizationManager) -> None:
@@ -51,3 +58,8 @@ class ErrorLoggingMiddleware(BaseMiddleware):
             except Exception:
                 pass
             return None
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

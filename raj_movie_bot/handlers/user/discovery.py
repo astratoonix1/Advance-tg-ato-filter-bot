@@ -1,4 +1,9 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
 """TMDB discovery handlers: Trending, Top Rated, Popular, Latest, Available Movies."""
 
 from __future__ import annotations
@@ -10,7 +15,7 @@ from aiogram.filters import Command
 from aiogram.types import CallbackQuery, Message
 
 from database.repositories import DatabaseRepositories
-from keyboards.user_kb import back_home_keyboard, discovery_pagination_keyboard
+from keyboards.user_kb import back_home_keyboard, discovery_pagination_keyboard, top_searches_keyboard
 from tmdb.client import TMDBClient
 from tmdb.formatter import format_movie_card, poster_url
 from utils.pagination import paginate_items, parse_callback_data
@@ -97,15 +102,21 @@ async def _show_discovery(
 
 
 @router.message(Command("trending"))
+
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
+
 async def cmd_trending(message: Message, tmdb: TMDBClient, repos: DatabaseRepositories, t: Translator) -> None:
     text, kb = await _show_discovery(category="trending", page=1, tmdb=tmdb, repos=repos, t=t)
     await message.answer(text, reply_markup=kb)
 
 
 @router.message(Command("top"))
-async def cmd_top(message: Message, tmdb: TMDBClient, repos: DatabaseRepositories, t: Translator) -> None:
-    text, kb = await _show_discovery(category="top", page=1, tmdb=tmdb, repos=repos, t=t)
-    await message.answer(text, reply_markup=kb)
+async def cmd_top(message: Message, t: Translator) -> None:
+    text = (
+        "🔥 <b>Top Searches</b>\n\n"
+        "Pick a category below to explore trending, popular, latest, or top rated movies."
+    )
+    await message.answer(text, reply_markup=top_searches_keyboard(t))
 
 
 @router.message(Command("latest"))
@@ -173,3 +184,8 @@ async def cb_tmdb_details(
             except Exception:
                 pass
         await callback.message.answer(caption, reply_markup=kb)
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

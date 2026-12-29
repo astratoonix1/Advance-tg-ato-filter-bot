@@ -1,4 +1,9 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
 """Complete translation catalogs for English, Hindi, Bengali, and Assamese."""
 
 from __future__ import annotations
@@ -48,20 +53,16 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "history_empty": "Your search history is empty.",
         "history_cleared": "Search history cleared ({count} entries removed).",
         "help_text": (
-            "<b>Help & Commands</b>\n\n"
-            "/start — Main menu & bot status\n"
+            "<b>Help &amp; Commands</b>\n\n"
+            "/start — Open main menu\n"
+            "/help — Help &amp; search tips\n"
             "/search &lt;title&gt; — Search indexed movies\n"
-            "/trending — Trending movies (TMDB)\n"
-            "/top — Top rated movies (TMDB)\n"
-            "/latest — Newly indexed files\n"
+            "/top — Trending, popular &amp; top rated\n"
+            "/account — Profile &amp; daily quota\n"
             "/history — Your search history\n"
-            "/account — Profile & daily quota\n"
-            "/myplan — View or upgrade Premium\n"
-            "/language — Switch language (EN/HI/BN/AS)\n"
-            "/settings — User preferences\n"
-            "/about — Bot & developer info\n"
-            "/developer — Developer profile & photo (@raj_dev_01)\n\n"
-            "Tip: Type a movie name directly in chat with optional filters like <code>1080p</code>, <code>hindi</code>, or <code>2024</code>."
+            "/plans — Premium plans &amp; status\n"
+            "/about — Bot &amp; operator info\n\n"
+            "Tip: Just send any movie or web series name in chat with optional filters like <code>1080p</code>, <code>hindi</code>, or <code>2024</code>."
         ),
         "payment_submitted": "Payment request <b>{payment_id}</b> submitted for manual admin review. You will be notified once verified.",
         "payment_pending_note": "Payments are verified manually by administrators and never auto-approved.",
@@ -114,18 +115,14 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "history_cleared": "खोज इतिहास साफ़ किया गया ({count} प्रविष्टियाँ हटाई गईं)।",
         "help_text": (
             "<b>सहायता और कमांड</b>\n\n"
-            "/start — मुख्य मेनू और बॉट स्थिति\n"
+            "/start — मुख्य मेनू\n"
+            "/help — सहायता और सुझाव\n"
             "/search &lt;नाम&gt; — फिल्में खोजें\n"
-            "/trending — ट्रेंडिंग फिल्में (TMDB)\n"
-            "/top — टॉप रेटेड फिल्में (TMDB)\n"
-            "/latest — नई इंडेक्स फ़ाइलें\n"
-            "/history — खोज इतिहास\n"
+            "/top — ट्रेंडिंग, लोकप्रिय और टॉप रेटेड\n"
             "/account — प्रोफ़ाइल और दैनिक कोटा\n"
-            "/myplan — प्रीमियम प्लान देखें\n"
-            "/language — भाषा बदलें (EN/HI/BN/AS)\n"
-            "/settings — उपयोगकर्ता सेटिंग्स\n"
-            "/about — बॉट और डेवलपर जानकारी\n"
-            "/developer — डेवलपर प्रोफ़ाइल और फ़ोटो (@raj_dev_01)"
+            "/history — खोज इतिहास\n"
+            "/plans — प्रीमियम प्लान देखें\n"
+            "/about — बॉट और ऑपरेटर जानकारी"
         ),
         "payment_submitted": "भुगतान अनुरोध <b>{payment_id}</b> एडमिन सत्यापन के लिए भेजा गया है।",
         "payment_pending_note": "भुगतान की पुष्टि केवल एडमिन द्वारा मैन्युअल रूप से की जाती है।",
@@ -178,18 +175,14 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "history_cleared": "সার্চ ইতিহাস মুছে ফেলা হয়েছে ({count} টি এন্ট্রি)।",
         "help_text": (
             "<b>সাহায্য ও কমান্ড</b>\n\n"
-            "/start — প্রধান মেনু ও বটের অবস্থা\n"
+            "/start — প্রধান মেনু\n"
+            "/help — সাহায্য ও টিপস\n"
             "/search &lt;নাম&gt; — সিনেমা খুঁজুন\n"
-            "/trending — ট্রেন্ডিং সিনেমা (TMDB)\n"
-            "/top — টপ রেটেড সিনেমা (TMDB)\n"
-            "/latest — সর্বশেষ ফাইল\n"
-            "/history — সার্চ ইতিহাস\n"
+            "/top — ট্রেন্ডিং, জনপ্রিয় ও টপ রেটেড\n"
             "/account — প্রোফাইল ও দৈনিক কোটা\n"
-            "/myplan — প্রিমিয়াম প্ল্যান\n"
-            "/language — ভাষা পরিবর্তন (EN/HI/BN/AS)\n"
-            "/settings — সেটিংস\n"
-            "/about — বট ও ডেভেলপার তথ্য\n"
-            "/developer — ডেভেলপার প্রোফাইল ও ছবি (@raj_dev_01)"
+            "/history — সার্চ ইতিহাস\n"
+            "/plans — প্রিমিয়াম প্ল্যান\n"
+            "/about — বট ও অপারেটর তথ্য"
         ),
         "payment_submitted": "পেমেন্ট অনুরোধ <b>{payment_id}</b> অ্যাডমিন যাচাইয়ের জন্য পাঠানো হয়েছে।",
         "payment_pending_note": "পেমেন্ট শুধুমাত্র অ্যাডমিন দ্বারা ম্যানুয়ালি যাচাই করা হয়।",
@@ -242,18 +235,14 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "history_cleared": "অনুসন্ধান ইতিহাস মচি পেলোৱা হ'ল ({count}টা তথ্য)।",
         "help_text": (
             "<b>সহায় আৰু কমাণ্ড</b>\n\n"
-            "/start — মুখ্য মেনু আৰু বটৰ অৱস্থা\n"
+            "/start — মুখ্য মেনু\n"
+            "/help — সহায় আৰু পৰামৰ্শ\n"
             "/search &lt;নাম&gt; — চিনেমা বিচাৰক\n"
-            "/trending — ট্ৰেণ্ডিং চিনেমা (TMDB)\n"
-            "/top — টপ ৰেটেড চিনেমা (TMDB)\n"
-            "/latest — শেহতীয়া ফাইল\n"
-            "/history — অনুসন্ধান ইতিহাস\n"
+            "/top — ট্ৰেণ্ডিং, জনপ্ৰিয় আৰু টপ ৰেটেড\n"
             "/account — প্ৰফাইল আৰু দৈনিক সীমা\n"
-            "/myplan — প্ৰিমিয়াম প্লেন\n"
-            "/language — ভাষা সলনি (EN/HI/BN/AS)\n"
-            "/settings — ছেটিংছ\n"
-            "/about — বট আৰু ডেভেলপাৰৰ তথ্য\n"
-            "/developer — ডেভেলপাৰ প্ৰফাইল আৰু ফটো (@raj_dev_01)"
+            "/history — অনুসন্ধান ইতিহাস\n"
+            "/plans — প্ৰিমিয়াম প্লেন\n"
+            "/about — বট আৰু অপাৰেটৰ তথ্য"
         ),
         "payment_submitted": "পেমেণ্ট অনুৰোধ <b>{payment_id}</b> এডমিন সত্যাপনৰ বাবে পঠিওৱা হৈছে।",
         "payment_pending_note": "পেমেণ্ট কেৱল এডমিনে মেনুৱেলী সত্যাপন কৰে।",
@@ -262,3 +251,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "error_generic": "এটা সমস্যা হৈছে। অনুগ্ৰহ কৰি পুনৰ চেষ্টা কৰক।",
     },
 }
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

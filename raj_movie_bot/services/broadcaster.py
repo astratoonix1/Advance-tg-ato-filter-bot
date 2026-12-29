@@ -1,4 +1,9 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
 """Rate-limited broadcast and authorized announcement forwarding service."""
 
 from __future__ import annotations
@@ -20,6 +25,8 @@ from database.repositories import DatabaseRepositories
 
 logger = logging.getLogger(__name__)
 
+
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
 class BroadcasterService:
     """Safely copies or forwards admin announcements with RetryAfter handling."""
@@ -97,3 +104,8 @@ class BroadcasterService:
             "blocked": blocked,
             "failed": failed,
         }
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

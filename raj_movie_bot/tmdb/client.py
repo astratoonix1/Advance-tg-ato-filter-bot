@@ -1,4 +1,9 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
 """Async TMDB API v3 client with HTTPX, retry/rate-limit backoff, and caching."""
 
 from __future__ import annotations
@@ -14,6 +19,8 @@ from services.cache import CacheService
 
 logger = logging.getLogger(__name__)
 
+
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
 class TMDBClient:
     """Async client for TMDB movie discovery, search, and metadata details."""
@@ -120,3 +127,8 @@ class TMDBClient:
             return {"configured": False, "ok": False}
         data = await self._get("/configuration", ttl=86400)
         return {"configured": True, "ok": bool(data)}
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

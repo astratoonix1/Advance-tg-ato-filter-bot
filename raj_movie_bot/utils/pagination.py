@@ -1,4 +1,9 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
 """Generic pagination helper and Telegram 64-byte callback data encoder."""
 
 from __future__ import annotations
@@ -30,6 +35,8 @@ class PageResult(Generic[T]):
     def has_next(self) -> bool:
         return self.page < self.total_pages
 
+
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
 def paginate_items(items: Sequence[T], page: int, per_page: int) -> PageResult[T]:
     """Slice a sequence cleanly and clamp out-of-range page numbers."""
@@ -63,3 +70,8 @@ def parse_callback_data(data: str | None, expected_prefix: str) -> List[str] | N
     if not data or not data.startswith(f"{expected_prefix}:"):
         return None
     return data.split(":")[1:]
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

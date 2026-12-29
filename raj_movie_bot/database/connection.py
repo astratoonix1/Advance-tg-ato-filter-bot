@@ -1,4 +1,9 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
 """Async MongoDB connection manager using Motor with health monitoring."""
 
 from __future__ import annotations
@@ -14,6 +19,8 @@ from config import Settings
 
 logger = logging.getLogger(__name__)
 
+
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
 class DatabaseManager:
     """Manages the Motor client lifecycle, retries, and latency health checks."""
@@ -102,3 +109,8 @@ class DatabaseManager:
             self._db = None
             self._connected = False
             logger.info("MongoDB connection closed.")
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

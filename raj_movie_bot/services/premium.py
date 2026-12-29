@@ -1,4 +1,9 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
 """Premium membership limits, quota checking, and lifecycle management."""
 
 from __future__ import annotations
@@ -9,6 +14,8 @@ from config import Settings
 from database.repositories import DatabaseRepositories
 from utils.time_utils import today_key
 
+
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
 class PremiumService:
     """Enforces separate Free vs Premium experiences and daily search quotas."""
@@ -72,3 +79,8 @@ class PremiumService:
     async def check_search_allowed(self, user_id: int, is_admin: bool = False) -> tuple[bool, dict[str, Any]]:
         info = await self.get_user_tier_info(user_id, is_admin=is_admin)
         return info["remaining"] > 0, info
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

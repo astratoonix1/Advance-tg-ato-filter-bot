@@ -1,4 +1,9 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
 """Centralized Telegram Bot API colorful button style tokens.
 
 Telegram Bot API (aiogram>=3.25.0) officially supports three inline button
@@ -24,3 +29,8 @@ except Exception:
     STYLE_RED = "danger"
 
 VALID_BUTTON_STYLES: Final[frozenset[str]] = frozenset({STYLE_BLUE, STYLE_GREEN, STYLE_RED})
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

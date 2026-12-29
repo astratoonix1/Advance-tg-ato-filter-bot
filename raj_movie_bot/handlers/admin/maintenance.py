@@ -1,4 +1,9 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
 """Admin backup, restore, and activity/error log inspection handlers."""
 
 from __future__ import annotations
@@ -36,7 +41,7 @@ async def cmd_backup(message: Message, backup_manager: BackupManager, repos: Dat
     )
 
 
-@router.callback_query(F.data == "adm:backup")
+@router.callback_query(F.data == "admin:backup")
 async def cb_backup(callback: CallbackQuery, backup_manager: BackupManager, repos: DatabaseRepositories) -> None:
     await callback.answer("Creating backup...")
     info = await backup_manager.create_backup()
@@ -54,6 +59,9 @@ async def cb_backup(callback: CallbackQuery, backup_manager: BackupManager, repo
 
 
 @router.message(Command("restore"), IsOwnerFilter())
+
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
+
 async def cmd_restore(message: Message, backup_manager: BackupManager, repos: DatabaseRepositories) -> None:
     parts = (message.text or "").split()
     if len(parts) < 2:
@@ -95,7 +103,7 @@ async def cmd_logs(message: Message, repos: DatabaseRepositories) -> None:
     await message.answer(text[:3900])
 
 
-@router.callback_query(F.data == "adm:logs")
+@router.callback_query(F.data == "admin:logs")
 async def cb_logs(callback: CallbackQuery, repos: DatabaseRepositories) -> None:
     db_logs = await repos.list_activity_logs(limit=12)
     body = "\n".join(
@@ -108,3 +116,8 @@ async def cb_logs(callback: CallbackQuery, repos: DatabaseRepositories) -> None:
         reply_markup=admin_back_keyboard(),
     )
     await callback.answer()
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

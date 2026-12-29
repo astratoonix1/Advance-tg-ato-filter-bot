@@ -1,4 +1,9 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
 """Unit tests for manual payment verification workflow rules."""
 
 from __future__ import annotations
@@ -60,6 +65,8 @@ class FakeRepos:
         self.logs.append({"event_type": event_type, "message": message, **kwargs})
 
 
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
+
 class TestPaymentsWorkflow(unittest.TestCase):
     def test_state_transitions_strict(self) -> None:
         self.assertTrue(can_transition("pending", PaymentStatus.APPROVED))
@@ -105,3 +112,8 @@ class TestPaymentsWorkflow(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

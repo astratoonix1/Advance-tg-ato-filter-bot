@@ -1,4 +1,9 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
 """Statistics aggregation and CSV/JSON export service."""
 
 from __future__ import annotations
@@ -14,6 +19,8 @@ from database.repositories import DatabaseRepositories
 from services.cache import CacheService
 from utils.time_utils import format_uptime, utc_now
 
+
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
 class StatsService:
     """Builds dashboard snapshots and exportable reports."""
@@ -56,3 +63,8 @@ class StatsService:
         for key, value in snap.items():
             writer.writerow([key, value])
         return buf.getvalue().encode("utf-8")
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

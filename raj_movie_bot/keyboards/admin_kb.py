@@ -1,7 +1,14 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
-"""Admin dashboard colorful inline keyboards using Telegram ButtonStyle (blue/green/red)."""
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
+"""Admin dashboard, indexing, export, wipe, user management, and owner-info keyboards."""
 
 from __future__ import annotations
+
+from typing import Sequence
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
@@ -9,34 +16,43 @@ from keyboards.styles import STYLE_BLUE, STYLE_GREEN, STYLE_RED
 from utils.pagination import build_callback_data
 
 
-def admin_dashboard_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(text="📊 Stats", callback_data="adm:stats", style=STYLE_BLUE),
-                InlineKeyboardButton(text="📤 Export CSV/JSON", callback_data="adm:export", style=STYLE_GREEN),
-            ],
-            [
-                InlineKeyboardButton(text="📡 Channels", callback_data="adm:channels", style=STYLE_BLUE),
-                InlineKeyboardButton(text="🗂 Indexing Jobs", callback_data="adm:jobs", style=STYLE_BLUE),
-            ],
-            [
-                InlineKeyboardButton(text="💳 Pending Payments", callback_data="adm:payments", style=STYLE_GREEN),
-                InlineKeyboardButton(text="👥 Recent Users", callback_data="adm:users", style=STYLE_BLUE),
-            ],
-            [
-                InlineKeyboardButton(text="⚙️ Bot Settings", callback_data="adm:settings", style=STYLE_BLUE),
-                InlineKeyboardButton(text="📜 Activity Logs", callback_data="adm:logs", style=STYLE_RED),
-            ],
-            [
-                InlineKeyboardButton(text="💾 Create Backup", callback_data="adm:backup", style=STYLE_GREEN),
-                InlineKeyboardButton(text="🏠 Main Menu", callback_data="menu:home", style=STYLE_BLUE),
-            ],
-        ]
-    )
+def admin_dashboard_keyboard(*, is_owner: bool = False) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = [
+        [
+            InlineKeyboardButton(text="📊 Stats", callback_data="admin:stats", style=STYLE_BLUE),
+            InlineKeyboardButton(text="📥 Export All Files (.json)", callback_data="export:json", style=STYLE_GREEN),
+        ],
+        [
+            InlineKeyboardButton(text="📡 DB Channels", callback_data="channels:list", style=STYLE_BLUE),
+            InlineKeyboardButton(text="🗂 Indexing Jobs", callback_data="index:jobs", style=STYLE_BLUE),
+        ],
+        [
+            InlineKeyboardButton(text="👥 Manage Users", callback_data="users:list:1", style=STYLE_BLUE),
+            InlineKeyboardButton(text="💳 Pending Payments", callback_data="admin:payments", style=STYLE_GREEN),
+        ],
+        [
+            InlineKeyboardButton(text="⚙️ Bot Settings", callback_data="admin:settings", style=STYLE_BLUE),
+            InlineKeyboardButton(text="📜 Activity Logs", callback_data="admin:logs", style=STYLE_BLUE),
+        ],
+        [
+            InlineKeyboardButton(text="👑 Owner / Creator Info", callback_data="admin:creator", style=STYLE_GREEN),
+            InlineKeyboardButton(text="💾 Gzip Backup", callback_data="admin:backup", style=STYLE_BLUE),
+        ],
+        [
+            InlineKeyboardButton(text="🗑 Delete All Files", callback_data="deleteall:prompt", style=STYLE_RED),
+        ],
+    ]
+    if is_owner:
+        rows[-1].append(
+            InlineKeyboardButton(text="⚠️ Reset Full Database", callback_data="resetdb:prompt", style=STYLE_RED)
+        )
+    rows.append([InlineKeyboardButton(text="🏠 Main Menu", callback_data="menu:home", style=STYLE_BLUE)])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def admin_settings_keyboard(*, maintenance_mode: bool, force_sub_enabled: bool, fuzzy_enabled: bool) -> InlineKeyboardMarkup:
+def admin_settings_keyboard(
+    *, maintenance_mode: bool, force_sub_enabled: bool, fuzzy_enabled: bool
+) -> InlineKeyboardMarkup:
     maint_label = "Maintenance: ON" if maintenance_mode else "Maintenance: OFF"
     fsub_label = "Force-Sub: ON" if force_sub_enabled else "Force-Sub: OFF"
     fuzzy_label = "Fuzzy Search: ON" if fuzzy_enabled else "Fuzzy Search: OFF"
@@ -45,26 +61,26 @@ def admin_settings_keyboard(*, maintenance_mode: bool, force_sub_enabled: bool, 
             [
                 InlineKeyboardButton(
                     text=maint_label,
-                    callback_data="adm:toggle:maintenance_mode",
+                    callback_data="admin:toggle:maintenance_mode",
                     style=STYLE_RED if maintenance_mode else STYLE_GREEN,
                 )
             ],
             [
                 InlineKeyboardButton(
                     text=fsub_label,
-                    callback_data="adm:toggle:force_sub_enabled",
+                    callback_data="admin:toggle:force_sub_enabled",
                     style=STYLE_GREEN if force_sub_enabled else STYLE_RED,
                 )
             ],
             [
                 InlineKeyboardButton(
                     text=fuzzy_label,
-                    callback_data="adm:toggle:fuzzy_search_enabled",
+                    callback_data="admin:toggle:fuzzy_search_enabled",
                     style=STYLE_GREEN if fuzzy_enabled else STYLE_RED,
                 )
             ],
             [
-                InlineKeyboardButton(text="⬅️ Back to Admin", callback_data="adm:dash", style=STYLE_BLUE),
+                InlineKeyboardButton(text="⬅️ Back to Admin", callback_data="admin:dash", style=STYLE_BLUE),
                 InlineKeyboardButton(text="🏠 Main Menu", callback_data="menu:home", style=STYLE_BLUE),
             ],
         ]
@@ -74,9 +90,9 @@ def admin_settings_keyboard(*, maintenance_mode: bool, force_sub_enabled: bool, 
 def admin_channels_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text="🔄 Refresh Channels", callback_data="adm:channels", style=STYLE_GREEN)],
+            [InlineKeyboardButton(text="🔄 Refresh Channels", callback_data="channels:list", style=STYLE_GREEN)],
             [
-                InlineKeyboardButton(text="⬅️ Back to Admin", callback_data="adm:dash", style=STYLE_BLUE),
+                InlineKeyboardButton(text="⬅️ Back to Admin", callback_data="admin:dash", style=STYLE_BLUE),
                 InlineKeyboardButton(text="🏠 Main Menu", callback_data="menu:home", style=STYLE_BLUE),
             ],
         ]
@@ -84,11 +100,10 @@ def admin_channels_keyboard() -> InlineKeyboardMarkup:
 
 
 def admin_back_keyboard() -> InlineKeyboardMarkup:
-    """Consistent navigation footer for admin sub-pages (Users, Jobs, Logs, Backup, Payments)."""
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text="⬅️ Back to Admin", callback_data="adm:dash", style=STYLE_BLUE),
+                InlineKeyboardButton(text="⬅️ Back to Admin", callback_data="admin:dash", style=STYLE_BLUE),
                 InlineKeyboardButton(text="🏠 Main Menu", callback_data="menu:home", style=STYLE_BLUE),
             ]
         ]
@@ -114,7 +129,244 @@ def admin_payment_review_keyboard(payment_id: str) -> InlineKeyboardMarkup:
     )
 
 
-def confirm_action_keyboard(confirm_cb: str, cancel_cb: str = "adm:dash") -> InlineKeyboardMarkup:
+def forward_index_confirm_keyboard(
+    *,
+    channel_id: int,
+    last_msg_id: int,
+    already_db_channel: bool = True,
+) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = [
+        [
+            InlineKeyboardButton(
+                text=f"✅ Yes, Start Indexing (1 → {last_msg_id})",
+                callback_data=build_callback_data("index", "start", channel_id, 1, last_msg_id),
+                style=STYLE_GREEN,
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                text="🔢 Set Custom Range (Start–End)",
+                callback_data=build_callback_data("index", "range", channel_id, last_msg_id),
+                style=STYLE_BLUE,
+            )
+        ],
+    ]
+    if not already_db_channel:
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text="➕ Add as Auto-Index DB Channel",
+                    callback_data=build_callback_data("channels", "adddb", channel_id),
+                    style=STYLE_GREEN,
+                )
+            ]
+        )
+    rows.append([InlineKeyboardButton(text="❌ Cancel", callback_data="index:abort", style=STYLE_RED)])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def indexing_cancel_keyboard(channel_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="🛑 Cancel Indexing",
+                    callback_data=build_callback_data("index", "cancel", channel_id),
+                    style=STYLE_RED,
+                )
+            ]
+        ]
+    )
+
+
+def deleteall_confirm_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="📥 Export JSON First", callback_data="export:json", style=STYLE_GREEN)],
+            [
+                InlineKeyboardButton(text="✅ Yes, Confirm Delete", callback_data="deleteall:confirm", style=STYLE_RED),
+                InlineKeyboardButton(text="❌ Cancel", callback_data="admin:dash", style=STYLE_BLUE),
+            ],
+        ]
+    )
+
+
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
+
+def resetdb_step1_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="📥 Export JSON First", callback_data="export:json", style=STYLE_GREEN)],
+            [
+                InlineKeyboardButton(text="⚠️ Continue to Final Wipe", callback_data="resetdb:step2", style=STYLE_RED),
+                InlineKeyboardButton(text="❌ Cancel", callback_data="admin:dash", style=STYLE_BLUE),
+            ],
+        ]
+    )
+
+
+def resetdb_step2_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="🚨 CONFIRM FULL WIPE", callback_data="resetdb:confirm", style=STYLE_RED)],
+            [InlineKeyboardButton(text="❌ Cancel", callback_data="admin:dash", style=STYLE_BLUE)],
+        ]
+    )
+
+
+def users_list_keyboard(
+    users: Sequence[dict],
+    *,
+    page: int,
+    total_pages: int,
+    mode: str = "all",
+) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = [
+        [
+            InlineKeyboardButton(
+                text="All Users" if mode != "all" else "• All Users",
+                callback_data="users:list:1",
+                style=STYLE_GREEN if mode == "all" else STYLE_BLUE,
+            ),
+            InlineKeyboardButton(
+                text="Blocked Users" if mode != "blocked" else "• Blocked Users",
+                callback_data="users:blocked:1",
+                style=STYLE_RED if mode == "blocked" else STYLE_BLUE,
+            ),
+        ],
+        [
+            InlineKeyboardButton(text="🔎 Find by User ID", callback_data="users:search", style=STYLE_BLUE),
+        ],
+    ]
+    for u in users[:8]:
+        uid = int(u["user_id"])
+        name = str(u.get("first_name") or "User")[:22]
+        blocked = bool(u.get("is_blocked") or u.get("is_banned"))
+        tag = "🚫" if blocked else "👤"
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text=f"{tag} {name} ({uid})",
+                    callback_data=build_callback_data("users", "view", uid),
+                    style=STYLE_RED if blocked else STYLE_BLUE,
+                )
+            ]
+        )
+
+    nav: list[InlineKeyboardButton] = []
+    prefix = "blocked" if mode == "blocked" else "list"
+    if page > 1:
+        nav.append(
+            InlineKeyboardButton(
+                text="◀ Prev", callback_data=build_callback_data("users", prefix, page - 1), style=STYLE_BLUE
+            )
+        )
+    nav.append(InlineKeyboardButton(text=f"{page}/{max(1, total_pages)}", callback_data="noop", style=STYLE_BLUE))
+    if page < total_pages:
+        nav.append(
+            InlineKeyboardButton(
+                text="Next ▶", callback_data=build_callback_data("users", prefix, page + 1), style=STYLE_BLUE
+            )
+        )
+    rows.append(nav)
+    rows.append(
+        [
+            InlineKeyboardButton(text="⬅️ Back to Admin", callback_data="admin:dash", style=STYLE_BLUE),
+            InlineKeyboardButton(text="🏠 Main Menu", callback_data="menu:home", style=STYLE_BLUE),
+        ]
+    )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def user_detail_keyboard(user_id: int, *, is_blocked: bool, protected: bool = False) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    if not protected:
+        if is_blocked:
+            rows.append(
+                [
+                    InlineKeyboardButton(
+                        text="✅ Unblock User",
+                        callback_data=build_callback_data("users", "unblock", user_id),
+                        style=STYLE_GREEN,
+                    )
+                ]
+            )
+        else:
+            rows.append(
+                [
+                    InlineKeyboardButton(
+                        text="🚫 Block User",
+                        callback_data=build_callback_data("users", "block", user_id),
+                        style=STYLE_RED,
+                    )
+                ]
+            )
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text="🗑 Delete User",
+                    callback_data=build_callback_data("users", "delprompt", user_id),
+                    style=STYLE_RED,
+                )
+            ]
+        )
+    rows.append(
+        [
+            InlineKeyboardButton(text="⬅️ Back to Users", callback_data="users:list:1", style=STYLE_BLUE),
+            InlineKeyboardButton(text="🏠 Main Menu", callback_data="menu:home", style=STYLE_BLUE),
+        ]
+    )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def delete_user_confirm_keyboard(user_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="✅ Confirm Delete User",
+                    callback_data=build_callback_data("users", "delconfirm", user_id),
+                    style=STYLE_RED,
+                ),
+                InlineKeyboardButton(
+                    text="❌ Cancel",
+                    callback_data=build_callback_data("users", "view", user_id),
+                    style=STYLE_BLUE,
+                ),
+            ]
+        ]
+    )
+
+
+def creator_info_keyboard(
+    *,
+    creator_url: str,
+    movie_group: str = "",
+    update_channel: str = "",
+    support_group: str = "",
+) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    if creator_url:
+        rows.append([InlineKeyboardButton(text="👑 Original Creator", url=creator_url, style=STYLE_GREEN)])
+    row2: list[InlineKeyboardButton] = []
+    if movie_group:
+        row2.append(InlineKeyboardButton(text="🎬 Movie Group", url=movie_group, style=STYLE_BLUE))
+    if update_channel:
+        row2.append(InlineKeyboardButton(text="📢 Update Channel", url=update_channel, style=STYLE_BLUE))
+    if row2:
+        rows.append(row2)
+    if support_group:
+        rows.append([InlineKeyboardButton(text="💬 Support Group", url=support_group, style=STYLE_BLUE)])
+    rows.append(
+        [
+            InlineKeyboardButton(text="⬅️ Back to Admin", callback_data="admin:dash", style=STYLE_BLUE),
+            InlineKeyboardButton(text="🏠 Main Menu", callback_data="menu:home", style=STYLE_BLUE),
+        ]
+    )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def confirm_action_keyboard(confirm_cb: str, cancel_cb: str = "admin:dash") -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
@@ -123,3 +375,8 @@ def confirm_action_keyboard(confirm_cb: str, cancel_cb: str = "adm:dash") -> Inl
             ]
         ]
     )
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

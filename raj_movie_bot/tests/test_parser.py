@@ -1,4 +1,9 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
 """Unit tests for media metadata parser, inline search filters, and deduplication."""
 
 from __future__ import annotations
@@ -8,6 +13,8 @@ import unittest
 from indexing.dedup import build_file_fingerprint
 from indexing.parser import extract_languages, extract_quality, normalize_title, parse_media_metadata, parse_search_filters
 
+
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
 class TestMediaParser(unittest.TestCase):
     def test_parses_standard_release(self) -> None:
@@ -80,3 +87,8 @@ class TestMediaParser(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

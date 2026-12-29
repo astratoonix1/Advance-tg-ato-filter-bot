@@ -1,4 +1,9 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
 """Structured logging setup with automatic secret redaction."""
 
 from __future__ import annotations
@@ -46,6 +51,8 @@ class SecretRedactingFilter(logging.Filter):
             record.args = ()
         return True
 
+
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
 class RingBufferHandler(logging.Handler):
     """In-memory ring buffer storing recent sanitized logs for /logs admin command."""
@@ -114,3 +121,8 @@ def configure_logging(level: str = "INFO") -> RingBufferHandler:
 
     _ring_handler = ring_handler
     return ring_handler
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

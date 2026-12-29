@@ -1,6 +1,8 @@
 # Raj Movie Bot — Ultimate Pro Max Edition
 
-> **Creator & Developer:** Raj ([@raj_dev_01](https://t.me/raj_dev_01))
+> **Creator & Developer:** Raj Dev ([@raj_dev_01](https://t.me/raj_dev_01))
+>
+> **License & Attribution:** See [`LICENSE`](./LICENSE). Original creator attribution headers and license notice must be preserved across forks and deployments.
 
 This GitHub repository is ready for **direct deployment** on **Koyeb**, **Render**, **Docker Compose**, and **VPS** — all deployment files (`Dockerfile`, `docker-compose.yml`, `render.yaml`, `koyeb.yaml`, `requirements.txt`, `Procfile`, `runtime.txt`, `.env.example`) are placed right at the repository root, and the full modular Python bot lives inside [`raj_movie_bot/`](./raj_movie_bot/).
 

@@ -1,5 +1,10 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
-"""Regression tests for navigation safety, callback wiring, admin toggles, and i18n."""
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
+"""Regression tests for navigation safety, callback wiring, admin toggles, and user-only help."""
 
 from __future__ import annotations
 
@@ -11,6 +16,8 @@ from localization.strings import TRANSLATIONS
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
+
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
 class TestNavigationAndSettings(unittest.TestCase):
     def test_all_literal_keyboard_callbacks_have_handlers(self) -> None:
@@ -27,7 +34,10 @@ class TestNavigationAndSettings(unittest.TestCase):
         for cb in sorted(kb_literals):
             prefix = cb.split(":", 1)[0] + ":"
             exact_hit = f'"{cb}"' in handler_text
-            prefix_hit = f'startswith("{prefix}")' in handler_text or f'startswith("{cb.rsplit(":", 1)[0]}:")' in handler_text
+            prefix_hit = (
+                f'startswith("{prefix}")' in handler_text
+                or f'startswith("{cb.rsplit(":", 1)[0]}:")' in handler_text
+            )
             if not (exact_hit or prefix_hit):
                 missing.append(cb)
         self.assertEqual(missing, [], f"Unhandled keyboard callback_data values: {missing}")
@@ -42,8 +52,11 @@ class TestNavigationAndSettings(unittest.TestCase):
 
     def test_start_and_admin_handlers_use_safe_edit(self) -> None:
         start_py = (ROOT / "handlers" / "user" / "start.py").read_text(encoding="utf-8")
-        self.assertIn("safe_edit_or_send(callback, text, reply_markup=kb)", start_py)
-        self.assertIn("back_home_keyboard(t)", start_py)
+        self.assertIn("safe_edit_or_send(callback, text, reply_markup=back_home_keyboard(t))", start_py)
+        self.assertIn("safe_edit_or_send(callback, caption, reply_markup=kb)", start_py)
+        self.assertIn("top_searches_keyboard(t)", start_py)
+        self.assertIn("LinkPreviewOptions(is_disabled=True)", start_py)
+        self.assertNotIn("Python 3.12", start_py)
 
         payments_py = (ROOT / "handlers" / "admin" / "payments.py").read_text(encoding="utf-8")
         self.assertIn("safe_edit_caption_or_text(", payments_py)
@@ -58,15 +71,26 @@ class TestNavigationAndSettings(unittest.TestCase):
         admin_kb = (ROOT / "keyboards" / "admin_kb.py").read_text(encoding="utf-8")
         self.assertIn("def admin_back_keyboard()", admin_kb)
         self.assertGreaterEqual(admin_kb.count('callback_data="menu:home"'), 4)
+        self.assertIn('callback_data="admin:creator"', admin_kb)
+        self.assertIn('callback_data="export:json"', admin_kb)
+        self.assertIn('callback_data="deleteall:prompt"', admin_kb)
+        self.assertIn('callback_data="resetdb:prompt"', admin_kb)
+        self.assertIn('callback_data="users:list:1"', admin_kb)
 
-    def test_help_text_lists_developer_in_all_languages(self) -> None:
+    def test_user_help_text_hides_admin_commands(self) -> None:
+        forbidden = ("/admin", "/deleteall", "/resetdb", "/exportfiles", "/block", "/deleteuser")
         for lang_code, catalog in TRANSLATIONS.items():
-            self.assertIn(
-                "/developer",
-                catalog["help_text"],
-                f"/developer missing from help_text for language '{lang_code}'",
-            )
+            help_body = catalog["help_text"]
+            for cmd in ("/start", "/search", "/top", "/account", "/history", "/plans", "/about"):
+                self.assertIn(cmd, help_body, f"{cmd} missing from help_text for '{lang_code}'")
+            for adm_cmd in forbidden:
+                self.assertNotIn(adm_cmd, help_body, f"Admin command {adm_cmd} leaked into '{lang_code}' help_text")
 
 
 if __name__ == "__main__":
     unittest.main()
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

@@ -1,4 +1,9 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
 """Auto-filter search engine handler with fuzzy suggestions, filters, and pagination."""
 
 from __future__ import annotations
@@ -161,6 +166,9 @@ async def cb_search_prompt(callback: CallbackQuery, t: Translator) -> None:
 
 
 @router.message(Command("search"))
+
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
+
 async def cmd_search(
     message: Message,
     repos: DatabaseRepositories,
@@ -339,3 +347,8 @@ async def handle_plain_text_search(
         is_admin=is_admin,
     )
     await message.answer(text, reply_markup=kb)
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

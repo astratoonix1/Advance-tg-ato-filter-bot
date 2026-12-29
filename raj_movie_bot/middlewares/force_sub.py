@@ -1,4 +1,9 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
 """Force-subscribe enforcement middleware with Verify button bypass."""
 
 from __future__ import annotations
@@ -12,6 +17,8 @@ from keyboards.user_kb import force_sub_keyboard
 from localization.manager import LocalizationManager
 from services.force_sub import ForceSubscribeService
 
+
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
 class ForceSubscribeMiddleware(BaseMiddleware):
     def __init__(self, force_sub: ForceSubscribeService, i18n: LocalizationManager) -> None:
@@ -60,3 +67,8 @@ class ForceSubscribeMiddleware(BaseMiddleware):
             if event.message:
                 await event.message.answer(prompt, reply_markup=kb)
         return None
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

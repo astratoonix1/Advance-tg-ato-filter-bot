@@ -1,10 +1,19 @@
 # Raj Movie Bot — Ultimate Pro Max Edition
 
-> **Creator & Developer:** Raj ([@raj_dev_01](https://t.me/raj_dev_01))
+> **Creator & Developer:** Raj Dev ([@raj_dev_01](https://t.me/raj_dev_01))
+>
+> **License & Attribution:** Licensed under the terms in [`LICENSE`](./LICENSE). Original copyright and creator attribution banners must remain intact. Operator contact links (`MOVIE_GROUP`, `UPDATE_CHANNEL`, `SUPPORT_GROUP`) and `BANNER_URL` can be customized via `.env`.
 
 Production-ready asynchronous Telegram auto-filter, movie discovery, subscription, and administration ecosystem built with **Python 3.12+**, **Aiogram 3.25+ (with colorful `ButtonStyle` inline buttons: Blue/Primary, Green/Success, Red/Danger)**, **MongoDB (Motor)**, **Redis**, **TMDB API**, **HTTPX**, **APScheduler**, and **Docker**.
 
 > **Compliance Notice:** Only index and distribute Telegram channel media that you own or are explicitly authorized to distribute.
+
+## Key Environment Variables
+
+- `BANNER_URL`: HTTPS URL or Telegram `file_id` for the `/start` banner (falls back to `assets/banner.jpg`).
+- `MOVIE_GROUP` / `UPDATE_CHANNEL` / `SUPPORT_GROUP`: Operator links shown first to users (empty values fall back to verified remote creator defaults).
+- `LOG_CHANNEL_ID`: Optional channel ID strictly for operational activity logs (`0` disables logging).
+- `DB_CHANNEL_IDS`: Comma-separated authorized movie database channel IDs for automatic indexing.
 
 ## Quick Start (Local)
 

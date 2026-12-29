@@ -1,3 +1,9 @@
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
 aiogram>=3.25.0,<4.0.0
 aiohttp>=3.10.0,<4.0.0
 motor>=3.6.0,<4.0.0
@@ -8,3 +14,8 @@ APScheduler>=3.10.4,<4.0.0
 python-dotenv>=1.0.1,<2.0.0
 pytest>=8.3.0,<9.0.0
 pytest-asyncio>=0.24.0,<1.0.0
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

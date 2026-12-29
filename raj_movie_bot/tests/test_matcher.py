@@ -1,4 +1,9 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
 """Unit tests for fuzzy search, spelling correction, and ranking."""
 
 from __future__ import annotations
@@ -7,6 +12,8 @@ import unittest
 
 from indexing.matcher import correct_spelling, rank_file_matches, suggest_titles, token_similarity
 
+
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
 class TestFuzzyMatcher(unittest.TestCase):
     def test_exact_and_partial_similarity(self) -> None:
@@ -41,3 +48,8 @@ class TestFuzzyMatcher(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

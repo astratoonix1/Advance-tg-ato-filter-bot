@@ -1,4 +1,9 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
 """Versioned MongoDB schema migrations and initial configuration seeding."""
 
 from __future__ import annotations
@@ -124,6 +129,8 @@ async def _migration_001_seed_settings_and_plans(
         )
 
 
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
+
 async def _migration_002_normalize_file_fields(
     db: AsyncIOMotorDatabase, _settings: Settings
 ) -> None:
@@ -170,3 +177,8 @@ async def run_migrations(db: AsyncIOMotorDatabase, settings: Settings) -> int:
 
     logger.info("Database schema ready at version %d (%d applied).", max(current_version, MIGRATIONS[-1][0]), applied)
     return applied
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

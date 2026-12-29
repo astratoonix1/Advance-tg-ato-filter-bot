@@ -1,4 +1,9 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
 """Runtime translation manager supporting MongoDB admin overrides."""
 
 from __future__ import annotations
@@ -14,6 +19,8 @@ SUPPORTED_LANGUAGES: dict[str, str] = {
     "as": "অসমীয়া (Assamese)",
 }
 
+
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
 class LocalizationManager:
     """Resolves localized strings with admin DB overrides and safe EN fallback."""
@@ -49,3 +56,8 @@ class LocalizationManager:
             return template.format(**kwargs)
         except (KeyError, ValueError):
             return template
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

@@ -1,4 +1,9 @@
-# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
 """Format TMDB metadata into attractive HTML movie cards."""
 
 from __future__ import annotations
@@ -19,6 +24,8 @@ def poster_url(poster_path: str | None) -> str | None:
         return cleaned
     return f"{TMDB_IMAGE_BASE}/{cleaned.lstrip('/')}"
 
+
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
 def format_movie_card(movie: dict[str, Any], *, available_files: int = 0) -> str:
     """Build a polished Telegram HTML caption for a movie card."""
@@ -57,3 +64,8 @@ def format_movie_card(movie: dict[str, Any], *, available_files: int = 0) -> str
         lines.append(f'\n🔗 <a href="{TMDB_MOVIE_URL.format(tmdb_id=int(tmdb_id))}">View on TMDB</a>')
 
     return "\n".join(lines)
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------
