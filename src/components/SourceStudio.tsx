@@ -164,7 +164,7 @@ export function SourceStudio({ tree, stats, loadingTree }: SourceStudioProps) {
           <div>
             <div className="text-xs text-slate-500 dark:text-slate-400">Automated Tests</div>
             <div className="text-xl font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
-              27 passing · {stats.testFiles} suites
+              33 passing · {stats.testFiles} suites
             </div>
           </div>
         </div>

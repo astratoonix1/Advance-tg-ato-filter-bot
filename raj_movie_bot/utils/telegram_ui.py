@@ -1,0 +1,85 @@
+# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+"""Safe Telegram message edit/reply helpers that handle media & unchanged messages."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from aiogram.exceptions import TelegramBadRequest
+from aiogram.types import CallbackQuery
+
+
+def is_media_message(message: Any) -> bool:
+    """Return True when a Telegram message carries photo/video/document/animation media."""
+    return bool(
+        getattr(message, "photo", None)
+        or getattr(message, "video", None)
+        or getattr(message, "document", None)
+        or getattr(message, "animation", None)
+        or getattr(message, "audio", None)
+    )
+
+
+async def safe_edit_or_send(
+    callback: CallbackQuery,
+    text: str,
+    *,
+    reply_markup: Any | None = None,
+    delete_media: bool = False,
+) -> None:
+    """Safely navigate from a callback button to a text screen.
+
+    Fixes Telegram's 'there is no text in the message to edit' error when pressing
+    Main Menu / Back from photo or document messages (such as /developer or TMDB cards),
+    and silently ignores 'message is not modified' on repeated taps.
+    """
+    message = callback.message
+    if not message:
+        return
+
+    if is_media_message(message):
+        if delete_media:
+            try:
+                await message.delete()
+            except Exception:
+                pass
+        await message.answer(text, reply_markup=reply_markup)
+        return
+
+    try:
+        await message.edit_text(text, reply_markup=reply_markup)
+    except TelegramBadRequest as exc:
+        err = str(exc).lower()
+        if "message is not modified" in err:
+            return
+        if (
+            "there is no text in the message to edit" in err
+            or "message can't be edited" in err
+            or "message to edit not found" in err
+        ):
+            await message.answer(text, reply_markup=reply_markup)
+            return
+        raise
+
+
+async def safe_edit_caption_or_text(
+    callback: CallbackQuery,
+    text: str,
+    *,
+    reply_markup: Any | None = None,
+) -> None:
+    """Update either a media caption (e.g. payment proof photo) or plain text message."""
+    message = callback.message
+    if not message:
+        return
+
+    try:
+        if is_media_message(message):
+            await message.edit_caption(caption=text, reply_markup=reply_markup)
+        else:
+            await message.edit_text(text, reply_markup=reply_markup)
+    except TelegramBadRequest as exc:
+        err = str(exc).lower()
+        if "message is not modified" in err:
+            return
+        await message.answer(text, reply_markup=reply_markup)

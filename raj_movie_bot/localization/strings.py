@@ -59,7 +59,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             "/myplan — View or upgrade Premium\n"
             "/language — Switch language (EN/HI/BN/AS)\n"
             "/settings — User preferences\n"
-            "/about — Bot & developer info\n\n"
+            "/about — Bot & developer info\n"
+            "/developer — Developer profile & photo (@raj_dev_01)\n\n"
             "Tip: Type a movie name directly in chat with optional filters like <code>1080p</code>, <code>hindi</code>, or <code>2024</code>."
         ),
         "payment_submitted": "Payment request <b>{payment_id}</b> submitted for manual admin review. You will be notified once verified.",
@@ -123,7 +124,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             "/myplan — प्रीमियम प्लान देखें\n"
             "/language — भाषा बदलें (EN/HI/BN/AS)\n"
             "/settings — उपयोगकर्ता सेटिंग्स\n"
-            "/about — बॉट और डेवलपर जानकारी"
+            "/about — बॉट और डेवलपर जानकारी\n"
+            "/developer — डेवलपर प्रोफ़ाइल और फ़ोटो (@raj_dev_01)"
         ),
         "payment_submitted": "भुगतान अनुरोध <b>{payment_id}</b> एडमिन सत्यापन के लिए भेजा गया है।",
         "payment_pending_note": "भुगतान की पुष्टि केवल एडमिन द्वारा मैन्युअल रूप से की जाती है।",
@@ -186,7 +188,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             "/myplan — প্রিমিয়াম প্ল্যান\n"
             "/language — ভাষা পরিবর্তন (EN/HI/BN/AS)\n"
             "/settings — সেটিংস\n"
-            "/about — বট ও ডেভেলপার তথ্য"
+            "/about — বট ও ডেভেলপার তথ্য\n"
+            "/developer — ডেভেলপার প্রোফাইল ও ছবি (@raj_dev_01)"
         ),
         "payment_submitted": "পেমেন্ট অনুরোধ <b>{payment_id}</b> অ্যাডমিন যাচাইয়ের জন্য পাঠানো হয়েছে।",
         "payment_pending_note": "পেমেন্ট শুধুমাত্র অ্যাডমিন দ্বারা ম্যানুয়ালি যাচাই করা হয়।",
@@ -249,7 +252,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             "/myplan — প্ৰিমিয়াম প্লেন\n"
             "/language — ভাষা সলনি (EN/HI/BN/AS)\n"
             "/settings — ছেটিংছ\n"
-            "/about — বট আৰু ডেভেলপাৰৰ তথ্য"
+            "/about — বট আৰু ডেভেলপাৰৰ তথ্য\n"
+            "/developer — ডেভেলপাৰ প্ৰফাইল আৰু ফটো (@raj_dev_01)"
         ),
         "payment_submitted": "পেমেণ্ট অনুৰোধ <b>{payment_id}</b> এডমিন সত্যাপনৰ বাবে পঠিওৱা হৈছে।",
         "payment_pending_note": "পেমেণ্ট কেৱল এডমিনে মেনুৱেলী সত্যাপন কৰে।",

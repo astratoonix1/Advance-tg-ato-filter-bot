@@ -11,7 +11,9 @@ from config import Settings
 from database.repositories import DatabaseRepositories
 from filters.content import SupportedMediaFilter
 from indexing.worker import IndexingWorker
+from keyboards.admin_kb import admin_back_keyboard
 from utils.security import escape_html, validate_telegram_id
+from utils.telegram_ui import safe_edit_or_send
 
 channel_router = Router(name="channel_auto_index")
 router = Router(name="admin_indexing")
@@ -146,6 +148,5 @@ async def cb_indexing_jobs(callback: CallbackQuery, repos: DatabaseRepositories)
                 f"{job.get('duplicates', 0)} dup · {job.get('failed', 0)} fail"
             )
         text = "\n".join(lines)
-    if callback.message:
-        await callback.message.answer(text)
+    await safe_edit_or_send(callback, text, reply_markup=admin_back_keyboard())
     await callback.answer()

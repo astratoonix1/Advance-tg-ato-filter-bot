@@ -20,6 +20,7 @@ from payments.plans import format_plan_line
 from payments.workflow import PaymentWorkflow
 from utils.pagination import parse_callback_data
 from utils.security import escape_html
+from utils.telegram_ui import safe_edit_or_send
 
 router = Router(name="user_payments")
 Translator = Callable[..., str]
@@ -52,8 +53,7 @@ async def cmd_myplan(message: Message, repos: DatabaseRepositories, t: Translato
 @router.callback_query(F.data == "menu:premium")
 async def cb_premium_menu(callback: CallbackQuery, repos: DatabaseRepositories, t: Translator) -> None:
     text, kb = await _render_plans(repos, t)
-    if callback.message:
-        await callback.message.answer(text, reply_markup=kb)
+    await safe_edit_or_send(callback, text, reply_markup=kb)
     await callback.answer()
 
 

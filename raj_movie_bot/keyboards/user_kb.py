@@ -292,3 +292,10 @@ def history_keyboard(t: Translator, *, has_items: bool) -> InlineKeyboardMarkup:
         rows.append([InlineKeyboardButton(text=t("btn_clear_history"), callback_data="hist:clear", style=STYLE_RED)])
     rows.append([InlineKeyboardButton(text=t("btn_home"), callback_data="menu:home", style=STYLE_BLUE)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def back_home_keyboard(t: Translator) -> InlineKeyboardMarkup:
+    """Single colorful Main Menu button so users never get stuck on sub-pages."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[[InlineKeyboardButton(text=t("btn_home"), callback_data="menu:home", style=STYLE_BLUE)]]
+    )

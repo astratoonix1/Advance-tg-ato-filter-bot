@@ -10,8 +10,10 @@ from aiogram.types import CallbackQuery, FSInputFile, Message
 from database.backup import BackupManager
 from database.repositories import DatabaseRepositories
 from filters.admin import IsOwnerFilter
+from keyboards.admin_kb import admin_back_keyboard
 from utils.logging_setup import get_ring_log_handler
 from utils.security import escape_html
+from utils.telegram_ui import safe_edit_or_send
 
 router = Router(name="admin_maintenance")
 
@@ -46,7 +48,8 @@ async def cb_backup(callback: CallbackQuery, backup_manager: BackupManager, repo
     if callback.message:
         await callback.message.answer(
             f"💾 Backup created: <code>{escape_html(info['filename'])}</code> "
-            f"({info['total_documents']} docs, {info['size_bytes']} bytes)."
+            f"({info['total_documents']} docs, {info['size_bytes']} bytes).",
+            reply_markup=admin_back_keyboard(),
         )
 
 
@@ -99,6 +102,9 @@ async def cb_logs(callback: CallbackQuery, repos: DatabaseRepositories) -> None:
         f"• [{escape_html(item.get('level', 'INFO'))}] {escape_html(item.get('message', ''))}"
         for item in db_logs
     )
-    if callback.message:
-        await callback.message.answer(f"<b>📜 Activity Logs</b>\n\n{body or 'No events yet.'}"[:3900])
+    await safe_edit_or_send(
+        callback,
+        f"<b>📜 Activity Logs</b>\n\n{body or 'No events yet.'}"[:3900],
+        reply_markup=admin_back_keyboard(),
+    )
     await callback.answer()

@@ -11,7 +11,9 @@ from aiogram.types import CallbackQuery, Message
 from config import Settings
 from database.repositories import DatabaseRepositories
 from filters.admin import IsOwnerFilter
+from keyboards.admin_kb import admin_back_keyboard
 from utils.security import escape_html, validate_telegram_id
+from utils.telegram_ui import safe_edit_or_send
 from utils.time_utils import format_datetime
 
 router = Router(name="admin_users")
@@ -38,8 +40,11 @@ async def cmd_users(message: Message, repos: DatabaseRepositories) -> None:
 
 @router.callback_query(F.data == "adm:users")
 async def cb_users(callback: CallbackQuery, repos: DatabaseRepositories) -> None:
-    if callback.message:
-        await callback.message.answer(await _format_recent_users(repos))
+    await safe_edit_or_send(
+        callback,
+        await _format_recent_users(repos),
+        reply_markup=admin_back_keyboard(),
+    )
     await callback.answer()
 
 

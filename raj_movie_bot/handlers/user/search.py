@@ -16,11 +16,12 @@ from config import Settings
 from database.repositories import DatabaseRepositories
 from indexing.matcher import correct_spelling, rank_file_matches
 from indexing.parser import parse_search_filters
-from keyboards.user_kb import search_results_keyboard
+from keyboards.user_kb import back_home_keyboard, search_results_keyboard
 from services.cache import CacheService
 from services.premium import PremiumService
 from utils.pagination import paginate_items, parse_callback_data
 from utils.security import escape_html, sanitize_query
+from utils.telegram_ui import safe_edit_or_send
 
 router = Router(name="user_search")
 Translator = Callable[..., str]
@@ -155,8 +156,7 @@ def _serialize_file_hit(doc: dict[str, Any]) -> dict[str, Any]:
 
 @router.callback_query(F.data == "menu:search")
 async def cb_search_prompt(callback: CallbackQuery, t: Translator) -> None:
-    if callback.message:
-        await callback.message.answer(t("search_prompt"))
+    await safe_edit_or_send(callback, t("search_prompt"), reply_markup=back_home_keyboard(t))
     await callback.answer()
 
 
@@ -224,8 +224,7 @@ async def cb_search_paginate(
         page=page,
         count_quota=False,
     )
-    if callback.message:
-        await callback.message.edit_text(text, reply_markup=kb)
+    await safe_edit_or_send(callback, text, reply_markup=kb)
     await callback.answer()
 
 
@@ -258,8 +257,7 @@ async def cb_search_suggestion(
         is_admin=is_admin,
         count_quota=False,
     )
-    if callback.message:
-        await callback.message.edit_text(text, reply_markup=kb)
+    await safe_edit_or_send(callback, text, reply_markup=kb)
     await callback.answer()
 
 

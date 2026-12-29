@@ -8,10 +8,11 @@ from aiogram.exceptions import TelegramAPIError
 from aiogram.types import CallbackQuery
 
 from database.repositories import DatabaseRepositories
-from keyboards.admin_kb import admin_payment_review_keyboard
+from keyboards.admin_kb import admin_back_keyboard, admin_payment_review_keyboard
 from payments.workflow import PaymentWorkflow
 from utils.pagination import parse_callback_data
 from utils.security import escape_html
+from utils.telegram_ui import safe_edit_caption_or_text, safe_edit_or_send
 from utils.time_utils import format_datetime
 
 router = Router(name="admin_payments")
@@ -22,8 +23,11 @@ async def cb_pending_payments(callback: CallbackQuery, repos: DatabaseRepositori
     pending = await repos.list_payments(status="pending", limit=10)
     await callback.answer()
     if not pending:
-        if callback.message:
-            await callback.message.answer("No pending payment verification requests.")
+        await safe_edit_or_send(
+            callback,
+            "No pending payment verification requests.",
+            reply_markup=admin_back_keyboard(),
+        )
         return
     for pay in pending:
         text = (
@@ -62,11 +66,12 @@ async def cb_review_payment(
             )
             expiry = format_datetime(premium.get("expires_at"))
             await callback.answer("Payment approved.")
-            if callback.message:
-                await callback.message.edit_text(
-                    f"✅ Approved <code>{payment_id}</code> for user <code>{updated['user_id']}</code>.\n"
-                    f"Premium active until <b>{expiry}</b>."
-                )
+            await safe_edit_caption_or_text(
+                callback,
+                f"✅ Approved <code>{payment_id}</code> for user <code>{updated['user_id']}</code>.\n"
+                f"Premium active until <b>{expiry}</b>.",
+                reply_markup=admin_back_keyboard(),
+            )
             try:
                 await bot.send_message(
                     int(updated["user_id"]),
@@ -81,10 +86,11 @@ async def cb_review_payment(
                 admin_id=admin_id,
             )
             await callback.answer("Payment rejected.")
-            if callback.message:
-                await callback.message.edit_text(
-                    f"❌ Rejected <code>{payment_id}</code> for user <code>{updated['user_id']}</code>."
-                )
+            await safe_edit_caption_or_text(
+                callback,
+                f"❌ Rejected <code>{payment_id}</code> for user <code>{updated['user_id']}</code>.",
+                reply_markup=admin_back_keyboard(),
+            )
             try:
                 await bot.send_message(
                     int(updated["user_id"]),

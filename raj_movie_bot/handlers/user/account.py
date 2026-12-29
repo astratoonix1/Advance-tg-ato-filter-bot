@@ -10,10 +10,11 @@ from aiogram.filters import Command
 from aiogram.types import CallbackQuery, Message
 
 from database.repositories import DatabaseRepositories
-from keyboards.user_kb import history_keyboard, language_keyboard
+from keyboards.user_kb import back_home_keyboard, history_keyboard, language_keyboard
 from localization.manager import SUPPORTED_LANGUAGES, LocalizationManager
 from services.premium import PremiumService
 from utils.security import escape_html
+from utils.telegram_ui import safe_edit_or_send
 from utils.time_utils import format_datetime
 
 router = Router(name="user_account")
@@ -44,18 +45,17 @@ async def _build_account_text(
 
 
 @router.message(Command("account"))
-async def cmd_account(message: Message, premium: PremiumService, user_lang: str) -> None:
+async def cmd_account(message: Message, premium: PremiumService, user_lang: str, t: Translator) -> None:
     user = message.from_user
     text = await _build_account_text(user.id, user.first_name or "User", user.username or "", user_lang, premium)
-    await message.answer(text)
+    await message.answer(text, reply_markup=back_home_keyboard(t))
 
 
 @router.callback_query(F.data == "menu:account")
-async def cb_account(callback: CallbackQuery, premium: PremiumService, user_lang: str) -> None:
+async def cb_account(callback: CallbackQuery, premium: PremiumService, user_lang: str, t: Translator) -> None:
     user = callback.from_user
     text = await _build_account_text(user.id, user.first_name or "User", user.username or "", user_lang, premium)
-    if callback.message:
-        await callback.message.answer(text)
+    await safe_edit_or_send(callback, text, reply_markup=back_home_keyboard(t))
     await callback.answer()
 
 
@@ -72,8 +72,7 @@ async def cb_history(callback: CallbackQuery, repos: DatabaseRepositories, premi
     tier = await premium.get_user_tier_info(callback.from_user.id)
     items = await repos.get_user_history(callback.from_user.id, limit=int(tier["history_limit"]))
     text, has_items = _format_history(items, t)
-    if callback.message:
-        await callback.message.answer(text, reply_markup=history_keyboard(t, has_items=has_items))
+    await safe_edit_or_send(callback, text, reply_markup=history_keyboard(t, has_items=has_items))
     await callback.answer()
 
 
@@ -81,8 +80,7 @@ async def cb_history(callback: CallbackQuery, repos: DatabaseRepositories, premi
 async def cb_clear_history(callback: CallbackQuery, repos: DatabaseRepositories, t: Translator) -> None:
     removed = await repos.clear_user_history(callback.from_user.id)
     await callback.answer(t("history_cleared", count=removed), show_alert=True)
-    if callback.message:
-        await callback.message.edit_text(t("history_empty"), reply_markup=history_keyboard(t, has_items=False))
+    await safe_edit_or_send(callback, t("history_empty"), reply_markup=history_keyboard(t, has_items=False))
 
 
 def _format_history(items: list[dict], t: Translator) -> tuple[str, bool]:
@@ -103,8 +101,7 @@ async def cmd_language(message: Message, user_lang: str, t: Translator) -> None:
 
 @router.callback_query(F.data == "menu:language")
 async def cb_language_menu(callback: CallbackQuery, user_lang: str, t: Translator) -> None:
-    if callback.message:
-        await callback.message.answer(t("language_prompt"), reply_markup=language_keyboard(user_lang, t))
+    await safe_edit_or_send(callback, t("language_prompt"), reply_markup=language_keyboard(user_lang, t))
     await callback.answer()
 
 
@@ -119,13 +116,10 @@ async def cb_select_language(
         await callback.answer("Unsupported language.", show_alert=True)
         return
     await repos.set_user_language(callback.from_user.id, code)
+    new_t = lambda k, **kw: i18n.translate(code, k, **kw)
     msg = i18n.translate(code, "language_selected", lang=SUPPORTED_LANGUAGES[code])
     await callback.answer(SUPPORTED_LANGUAGES[code])
-    if callback.message:
-        await callback.message.edit_text(
-            msg,
-            reply_markup=language_keyboard(code, lambda k, **kw: i18n.translate(code, k, **kw)),
-        )
+    await safe_edit_or_send(callback, msg, reply_markup=language_keyboard(code, new_t))
 
 
 @router.message(Command("settings"))

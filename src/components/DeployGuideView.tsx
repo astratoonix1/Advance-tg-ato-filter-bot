@@ -118,7 +118,7 @@ LOG_LEVEL="INFO"`;
     <div className="space-y-6">
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <SnippetBlock title="1. Local Python 3.12+ Installation" code={LOCAL_INSTALL} />
-        <SnippetBlock title="2. Automated Test Suite" code={TEST_COMMANDS} description="Runs syntax compile check + 21 unit tests" />
+        <SnippetBlock title="2. Automated Test Suite" code={TEST_COMMANDS} description="Runs syntax compile check + 33 unit tests" />
         <SnippetBlock title="3. Docker Compose (Bot + Mongo 7 + Redis 7)" code={DOCKER_RUN} />
         <SnippetBlock title="4. Push to Private GitHub Repo" code={GITHUB_PUSH} description=".gitignore excludes .env and backups/" />
       </div>

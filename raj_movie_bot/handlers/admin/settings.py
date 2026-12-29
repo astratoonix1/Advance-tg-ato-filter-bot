@@ -10,6 +10,7 @@ from aiogram.types import CallbackQuery, Message
 from database.repositories import DatabaseRepositories
 from keyboards.admin_kb import admin_settings_keyboard
 from utils.security import escape_html, sanitize_text_input
+from utils.telegram_ui import safe_edit_or_send
 
 router = Router(name="admin_settings")
 
@@ -39,20 +40,23 @@ async def _render_settings(repos: DatabaseRepositories) -> tuple[str, object]:
 @router.callback_query(F.data == "adm:settings")
 async def cb_settings(callback: CallbackQuery, repos: DatabaseRepositories) -> None:
     text, kb = await _render_settings(repos)
-    if callback.message:
-        await callback.message.edit_text(text, reply_markup=kb)
+    await safe_edit_or_send(callback, text, reply_markup=kb)
     await callback.answer()
 
 
 @router.callback_query(F.data.startswith("adm:toggle:"))
 async def cb_toggle_flag(callback: CallbackQuery, repos: DatabaseRepositories) -> None:
     flag = (callback.data or "").split("adm:toggle:", 1)[1]
-    allowed = {"maintenance_mode", "force_sub_enabled", "fuzzy_search_enabled"}
-    if flag not in allowed:
+    allowed_defaults = {
+        "maintenance_mode": False,
+        "force_sub_enabled": False,
+        "fuzzy_search_enabled": True,
+    }
+    if flag not in allowed_defaults:
         await callback.answer("Unknown setting.", show_alert=True)
         return
     flags = await repos.get_setting("runtime_flags", {}) or {}
-    new_val = not bool(flags.get(flag, False))
+    new_val = not bool(flags.get(flag, allowed_defaults[flag]))
     await repos.update_setting_field("runtime_flags", flag, new_val)
     await repos.log_activity(
         "setting_updated",
@@ -60,8 +64,7 @@ async def cb_toggle_flag(callback: CallbackQuery, repos: DatabaseRepositories) -
         actor_id=callback.from_user.id,
     )
     text, kb = await _render_settings(repos)
-    if callback.message:
-        await callback.message.edit_text(text, reply_markup=kb)
+    await safe_edit_or_send(callback, text, reply_markup=kb)
     await callback.answer(f"{flag}: {'ON' if new_val else 'OFF'}")
 
 

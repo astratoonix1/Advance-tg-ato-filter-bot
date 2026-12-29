@@ -10,11 +10,12 @@ from aiogram.filters import Command
 from aiogram.types import CallbackQuery, Message
 
 from database.repositories import DatabaseRepositories
-from keyboards.user_kb import discovery_pagination_keyboard
+from keyboards.user_kb import back_home_keyboard, discovery_pagination_keyboard
 from tmdb.client import TMDBClient
 from tmdb.formatter import format_movie_card, poster_url
 from utils.pagination import paginate_items, parse_callback_data
 from utils.security import escape_html
+from utils.telegram_ui import safe_edit_or_send
 
 router = Router(name="user_discovery")
 Translator = Callable[..., str]
@@ -130,8 +131,7 @@ async def cb_discovery(
     except ValueError:
         page = 1
     text, kb = await _show_discovery(category=category, page=page, tmdb=tmdb, repos=repos, t=t)
-    if callback.message:
-        await callback.message.edit_text(text, reply_markup=kb)
+    await safe_edit_or_send(callback, text, reply_markup=kb)
     await callback.answer()
 
 
@@ -140,6 +140,7 @@ async def cb_tmdb_details(
     callback: CallbackQuery,
     tmdb: TMDBClient,
     repos: DatabaseRepositories,
+    t: Translator,
 ) -> None:
     parts = parse_callback_data(callback.data, "tmdb")
     if not parts:
@@ -161,13 +162,14 @@ async def cb_tmdb_details(
     file_count = await repos.db["files"].count_documents({"tmdb_id": tmdb_id})
     caption = format_movie_card(details, available_files=file_count)
     poster = poster_url(details.get("poster_path"))
+    kb = back_home_keyboard(t)
 
     await callback.answer()
     if callback.message:
         if poster:
             try:
-                await callback.message.answer_photo(photo=poster, caption=caption)
+                await callback.message.answer_photo(photo=poster, caption=caption, reply_markup=kb)
                 return
             except Exception:
                 pass
-        await callback.message.answer(caption)
+        await callback.message.answer(caption, reply_markup=kb)

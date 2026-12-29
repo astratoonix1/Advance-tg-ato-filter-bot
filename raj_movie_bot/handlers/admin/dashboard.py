@@ -12,6 +12,7 @@ from config import Settings
 from keyboards.admin_kb import admin_dashboard_keyboard
 from services.stats import StatsService
 from utils.security import escape_html
+from utils.telegram_ui import safe_edit_or_send
 
 router = Router(name="admin_dashboard")
 
@@ -47,11 +48,11 @@ async def cmd_admin_dashboard(message: Message, stats_service: StatsService, set
 @router.callback_query(F.data.in_({"adm:dash", "adm:stats"}))
 async def cb_admin_dashboard(callback: CallbackQuery, stats_service: StatsService, settings: Settings) -> None:
     snap = await stats_service.snapshot()
-    if callback.message:
-        await callback.message.edit_text(
-            _format_stats_text(snap, settings),
-            reply_markup=admin_dashboard_keyboard(),
-        )
+    await safe_edit_or_send(
+        callback,
+        _format_stats_text(snap, settings),
+        reply_markup=admin_dashboard_keyboard(),
+    )
     await callback.answer()
 
 

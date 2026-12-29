@@ -11,6 +11,7 @@ from aiogram.types import CallbackQuery, Message
 from database.repositories import DatabaseRepositories
 from keyboards.admin_kb import admin_channels_keyboard
 from utils.security import escape_html, validate_telegram_id
+from utils.telegram_ui import safe_edit_or_send
 
 router = Router(name="admin_channels")
 
@@ -42,11 +43,11 @@ async def cmd_list_channels(message: Message, repos: DatabaseRepositories) -> No
 
 @router.callback_query(F.data == "adm:channels")
 async def cb_list_channels(callback: CallbackQuery, repos: DatabaseRepositories) -> None:
-    if callback.message:
-        await callback.message.edit_text(
-            await _format_channels(repos),
-            reply_markup=admin_channels_keyboard(),
-        )
+    await safe_edit_or_send(
+        callback,
+        await _format_channels(repos),
+        reply_markup=admin_channels_keyboard(),
+    )
     await callback.answer()
 
 

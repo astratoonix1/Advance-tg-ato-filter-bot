@@ -62,9 +62,25 @@ class DatabaseRepositories:
         return await self.db[Collections.USERS].find_one({"user_id": user_id})
 
     async def set_user_language(self, user_id: int, language: str) -> None:
+        now = utc_now()
         await self.db[Collections.USERS].update_one(
             {"user_id": user_id},
-            {"$set": {"language": language, "last_active_at": utc_now()}},
+            {
+                "$set": {"language": language, "last_active_at": now},
+                "$setOnInsert": {
+                    "user_id": user_id,
+                    "first_name": "User",
+                    "last_name": "",
+                    "username": "",
+                    "is_banned": False,
+                    "ban_reason": "",
+                    "daily_searches": 0,
+                    "daily_search_date": today_key(now),
+                    "total_searches": 0,
+                    "joined_at": now,
+                },
+            },
+            upsert=True,
         )
 
     async def set_user_ban(self, user_id: int, banned: bool, reason: str = "") -> bool:

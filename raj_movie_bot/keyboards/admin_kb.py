@@ -63,7 +63,10 @@ def admin_settings_keyboard(*, maintenance_mode: bool, force_sub_enabled: bool, 
                     style=STYLE_GREEN if fuzzy_enabled else STYLE_RED,
                 )
             ],
-            [InlineKeyboardButton(text="⬅️ Back to Admin", callback_data="adm:dash", style=STYLE_BLUE)],
+            [
+                InlineKeyboardButton(text="⬅️ Back to Admin", callback_data="adm:dash", style=STYLE_BLUE),
+                InlineKeyboardButton(text="🏠 Main Menu", callback_data="menu:home", style=STYLE_BLUE),
+            ],
         ]
     )
 
@@ -72,7 +75,22 @@ def admin_channels_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [InlineKeyboardButton(text="🔄 Refresh Channels", callback_data="adm:channels", style=STYLE_GREEN)],
-            [InlineKeyboardButton(text="⬅️ Back to Admin", callback_data="adm:dash", style=STYLE_BLUE)],
+            [
+                InlineKeyboardButton(text="⬅️ Back to Admin", callback_data="adm:dash", style=STYLE_BLUE),
+                InlineKeyboardButton(text="🏠 Main Menu", callback_data="menu:home", style=STYLE_BLUE),
+            ],
+        ]
+    )
+
+
+def admin_back_keyboard() -> InlineKeyboardMarkup:
+    """Consistent navigation footer for admin sub-pages (Users, Jobs, Logs, Backup, Payments)."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="⬅️ Back to Admin", callback_data="adm:dash", style=STYLE_BLUE),
+                InlineKeyboardButton(text="🏠 Main Menu", callback_data="menu:home", style=STYLE_BLUE),
+            ]
         ]
     )
 

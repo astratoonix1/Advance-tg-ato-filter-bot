@@ -21,9 +21,10 @@ from branding import (
 from config import Settings
 from database.connection import DatabaseManager
 from database.repositories import DatabaseRepositories
-from keyboards.user_kb import developer_profile_keyboard, main_menu_keyboard
+from keyboards.user_kb import back_home_keyboard, developer_profile_keyboard, main_menu_keyboard
 from services.force_sub import ForceSubscribeService
 from utils.security import escape_html
+from utils.telegram_ui import safe_edit_or_send
 from utils.time_utils import format_uptime
 
 router = Router(name="user_start")
@@ -123,20 +124,18 @@ async def cb_home(
         update_channel=str(profile.get("update_channel") or settings.update_channel),
         support_group=str(profile.get("support_group") or settings.support_group),
     )
-    if callback.message:
-        await callback.message.edit_text(text, reply_markup=kb)
+    await safe_edit_or_send(callback, text, reply_markup=kb)
     await callback.answer()
 
 
 @router.message(Command("help"))
 async def cmd_help(message: Message, t: Translator) -> None:
-    await message.answer(t("help_text"))
+    await message.answer(t("help_text"), reply_markup=back_home_keyboard(t))
 
 
 @router.callback_query(F.data == "menu:help")
 async def cb_help(callback: CallbackQuery, t: Translator) -> None:
-    if callback.message:
-        await callback.message.answer(t("help_text"))
+    await safe_edit_or_send(callback, t("help_text"), reply_markup=back_home_keyboard(t))
     await callback.answer()
 
 
@@ -147,9 +146,10 @@ async def cmd_about(
     repos: DatabaseRepositories,
     db_manager: DatabaseManager,
     started_at,
+    t: Translator,
 ) -> None:
     text = await _build_about_text(settings, repos, db_manager, started_at)
-    await message.answer(text)
+    await message.answer(text, reply_markup=back_home_keyboard(t))
 
 
 @router.callback_query(F.data == "menu:about")
@@ -159,10 +159,10 @@ async def cb_about(
     repos: DatabaseRepositories,
     db_manager: DatabaseManager,
     started_at,
+    t: Translator,
 ) -> None:
     text = await _build_about_text(settings, repos, db_manager, started_at)
-    if callback.message:
-        await callback.message.answer(text)
+    await safe_edit_or_send(callback, text, reply_markup=back_home_keyboard(t))
     await callback.answer()
 
 
