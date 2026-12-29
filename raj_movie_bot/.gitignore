@@ -1,0 +1,11 @@
+.env
+.env.local
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+backups/
+*.json.gz
+*.sha256
+.pytest_cache/
+.DS_Store

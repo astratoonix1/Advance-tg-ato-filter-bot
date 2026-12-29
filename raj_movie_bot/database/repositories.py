@@ -1,0 +1,626 @@
+# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+"""Async MongoDB repository layer covering all 13 collections."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timedelta
+from typing import Any
+
+from motor.motor_asyncio import AsyncIOMotorDatabase
+from pymongo import DESCENDING, ReturnDocument
+from pymongo.errors import DuplicateKeyError
+
+from database.collections import Collections
+from utils.time_utils import ensure_utc, month_key, today_key, utc_now
+
+
+class DatabaseRepositories:
+    """Centralized, validated async CRUD access for all bot collections."""
+
+    def __init__(self, db: AsyncIOMotorDatabase) -> None:
+        self.db = db
+
+    # ---------- USERS ----------
+
+    async def upsert_user(
+        self,
+        *,
+        user_id: int,
+        first_name: str,
+        last_name: str = "",
+        username: str = "",
+        default_language: str = "en",
+    ) -> dict[str, Any]:
+        now = utc_now()
+        doc = await self.db[Collections.USERS].find_one_and_update(
+            {"user_id": user_id},
+            {
+                "$set": {
+                    "first_name": first_name[:64],
+                    "last_name": last_name[:64],
+                    "username": username.lstrip("@")[:64],
+                    "last_active_at": now,
+                },
+                "$setOnInsert": {
+                    "user_id": user_id,
+                    "language": default_language,
+                    "is_banned": False,
+                    "ban_reason": "",
+                    "daily_searches": 0,
+                    "daily_search_date": today_key(now),
+                    "total_searches": 0,
+                    "joined_at": now,
+                },
+            },
+            upsert=True,
+            return_document=ReturnDocument.AFTER,
+        )
+        return doc or {}
+
+    async def get_user(self, user_id: int) -> dict[str, Any] | None:
+        return await self.db[Collections.USERS].find_one({"user_id": user_id})
+
+    async def set_user_language(self, user_id: int, language: str) -> None:
+        await self.db[Collections.USERS].update_one(
+            {"user_id": user_id},
+            {"$set": {"language": language, "last_active_at": utc_now()}},
+        )
+
+    async def set_user_ban(self, user_id: int, banned: bool, reason: str = "") -> bool:
+        result = await self.db[Collections.USERS].update_one(
+            {"user_id": user_id},
+            {"$set": {"is_banned": banned, "ban_reason": reason[:200] if banned else ""}},
+        )
+        return result.matched_count > 0
+
+    async def increment_user_search(self, user_id: int) -> int:
+        """Atomically increment daily & total searches, resetting on a new UTC day."""
+        day = today_key()
+        user = await self.get_user(user_id)
+        if not user or user.get("daily_search_date") != day:
+            updated = await self.db[Collections.USERS].find_one_and_update(
+                {"user_id": user_id},
+                {
+                    "$set": {"daily_search_date": day, "daily_searches": 1, "last_active_at": utc_now()},
+                    "$inc": {"total_searches": 1},
+                },
+                return_document=ReturnDocument.AFTER,
+            )
+            return int((updated or {}).get("daily_searches", 1))
+        updated = await self.db[Collections.USERS].find_one_and_update(
+            {"user_id": user_id},
+            {
+                "$inc": {"daily_searches": 1, "total_searches": 1},
+                "$set": {"last_active_at": utc_now()},
+            },
+            return_document=ReturnDocument.AFTER,
+        )
+        return int((updated or {}).get("daily_searches", 1))
+
+    async def list_users(self, *, skip: int = 0, limit: int = 20, only_active: bool = False) -> list[dict[str, Any]]:
+        query: dict[str, Any] = {"is_banned": False} if only_active else {}
+        cursor = self.db[Collections.USERS].find(query).sort("last_active_at", DESCENDING).skip(skip).limit(limit)
+        return await cursor.to_list(length=limit)
+
+    async def iter_broadcast_user_ids(self) -> list[int]:
+        cursor = self.db[Collections.USERS].find({"is_banned": False}, {"user_id": 1})
+        docs = await cursor.to_list(length=None)
+        return [int(doc["user_id"]) for doc in docs if "user_id" in doc]
+
+    # ---------- ADMINS ----------
+
+    async def is_admin(self, user_id: int) -> bool:
+        doc = await self.db[Collections.ADMINS].find_one({"user_id": user_id}, {"_id": 1})
+        return doc is not None
+
+    async def get_admin(self, user_id: int) -> dict[str, Any] | None:
+        return await self.db[Collections.ADMINS].find_one({"user_id": user_id})
+
+    async def add_admin(self, user_id: int, added_by: int, username: str = "", role: str = "admin") -> None:
+        await self.db[Collections.ADMINS].update_one(
+            {"user_id": user_id},
+            {
+                "$set": {"role": role, "username": username.lstrip("@"), "added_by": added_by},
+                "$setOnInsert": {"created_at": utc_now()},
+            },
+            upsert=True,
+        )
+
+    async def remove_admin(self, user_id: int) -> bool:
+        result = await self.db[Collections.ADMINS].delete_one({"user_id": user_id, "role": {"$ne": "owner"}})
+        return result.deleted_count > 0
+
+    async def list_admins(self) -> list[dict[str, Any]]:
+        return await self.db[Collections.ADMINS].find().sort("created_at", 1).to_list(length=100)
+
+    # ---------- CHANNELS ----------
+
+    async def upsert_channel(
+        self,
+        *,
+        channel_id: int,
+        title: str,
+        channel_type: str,
+        username: str = "",
+        invite_link: str = "",
+        added_by: int = 0,
+    ) -> dict[str, Any]:
+        doc = await self.db[Collections.CHANNELS].find_one_and_update(
+            {"channel_id": channel_id},
+            {
+                "$set": {
+                    "title": title[:128],
+                    "channel_type": channel_type,
+                    "username": username.lstrip("@"),
+                    "invite_link": invite_link,
+                    "enabled": True,
+                    "updated_at": utc_now(),
+                },
+                "$setOnInsert": {
+                    "channel_id": channel_id,
+                    "last_message_id": 0,
+                    "added_by": added_by,
+                    "created_at": utc_now(),
+                },
+            },
+            upsert=True,
+            return_document=ReturnDocument.AFTER,
+        )
+        return doc or {}
+
+    async def remove_channel(self, channel_id: int, channel_type: str | None = None) -> bool:
+        query: dict[str, Any] = {"channel_id": channel_id}
+        if channel_type:
+            query["channel_type"] = channel_type
+        result = await self.db[Collections.CHANNELS].delete_one(query)
+        return result.deleted_count > 0
+
+    async def list_channels(self, channel_type: str | None = None, *, enabled_only: bool = False) -> list[dict[str, Any]]:
+        query: dict[str, Any] = {}
+        if channel_type:
+            query["channel_type"] = channel_type
+        if enabled_only:
+            query["enabled"] = True
+        return await self.db[Collections.CHANNELS].find(query).sort("created_at", 1).to_list(length=200)
+
+    async def update_channel_cursor(self, channel_id: int, message_id: int) -> None:
+        await self.db[Collections.CHANNELS].update_one(
+            {"channel_id": channel_id},
+            {"$max": {"last_message_id": message_id}, "$set": {"updated_at": utc_now()}},
+        )
+
+    # ---------- MOVIES ----------
+
+    async def upsert_movie(self, movie_doc: dict[str, Any]) -> str:
+        now = utc_now()
+        query: dict[str, Any]
+        if movie_doc.get("tmdb_id"):
+            query = {"tmdb_id": movie_doc["tmdb_id"]}
+        else:
+            query = {
+                "normalized_title": movie_doc["normalized_title"],
+                "year": movie_doc.get("year"),
+            }
+        doc = await self.db[Collections.MOVIES].find_one_and_update(
+            query,
+            {
+                "$set": {**movie_doc, "updated_at": now},
+                "$setOnInsert": {"created_at": now},
+            },
+            upsert=True,
+            return_document=ReturnDocument.AFTER,
+        )
+        return str(doc["_id"]) if doc else ""
+
+    async def get_movie_by_tmdb_id(self, tmdb_id: int) -> dict[str, Any] | None:
+        return await self.db[Collections.MOVIES].find_one({"tmdb_id": tmdb_id})
+
+    async def list_movies(self, *, sort_field: str = "created_at", limit: int = 20, skip: int = 0) -> list[dict[str, Any]]:
+        allowed = {"created_at", "popularity", "rating", "year"}
+        field = sort_field if sort_field in allowed else "created_at"
+        return await self.db[Collections.MOVIES].find().sort(field, DESCENDING).skip(skip).limit(limit).to_list(length=limit)
+
+    # ---------- FILES ----------
+
+    async def insert_file(self, file_doc: dict[str, Any]) -> tuple[bool, str]:
+        """Insert an indexed file; returns (inserted, status_reason)."""
+        file_doc.setdefault("indexed_at", utc_now())
+        file_doc.setdefault("access_count", 0)
+        try:
+            await self.db[Collections.FILES].insert_one(file_doc)
+            return True, "inserted"
+        except DuplicateKeyError:
+            return False, "duplicate"
+
+    async def get_file_by_origin(self, channel_id: int, message_id: int) -> dict[str, Any] | None:
+        return await self.db[Collections.FILES].find_one({"channel_id": channel_id, "message_id": message_id})
+
+    async def get_file_by_fingerprint(self, fingerprint: str) -> dict[str, Any] | None:
+        return await self.db[Collections.FILES].find_one({"fingerprint": fingerprint})
+
+    async def increment_file_access(self, fingerprint: str) -> None:
+        await self.db[Collections.FILES].update_one(
+            {"fingerprint": fingerprint},
+            {"$inc": {"access_count": 1}},
+        )
+
+    async def list_all_file_titles(self, limit: int = 5000) -> list[str]:
+        cursor = self.db[Collections.FILES].find({}, {"title": 1, "_id": 0}).limit(limit)
+        docs = await cursor.to_list(length=limit)
+        return list({str(doc["title"]) for doc in docs if doc.get("title")})
+
+    async def search_files(
+        self,
+        *,
+        tokens: list[str],
+        quality: str | None = None,
+        language: str | None = None,
+        year: int | None = None,
+        limit: int = 60,
+    ) -> list[dict[str, Any]]:
+        query: dict[str, Any] = {}
+        if tokens:
+            query["$and"] = [
+                {
+                    "$or": [
+                        {"normalized_title": {"$regex": tok, "$options": "i"}},
+                        {"file_name": {"$regex": tok, "$options": "i"}},
+                        {"caption": {"$regex": tok, "$options": "i"}},
+                    ]
+                }
+                for tok in tokens
+            ]
+        if quality:
+            query["quality"] = quality
+        if language:
+            query["languages"] = {"$in": [language.lower()]}
+        if year:
+            query["year"] = year
+
+        cursor = self.db[Collections.FILES].find(query).sort("indexed_at", DESCENDING).limit(limit)
+        return await cursor.to_list(length=limit)
+
+    async def get_latest_files(self, limit: int = 12) -> list[dict[str, Any]]:
+        return await self.db[Collections.FILES].find().sort("indexed_at", DESCENDING).limit(limit).to_list(length=limit)
+
+    async def count_files_for_channel(self, channel_id: int) -> int:
+        return await self.db[Collections.FILES].count_documents({"channel_id": channel_id})
+
+    # ---------- SUBSCRIPTIONS ----------
+
+    async def list_plans(self, *, active_only: bool = True) -> list[dict[str, Any]]:
+        query = {"active": True} if active_only else {}
+        return await self.db[Collections.SUBSCRIPTIONS].find(query).sort("duration_days", 1).to_list(length=50)
+
+    async def get_plan(self, plan_id: str) -> dict[str, Any] | None:
+        return await self.db[Collections.SUBSCRIPTIONS].find_one({"plan_id": plan_id})
+
+    async def update_plan_price(self, plan_id: str, price: int, currency: str | None = None) -> bool:
+        updates: dict[str, Any] = {"price": price, "updated_at": utc_now()}
+        if currency:
+            updates["currency"] = currency.upper()
+        result = await self.db[Collections.SUBSCRIPTIONS].update_one({"plan_id": plan_id}, {"$set": updates})
+        return result.matched_count > 0
+
+    # ---------- PREMIUM USERS ----------
+
+    async def get_premium(self, user_id: int) -> dict[str, Any] | None:
+        doc = await self.db[Collections.PREMIUM_USERS].find_one({"user_id": user_id})
+        if not doc:
+            return None
+        expires = ensure_utc(doc.get("expires_at"))
+        if not doc.get("active") or (expires and expires <= utc_now()):
+            return None
+        return doc
+
+    async def grant_premium(
+        self,
+        *,
+        user_id: int,
+        duration_days: int,
+        plan_id: str,
+        daily_search_limit: int,
+        granted_by: int,
+    ) -> dict[str, Any]:
+        now = utc_now()
+        existing = await self.get_premium(user_id)
+        base_time = ensure_utc(existing["expires_at"]) if existing and ensure_utc(existing.get("expires_at")) and ensure_utc(existing["expires_at"]) > now else now
+        new_expiry = base_time + timedelta(days=duration_days)
+        doc = await self.db[Collections.PREMIUM_USERS].find_one_and_update(
+            {"user_id": user_id},
+            {
+                "$set": {
+                    "user_id": user_id,
+                    "plan_id": plan_id,
+                    "active": True,
+                    "daily_search_limit": daily_search_limit,
+                    "expires_at": new_expiry,
+                    "granted_by": granted_by,
+                    "reminder_sent": False,
+                    "updated_at": now,
+                },
+                "$setOnInsert": {"started_at": now},
+            },
+            upsert=True,
+            return_document=ReturnDocument.AFTER,
+        )
+        return doc or {}
+
+    async def revoke_premium(self, user_id: int) -> bool:
+        result = await self.db[Collections.PREMIUM_USERS].update_one(
+            {"user_id": user_id},
+            {"$set": {"active": False, "updated_at": utc_now()}},
+        )
+        return result.matched_count > 0
+
+    async def expire_due_premiums(self) -> list[int]:
+        now = utc_now()
+        due = await self.db[Collections.PREMIUM_USERS].find(
+            {"active": True, "expires_at": {"$lte": now}},
+            {"user_id": 1},
+        ).to_list(length=500)
+        if not due:
+            return []
+        ids = [int(d["user_id"]) for d in due]
+        await self.db[Collections.PREMIUM_USERS].update_many(
+            {"user_id": {"$in": ids}},
+            {"$set": {"active": False, "expired_at": now}},
+        )
+        return ids
+
+    async def find_expiring_soon(self, within_hours: int = 48) -> list[dict[str, Any]]:
+        now = utc_now()
+        cutoff = now + timedelta(hours=within_hours)
+        return await self.db[Collections.PREMIUM_USERS].find(
+            {
+                "active": True,
+                "reminder_sent": {"$ne": True},
+                "expires_at": {"$gt": now, "$lte": cutoff},
+            }
+        ).to_list(length=200)
+
+    async def mark_reminder_sent(self, user_id: int) -> None:
+        await self.db[Collections.PREMIUM_USERS].update_one(
+            {"user_id": user_id},
+            {"$set": {"reminder_sent": True}},
+        )
+
+    # ---------- PAYMENTS ----------
+
+    async def create_payment_request(
+        self,
+        *,
+        user_id: int,
+        plan_id: str,
+        duration_days: int,
+        amount: int,
+        currency: str,
+        reference_id: str,
+        proof_file_id: str = "",
+    ) -> dict[str, Any]:
+        payment_id = f"PAY-{uuid.uuid4().hex[:10].upper()}"
+        doc = {
+            "payment_id": payment_id,
+            "user_id": user_id,
+            "plan_id": plan_id,
+            "duration_days": duration_days,
+            "amount": amount,
+            "currency": currency,
+            "reference_id": reference_id,
+            "proof_file_id": proof_file_id,
+            "status": "pending",
+            "reviewed_by": None,
+            "review_note": "",
+            "created_at": utc_now(),
+            "updated_at": utc_now(),
+        }
+        await self.db[Collections.PAYMENTS].insert_one(doc)
+        return doc
+
+    async def get_payment(self, payment_id: str) -> dict[str, Any] | None:
+        return await self.db[Collections.PAYMENTS].find_one({"payment_id": payment_id})
+
+    async def list_payments(self, status: str | None = None, limit: int = 20) -> list[dict[str, Any]]:
+        query = {"status": status} if status else {}
+        return await self.db[Collections.PAYMENTS].find(query).sort("created_at", DESCENDING).limit(limit).to_list(length=limit)
+
+    async def update_payment_status(
+        self,
+        *,
+        payment_id: str,
+        new_status: str,
+        reviewed_by: int,
+        review_note: str = "",
+    ) -> dict[str, Any] | None:
+        return await self.db[Collections.PAYMENTS].find_one_and_update(
+            {"payment_id": payment_id, "status": "pending"},
+            {
+                "$set": {
+                    "status": new_status,
+                    "reviewed_by": reviewed_by,
+                    "review_note": review_note[:300],
+                    "reviewed_at": utc_now(),
+                    "updated_at": utc_now(),
+                }
+            },
+            return_document=ReturnDocument.AFTER,
+        )
+
+    # ---------- BOT SETTINGS ----------
+
+    async def get_setting(self, key: str, default: Any = None) -> Any:
+        doc = await self.db[Collections.BOT_SETTINGS].find_one({"key": key})
+        return doc.get("value", default) if doc else default
+
+    async def set_setting(self, key: str, value: Any) -> None:
+        await self.db[Collections.BOT_SETTINGS].update_one(
+            {"key": key},
+            {"$set": {"key": key, "value": value, "updated_at": utc_now()}},
+            upsert=True,
+        )
+
+    async def update_setting_field(self, key: str, field: str, value: Any) -> None:
+        await self.db[Collections.BOT_SETTINGS].update_one(
+            {"key": key},
+            {"$set": {f"value.{field}": value, "updated_at": utc_now()}},
+            upsert=True,
+        )
+
+    # ---------- SEARCH HISTORY ----------
+
+    async def record_search(self, user_id: int, query: str, results_count: int) -> None:
+        now = utc_now()
+        await self.db[Collections.SEARCH_HISTORY].insert_one(
+            {
+                "user_id": user_id,
+                "query": query[:120],
+                "results_count": int(results_count),
+                "day_key": today_key(now),
+                "month_key": month_key(now),
+                "created_at": now,
+            }
+        )
+
+    async def get_user_history(self, user_id: int, limit: int = 15) -> list[dict[str, Any]]:
+        return (
+            await self.db[Collections.SEARCH_HISTORY]
+            .find({"user_id": user_id})
+            .sort("created_at", DESCENDING)
+            .limit(limit)
+            .to_list(length=limit)
+        )
+
+    async def clear_user_history(self, user_id: int) -> int:
+        res = await self.db[Collections.SEARCH_HISTORY].delete_many({"user_id": user_id})
+        return int(res.deleted_count)
+
+    # ---------- BROADCASTS ----------
+
+    async def create_broadcast(self, admin_id: int, mode: str, total_targets: int) -> dict[str, Any]:
+        doc = {
+            "broadcast_id": f"BC-{uuid.uuid4().hex[:8].upper()}",
+            "admin_id": admin_id,
+            "mode": mode,
+            "total_targets": total_targets,
+            "sent": 0,
+            "failed": 0,
+            "blocked": 0,
+            "status": "running",
+            "created_at": utc_now(),
+        }
+        await self.db[Collections.BROADCASTS].insert_one(doc)
+        return doc
+
+    async def finish_broadcast(self, broadcast_id: str, sent: int, failed: int, blocked: int) -> None:
+        await self.db[Collections.BROADCASTS].update_one(
+            {"broadcast_id": broadcast_id},
+            {
+                "$set": {
+                    "sent": sent,
+                    "failed": failed,
+                    "blocked": blocked,
+                    "status": "completed",
+                    "completed_at": utc_now(),
+                }
+            },
+        )
+
+    # ---------- ACTIVITY LOGS ----------
+
+    async def log_activity(
+        self,
+        event_type: str,
+        message: str,
+        *,
+        level: str = "INFO",
+        actor_id: int | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
+        await self.db[Collections.ACTIVITY_LOGS].insert_one(
+            {
+                "event_type": event_type,
+                "level": level.upper(),
+                "message": message[:500],
+                "actor_id": actor_id,
+                "metadata": metadata or {},
+                "created_at": utc_now(),
+            }
+        )
+
+    async def list_activity_logs(self, *, level: str | None = None, limit: int = 25) -> list[dict[str, Any]]:
+        query = {"level": level.upper()} if level else {}
+        return (
+            await self.db[Collections.ACTIVITY_LOGS]
+            .find(query)
+            .sort("created_at", DESCENDING)
+            .limit(limit)
+            .to_list(length=limit)
+        )
+
+    # ---------- INDEXING JOBS ----------
+
+    async def create_indexing_job(self, channel_id: int, started_by: int, mode: str = "bulk") -> dict[str, Any]:
+        doc = {
+            "job_id": f"IDX-{uuid.uuid4().hex[:8].upper()}",
+            "channel_id": channel_id,
+            "started_by": started_by,
+            "mode": mode,
+            "status": "running",
+            "processed": 0,
+            "inserted": 0,
+            "duplicates": 0,
+            "failed": 0,
+            "failed_message_ids": [],
+            "started_at": utc_now(),
+            "updated_at": utc_now(),
+        }
+        await self.db[Collections.INDEXING_JOBS].insert_one(doc)
+        return doc
+
+    async def update_indexing_job(self, job_id: str, **fields: Any) -> None:
+        fields["updated_at"] = utc_now()
+        await self.db[Collections.INDEXING_JOBS].update_one({"job_id": job_id}, {"$set": fields})
+
+    async def list_indexing_jobs(self, limit: int = 10) -> list[dict[str, Any]]:
+        return (
+            await self.db[Collections.INDEXING_JOBS]
+            .find()
+            .sort("started_at", DESCENDING)
+            .limit(limit)
+            .to_list(length=limit)
+        )
+
+    # ---------- STATS ----------
+
+    async def collect_dashboard_counts(self) -> dict[str, int]:
+        now = utc_now()
+        active_since = now - timedelta(days=7)
+        day = today_key(now)
+        month = month_key(now)
+
+        total_users = await self.db[Collections.USERS].count_documents({})
+        active_users = await self.db[Collections.USERS].count_documents({"last_active_at": {"$gte": active_since}})
+        banned_users = await self.db[Collections.USERS].count_documents({"is_banned": True})
+        premium_users = await self.db[Collections.PREMIUM_USERS].count_documents(
+            {"active": True, "expires_at": {"$gt": now}}
+        )
+        total_movies = await self.db[Collections.MOVIES].count_documents({})
+        total_files = await self.db[Collections.FILES].count_documents({})
+        total_channels = await self.db[Collections.CHANNELS].count_documents({"enabled": True})
+        pending_payments = await self.db[Collections.PAYMENTS].count_documents({"status": "pending"})
+        daily_searches = await self.db[Collections.SEARCH_HISTORY].count_documents({"day_key": day})
+        monthly_searches = await self.db[Collections.SEARCH_HISTORY].count_documents({"month_key": month})
+
+        return {
+            "total_users": total_users,
+            "active_users": active_users,
+            "banned_users": banned_users,
+            "premium_users": premium_users,
+            "total_movies": total_movies,
+            "total_files": total_files,
+            "total_channels": total_channels,
+            "pending_payments": pending_payments,
+            "daily_searches": daily_searches,
+            "monthly_searches": monthly_searches,
+        }

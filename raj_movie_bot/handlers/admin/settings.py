@@ -1,0 +1,132 @@
+# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+"""Admin bot settings, owner info, maintenance toggle, limits, and plan price editor."""
+
+from __future__ import annotations
+
+from aiogram import F, Router
+from aiogram.filters import Command
+from aiogram.types import CallbackQuery, Message
+
+from database.repositories import DatabaseRepositories
+from keyboards.admin_kb import admin_settings_keyboard
+from utils.security import escape_html, sanitize_text_input
+
+router = Router(name="admin_settings")
+
+
+async def _render_settings(repos: DatabaseRepositories) -> tuple[str, object]:
+    flags = await repos.get_setting("runtime_flags", {}) or {}
+    text = (
+        "<b>⚙️ Runtime Settings</b>\n\n"
+        f"• Maintenance Mode: <b>{'ON' if flags.get('maintenance_mode') else 'OFF'}</b>\n"
+        f"• Force-Subscribe: <b>{'ON' if flags.get('force_sub_enabled') else 'OFF'}</b>\n"
+        f"• Fuzzy Search: <b>{'ON' if flags.get('fuzzy_search_enabled', True) else 'OFF'}</b>\n"
+        f"• Free Daily Limit: <b>{flags.get('free_daily_search_limit', 20)}</b>\n"
+        f"• Premium Daily Limit: <b>{flags.get('premium_daily_search_limit', 250)}</b>\n"
+        f"• Results Per Page: <b>{flags.get('results_per_page', 8)}</b>\n\n"
+        "Commands: <code>/maintenance on|off</code>, <code>/setowner name|username</code>, "
+        "<code>/setprice plan_30d 199</code>, <code>/setwelcome &lt;text&gt;</code>, "
+        "<code>/setabout &lt;text&gt;</code>, <code>/setlimit free|premium &lt;n&gt;</code>"
+    )
+    kb = admin_settings_keyboard(
+        maintenance_mode=bool(flags.get("maintenance_mode", False)),
+        force_sub_enabled=bool(flags.get("force_sub_enabled", False)),
+        fuzzy_enabled=bool(flags.get("fuzzy_search_enabled", True)),
+    )
+    return text, kb
+
+
+@router.callback_query(F.data == "adm:settings")
+async def cb_settings(callback: CallbackQuery, repos: DatabaseRepositories) -> None:
+    text, kb = await _render_settings(repos)
+    if callback.message:
+        await callback.message.edit_text(text, reply_markup=kb)
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("adm:toggle:"))
+async def cb_toggle_flag(callback: CallbackQuery, repos: DatabaseRepositories) -> None:
+    flag = (callback.data or "").split("adm:toggle:", 1)[1]
+    allowed = {"maintenance_mode", "force_sub_enabled", "fuzzy_search_enabled"}
+    if flag not in allowed:
+        await callback.answer("Unknown setting.", show_alert=True)
+        return
+    flags = await repos.get_setting("runtime_flags", {}) or {}
+    new_val = not bool(flags.get(flag, False))
+    await repos.update_setting_field("runtime_flags", flag, new_val)
+    await repos.log_activity(
+        "setting_updated",
+        f"Admin {callback.from_user.id} set {flag}={new_val}.",
+        actor_id=callback.from_user.id,
+    )
+    text, kb = await _render_settings(repos)
+    if callback.message:
+        await callback.message.edit_text(text, reply_markup=kb)
+    await callback.answer(f"{flag}: {'ON' if new_val else 'OFF'}")
+
+
+@router.message(Command("maintenance"))
+async def cmd_maintenance(message: Message, repos: DatabaseRepositories) -> None:
+    parts = (message.text or "").split()
+    if len(parts) < 2 or parts[1].lower() not in ("on", "off"):
+        await message.answer("Usage: <code>/maintenance on|off</code>")
+        return
+    enabled = parts[1].lower() == "on"
+    await repos.update_setting_field("runtime_flags", "maintenance_mode", enabled)
+    await repos.log_activity("maintenance_toggled", f"Maintenance={enabled}", actor_id=message.from_user.id)
+    await message.answer(f"Maintenance mode is now <b>{'ON' if enabled else 'OFF'}</b>.")
+
+
+@router.message(Command("setowner"))
+async def cmd_set_owner(message: Message, repos: DatabaseRepositories) -> None:
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) < 2 or "|" not in parts[1]:
+        await message.answer("Usage: <code>/setowner Owner Name|@username</code>")
+        return
+    raw_name, raw_username = [seg.strip() for seg in parts[1].split("|", 1)]
+    await repos.update_setting_field("bot_profile", "owner_name", sanitize_text_input(raw_name, 64))
+    await repos.update_setting_field("bot_profile", "owner_username", raw_username.lstrip("@")[:64])
+    await message.answer(
+        f"✅ Updated owner profile: <b>{escape_html(raw_name)}</b> (@{escape_html(raw_username.lstrip('@'))})"
+    )
+
+
+@router.message(Command("setwelcome"))
+async def cmd_set_welcome(message: Message, repos: DatabaseRepositories) -> None:
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) < 2:
+        await message.answer("Usage: <code>/setwelcome &lt;message&gt;</code>")
+        return
+    await repos.update_setting_field("bot_profile", "welcome_message", sanitize_text_input(parts[1], 400))
+    await message.answer("✅ Custom welcome message updated.")
+
+
+@router.message(Command("setabout"))
+async def cmd_set_about(message: Message, repos: DatabaseRepositories) -> None:
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) < 2:
+        await message.answer("Usage: <code>/setabout &lt;message&gt;</code>")
+        return
+    await repos.update_setting_field("bot_profile", "about_message", sanitize_text_input(parts[1], 800))
+    await message.answer("✅ Custom About message updated.")
+
+
+@router.message(Command("setprice"))
+async def cmd_set_price(message: Message, repos: DatabaseRepositories) -> None:
+    parts = (message.text or "").split()
+    if len(parts) < 3 or not parts[2].isdigit():
+        await message.answer("Usage: <code>/setprice &lt;plan_id&gt; &lt;price&gt;</code>")
+        return
+    ok = await repos.update_plan_price(parts[1], int(parts[2]))
+    await message.answer("✅ Plan price updated." if ok else "Plan ID not found.")
+
+
+@router.message(Command("setlimit"))
+async def cmd_set_limit(message: Message, repos: DatabaseRepositories) -> None:
+    parts = (message.text or "").split()
+    if len(parts) < 3 or parts[1].lower() not in ("free", "premium") or not parts[2].isdigit():
+        await message.answer("Usage: <code>/setlimit free|premium &lt;limit&gt;</code>")
+        return
+    field = "free_daily_search_limit" if parts[1].lower() == "free" else "premium_daily_search_limit"
+    await repos.update_setting_field("runtime_flags", field, max(1, int(parts[2])))
+    await message.answer(f"✅ Updated {parts[1].lower()} daily limit to <b>{int(parts[2])}</b>.")

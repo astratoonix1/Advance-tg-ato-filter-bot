@@ -1,0 +1,6 @@
+{
+  "name": "Raj Movie Bot — Ultimate Pro Max Edition",
+  "description": "Production-ready Python Aiogram 3 Telegram auto-filter movie bot source studio, interactive simulator, database architecture explorer, and deployment workbench.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

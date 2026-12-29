@@ -1,0 +1,172 @@
+# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+"""Versioned MongoDB schema migrations and initial configuration seeding."""
+
+from __future__ import annotations
+
+import logging
+from typing import Awaitable, Callable
+
+from motor.motor_asyncio import AsyncIOMotorDatabase
+
+from config import Settings
+from database.collections import DEFAULT_PLANS, Collections
+from utils.time_utils import utc_now
+
+logger = logging.getLogger(__name__)
+
+MigrationFn = Callable[[AsyncIOMotorDatabase, Settings], Awaitable[None]]
+
+
+async def _migration_001_seed_settings_and_plans(
+    db: AsyncIOMotorDatabase, settings: Settings
+) -> None:
+    """Seed initial owner admin, editable plans, and core bot settings."""
+    now = utc_now()
+
+    # Seed owner record
+    await db[Collections.ADMINS].update_one(
+        {"user_id": settings.owner_id},
+        {
+            "$setOnInsert": {
+                "user_id": settings.owner_id,
+                "role": "owner",
+                "username": settings.owner_username,
+                "added_by": settings.owner_id,
+                "created_at": now,
+            }
+        },
+        upsert=True,
+    )
+
+    for admin_id in settings.admin_ids:
+        if admin_id == settings.owner_id:
+            continue
+        await db[Collections.ADMINS].update_one(
+            {"user_id": admin_id},
+            {
+                "$setOnInsert": {
+                    "user_id": admin_id,
+                    "role": "admin",
+                    "username": "",
+                    "added_by": settings.owner_id,
+                    "created_at": now,
+                }
+            },
+            upsert=True,
+        )
+
+    # Seed default subscription plans
+    for plan in DEFAULT_PLANS:
+        await db[Collections.SUBSCRIPTIONS].update_one(
+            {"plan_id": plan["plan_id"]},
+            {"$setOnInsert": {**plan, "currency": settings.payment_currency, "created_at": now}},
+            upsert=True,
+        )
+
+    # Seed default bot_settings documents
+    defaults = {
+        "bot_profile": {
+            "owner_name": settings.owner_name,
+            "owner_username": settings.owner_username,
+            "bot_name": settings.bot_name,
+            "bot_version": settings.bot_version,
+            "developer_credit": settings.developer_credit,
+            "update_channel": settings.update_channel,
+            "official_channel": settings.official_channel,
+            "support_group": settings.support_group,
+            "hosting_provider": settings.hosting_provider,
+            "welcome_message": "",
+            "about_message": "",
+            "force_sub_message": "",
+        },
+        "runtime_flags": {
+            "maintenance_mode": settings.maintenance_mode_default,
+            "force_sub_enabled": bool(settings.default_force_sub_channels),
+            "free_daily_search_limit": settings.free_daily_search_limit,
+            "premium_daily_search_limit": settings.premium_daily_search_limit,
+            "results_per_page": settings.results_per_page,
+            "fuzzy_search_enabled": True,
+            "auto_index_enabled": True,
+        },
+        "payment_config": {
+            "upi_id": settings.payment_upi_id,
+            "instructions": settings.payment_instructions,
+            "currency": settings.payment_currency,
+        },
+        "translation_overrides": {},
+    }
+
+    for key, value in defaults.items():
+        await db[Collections.BOT_SETTINGS].update_one(
+            {"key": key},
+            {"$setOnInsert": {"key": key, "value": value, "updated_at": now}},
+            upsert=True,
+        )
+
+    # Seed default force-subscribe channels from environment
+    for ch_id in settings.default_force_sub_channels:
+        await db[Collections.CHANNELS].update_one(
+            {"channel_id": ch_id},
+            {
+                "$setOnInsert": {
+                    "channel_id": ch_id,
+                    "title": f"Force-Sub Channel {ch_id}",
+                    "username": "",
+                    "invite_link": "",
+                    "channel_type": "force_sub",
+                    "enabled": True,
+                    "last_message_id": 0,
+                    "added_by": settings.owner_id,
+                    "created_at": now,
+                }
+            },
+            upsert=True,
+        )
+
+
+async def _migration_002_normalize_file_fields(
+    db: AsyncIOMotorDatabase, _settings: Settings
+) -> None:
+    """Backfill optional fields on older indexed file documents."""
+    await db[Collections.FILES].update_many(
+        {"languages": {"$exists": False}},
+        {"$set": {"languages": []}},
+    )
+    await db[Collections.FILES].update_many(
+        {"access_count": {"$exists": False}},
+        {"$set": {"access_count": 0}},
+    )
+
+
+MIGRATIONS: list[tuple[int, str, MigrationFn]] = [
+    (1, "seed_settings_and_plans", _migration_001_seed_settings_and_plans),
+    (2, "normalize_file_fields", _migration_002_normalize_file_fields),
+]
+
+
+async def run_migrations(db: AsyncIOMotorDatabase, settings: Settings) -> int:
+    """Execute any pending schema migrations in order."""
+    meta = await db[Collections.BOT_SETTINGS].find_one({"key": "schema_version"})
+    current_version = int(meta["value"]["version"]) if meta and "value" in meta else 0
+    applied = 0
+
+    for version, name, fn in MIGRATIONS:
+        if version <= current_version:
+            continue
+        logger.info("Applying database migration %03d: %s", version, name)
+        await fn(db, settings)
+        await db[Collections.BOT_SETTINGS].update_one(
+            {"key": "schema_version"},
+            {
+                "$set": {
+                    "key": "schema_version",
+                    "value": {"version": version, "last_migration": name},
+                    "updated_at": utc_now(),
+                }
+            },
+            upsert=True,
+        )
+        applied += 1
+
+    logger.info("Database schema ready at version %d (%d applied).", max(current_version, MIGRATIONS[-1][0]), applied)
+    return applied

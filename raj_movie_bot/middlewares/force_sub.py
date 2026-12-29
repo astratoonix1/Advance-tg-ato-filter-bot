@@ -1,0 +1,62 @@
+# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+"""Force-subscribe enforcement middleware with Verify button bypass."""
+
+from __future__ import annotations
+
+from typing import Any, Awaitable, Callable, Dict
+
+from aiogram import BaseMiddleware, Bot
+from aiogram.types import CallbackQuery, Message, TelegramObject
+
+from keyboards.user_kb import force_sub_keyboard
+from localization.manager import LocalizationManager
+from services.force_sub import ForceSubscribeService
+
+
+class ForceSubscribeMiddleware(BaseMiddleware):
+    def __init__(self, force_sub: ForceSubscribeService, i18n: LocalizationManager) -> None:
+        self._force_sub = force_sub
+        self._i18n = i18n
+
+    async def __call__(
+        self,
+        handler: Callable[[TelegramObject, Dict[str, Any]], Awaitable[Any]],
+        event: TelegramObject,
+        data: Dict[str, Any],
+    ) -> Any:
+        if data.get("is_admin"):
+            return await handler(event, data)
+
+        # Allow verify callback and language picker to run without deadlock
+        if isinstance(event, CallbackQuery):
+            cb_data = event.data or ""
+            if cb_data in ("fsub:verify", "menu:language") or cb_data.startswith("lang:"):
+                return await handler(event, data)
+
+        if isinstance(event, Message):
+            text = (event.text or "").strip()
+            if text.startswith("/language") or text.startswith("/help"):
+                return await handler(event, data)
+            if event.chat.type == "channel":
+                return await handler(event, data)
+
+        user = getattr(event, "from_user", None)
+        bot: Bot | None = data.get("bot")
+        if user is None or bot is None:
+            return await handler(event, data)
+
+        missing = await self._force_sub.missing_channels(bot, user.id)
+        if not missing:
+            return await handler(event, data)
+
+        lang = data.get("user_lang", "en")
+        prompt = self._i18n.translate(lang, "force_sub_title")
+        kb = force_sub_keyboard(missing, self._i18n.translate(lang, "btn_verify_join"))
+
+        if isinstance(event, Message):
+            await event.answer(prompt, reply_markup=kb)
+        elif isinstance(event, CallbackQuery):
+            await event.answer(self._i18n.translate(lang, "force_sub_missing"), show_alert=True)
+            if event.message:
+                await event.message.answer(prompt, reply_markup=kb)
+        return None

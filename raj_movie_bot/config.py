@@ -1,0 +1,250 @@
+# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+"""Environment-driven configuration with strict runtime validation.
+
+All secrets are loaded exclusively from environment variables (or a local .env
+file ignored by version control). Nothing sensitive is hardcoded.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Tuple
+
+from branding import DEVELOPER_CREDIT, DEVELOPER_HANDLE, DEVELOPER_NAME
+
+
+def _load_dotenv_file(dotenv_path: Path) -> None:
+    """Minimal safe .env parser so config works even without python-dotenv."""
+    if not dotenv_path.is_file():
+        return
+    for raw_line in dotenv_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key = key.strip()
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+            value = value[1:-1]
+        if key and key not in os.environ:
+            os.environ[key] = value
+
+
+def _parse_int_tuple(raw: str) -> Tuple[int, ...]:
+    items: list[int] = []
+    for part in raw.replace(";", ",").split(","):
+        token = part.strip()
+        if not token:
+            continue
+        try:
+            items.append(int(token))
+        except ValueError as exc:
+            raise ValueError(f"Invalid integer ID in list configuration: {token!r}") from exc
+    return tuple(dict.fromkeys(items))
+
+
+def _parse_bool(raw: str | None, default: bool = False) -> bool:
+    if raw is None:
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
+def _parse_int(raw: str | None, default: int, *, min_value: int | None = None, name: str = "") -> int:
+    if raw is None or raw.strip() == "":
+        return default
+    try:
+        value = int(raw.strip())
+    except ValueError as exc:
+        raise ValueError(f"Environment variable {name or 'value'} must be an integer, got {raw!r}") from exc
+    if min_value is not None and value < min_value:
+        raise ValueError(f"Environment variable {name or 'value'} must be >= {min_value}, got {value}")
+    return value
+
+
+def _parse_float(raw: str | None, default: float, *, min_value: float | None = None, name: str = "") -> float:
+    if raw is None or raw.strip() == "":
+        return default
+    try:
+        value = float(raw.strip())
+    except ValueError as exc:
+        raise ValueError(f"Environment variable {name or 'value'} must be a float, got {raw!r}") from exc
+    if min_value is not None and value < min_value:
+        raise ValueError(f"Environment variable {name or 'value'} must be >= {min_value}, got {value}")
+    return value
+
+
+@dataclass(frozen=True)
+class Settings:
+    """Immutable application settings validated at startup."""
+
+    # Telegram Bot
+    bot_token: str
+    owner_id: int
+    owner_name: str
+    owner_username: str
+    admin_ids: Tuple[int, ...] = field(default_factory=tuple)
+
+    # Branding & Channels
+    bot_name: str = "Raj Movie Bot"
+    bot_version: str = "3.0.0"
+    developer_credit: str = DEVELOPER_CREDIT
+    developer_username: str = f"@{DEVELOPER_HANDLE}"
+    update_channel: str = ""
+    official_channel: str = ""
+    support_group: str = ""
+    default_force_sub_channels: Tuple[int, ...] = field(default_factory=tuple)
+    log_channel_id: int = 0
+    hosting_provider: str = "Docker / Cloud"
+
+    # MongoDB
+    mongo_uri: str = "mongodb://localhost:27017"
+    mongo_db_name: str = "raj_movie_bot"
+    mongo_max_pool_size: int = 30
+    mongo_min_pool_size: int = 2
+    mongo_timeout_ms: int = 10000
+
+    # Redis
+    redis_url: str = ""
+    redis_key_prefix: str = "rajmovie:"
+
+    # TMDB
+    tmdb_api_key: str = ""
+    tmdb_base_url: str = "https://api.themoviedb.org/3"
+    tmdb_image_base_url: str = "https://image.tmdb.org/t/p/w500"
+    tmdb_backdrop_base_url: str = "https://image.tmdb.org/t/p/w1280"
+    tmdb_timeout_seconds: float = 12.0
+    tmdb_cache_ttl_seconds: int = 3600
+
+    # Search & Limits
+    free_daily_search_limit: int = 20
+    premium_daily_search_limit: int = 250
+    results_per_page: int = 8
+    search_cache_ttl_seconds: int = 180
+    history_limit_free: int = 15
+    history_limit_premium: int = 100
+    rate_limit_messages: int = 8
+    rate_limit_window_seconds: int = 10
+
+    # Payments (Manual Verification Only)
+    payment_upi_id: str = ""
+    payment_instructions: str = (
+        "Send payment using the authorized payment method, then submit your "
+        "transaction reference ID (and optional receipt screenshot) for manual admin verification."
+    )
+    payment_currency: str = "INR"
+
+    # Runtime & Health
+    port: int = 8000
+    health_bind_host: str = "0.0.0.0"
+    log_level: str = "INFO"
+    default_language: str = "en"
+    backup_dir: str = "backups"
+    environment: str = "production"
+    maintenance_mode_default: bool = False
+    broadcast_concurrency: int = 15
+    broadcast_delay_seconds: float = 0.06
+    scheduler_timezone: str = "UTC"
+
+    @property
+    def all_admin_ids(self) -> Tuple[int, ...]:
+        """Return deduplicated list of owner + configured admin IDs."""
+        return tuple(dict.fromkeys([self.owner_id, *self.admin_ids]))
+
+    def validate(self) -> None:
+        """Raise ValueError on invalid or insecure mandatory configuration."""
+        if not self.bot_token or ":" not in self.bot_token:
+            raise ValueError("BOT_TOKEN is missing or malformed.")
+        if self.owner_id <= 0:
+            raise ValueError("OWNER_ID must be a positive Telegram numeric user ID.")
+        if not self.mongo_uri.startswith(("mongodb://", "mongodb+srv://")):
+            raise ValueError("MONGO_URI must start with mongodb:// or mongodb+srv://")
+        if self.default_language not in ("en", "hi", "bn", "as"):
+            raise ValueError(f"Unsupported DEFAULT_LANGUAGE: {self.default_language!r}")
+        if self.results_per_page < 1 or self.results_per_page > 20:
+            raise ValueError("RESULTS_PER_PAGE must be between 1 and 20.")
+
+    def redacted_summary(self) -> dict[str, str | int | bool]:
+        """Return safe non-secret diagnostics for logs and restricted admin views."""
+        return {
+            "bot_name": self.bot_name,
+            "bot_version": self.bot_version,
+            "environment": self.environment,
+            "mongo_db_name": self.mongo_db_name,
+            "redis_configured": bool(self.redis_url),
+            "tmdb_configured": bool(self.tmdb_api_key),
+            "default_language": self.default_language,
+            "results_per_page": self.results_per_page,
+            "free_daily_search_limit": self.free_daily_search_limit,
+            "premium_daily_search_limit": self.premium_daily_search_limit,
+            "hosting_provider": self.hosting_provider,
+            "port": self.port,
+        }
+
+
+def load_settings(env_file: Path | None = None, *, validate: bool = True) -> Settings:
+    """Load Settings from environment variables and optional .env file."""
+    if env_file is not None:
+        _load_dotenv_file(env_file)
+    else:
+        _load_dotenv_file(Path(".env"))
+
+    owner_id = _parse_int(os.getenv("OWNER_ID"), 0, min_value=0, name="OWNER_ID")
+    admin_ids = _parse_int_tuple(os.getenv("ADMIN_IDS", ""))
+    force_sub = _parse_int_tuple(os.getenv("FORCE_SUB_CHANNELS", ""))
+
+    settings = Settings(
+        bot_token=os.getenv("BOT_TOKEN", "").strip(),
+        owner_id=owner_id,
+        owner_name=os.getenv("OWNER_NAME", DEVELOPER_NAME).strip() or DEVELOPER_NAME,
+        owner_username=os.getenv("OWNER_USERNAME", DEVELOPER_HANDLE).strip().lstrip("@") or DEVELOPER_HANDLE,
+        admin_ids=admin_ids,
+        bot_name=os.getenv("BOT_NAME", "Raj Movie Bot").strip() or "Raj Movie Bot",
+        bot_version=os.getenv("BOT_VERSION", "3.0.0").strip() or "3.0.0",
+        developer_credit=os.getenv("DEVELOPER_CREDIT", DEVELOPER_CREDIT).strip() or DEVELOPER_CREDIT,
+        update_channel=os.getenv("UPDATE_CHANNEL", "").strip(),
+        official_channel=os.getenv("OFFICIAL_CHANNEL", "").strip(),
+        support_group=os.getenv("SUPPORT_GROUP", "").strip(),
+        default_force_sub_channels=force_sub,
+        log_channel_id=_parse_int(os.getenv("LOG_CHANNEL_ID"), 0, name="LOG_CHANNEL_ID"),
+        hosting_provider=os.getenv("HOSTING_PROVIDER", "Docker / Cloud").strip() or "Docker / Cloud",
+        mongo_uri=os.getenv("MONGO_URI", "mongodb://localhost:27017").strip(),
+        mongo_db_name=os.getenv("MONGO_DB_NAME", "raj_movie_bot").strip() or "raj_movie_bot",
+        mongo_max_pool_size=_parse_int(os.getenv("MONGO_MAX_POOL_SIZE"), 30, min_value=1, name="MONGO_MAX_POOL_SIZE"),
+        mongo_min_pool_size=_parse_int(os.getenv("MONGO_MIN_POOL_SIZE"), 2, min_value=0, name="MONGO_MIN_POOL_SIZE"),
+        mongo_timeout_ms=_parse_int(os.getenv("MONGO_TIMEOUT_MS"), 10000, min_value=1000, name="MONGO_TIMEOUT_MS"),
+        redis_url=os.getenv("REDIS_URL", "").strip(),
+        redis_key_prefix=os.getenv("REDIS_KEY_PREFIX", "rajmovie:").strip() or "rajmovie:",
+        tmdb_api_key=os.getenv("TMDB_API_KEY", "").strip(),
+        tmdb_timeout_seconds=_parse_float(os.getenv("TMDB_TIMEOUT_SECONDS"), 12.0, min_value=1.0, name="TMDB_TIMEOUT_SECONDS"),
+        tmdb_cache_ttl_seconds=_parse_int(os.getenv("TMDB_CACHE_TTL_SECONDS"), 3600, min_value=60, name="TMDB_CACHE_TTL_SECONDS"),
+        free_daily_search_limit=_parse_int(os.getenv("FREE_DAILY_SEARCH_LIMIT"), 20, min_value=1, name="FREE_DAILY_SEARCH_LIMIT"),
+        premium_daily_search_limit=_parse_int(os.getenv("PREMIUM_DAILY_SEARCH_LIMIT"), 250, min_value=1, name="PREMIUM_DAILY_SEARCH_LIMIT"),
+        results_per_page=_parse_int(os.getenv("RESULTS_PER_PAGE"), 8, min_value=1, name="RESULTS_PER_PAGE"),
+        search_cache_ttl_seconds=_parse_int(os.getenv("SEARCH_CACHE_TTL_SECONDS"), 180, min_value=10, name="SEARCH_CACHE_TTL_SECONDS"),
+        history_limit_free=_parse_int(os.getenv("HISTORY_LIMIT_FREE"), 15, min_value=1, name="HISTORY_LIMIT_FREE"),
+        history_limit_premium=_parse_int(os.getenv("HISTORY_LIMIT_PREMIUM"), 100, min_value=1, name="HISTORY_LIMIT_PREMIUM"),
+        rate_limit_messages=_parse_int(os.getenv("RATE_LIMIT_MESSAGES"), 8, min_value=1, name="RATE_LIMIT_MESSAGES"),
+        rate_limit_window_seconds=_parse_int(os.getenv("RATE_LIMIT_WINDOW_SECONDS"), 10, min_value=1, name="RATE_LIMIT_WINDOW_SECONDS"),
+        payment_upi_id=os.getenv("PAYMENT_UPI_ID", "").strip(),
+        payment_instructions=os.getenv(
+            "PAYMENT_INSTRUCTIONS",
+            "Send payment via the authorized method and submit your transaction reference for manual admin review.",
+        ).strip(),
+        payment_currency=os.getenv("PAYMENT_CURRENCY", "INR").strip().upper() or "INR",
+        port=_parse_int(os.getenv("PORT"), 8000, min_value=1, name="PORT"),
+        health_bind_host=os.getenv("HEALTH_BIND_HOST", "0.0.0.0").strip() or "0.0.0.0",
+        log_level=os.getenv("LOG_LEVEL", "INFO").strip().upper() or "INFO",
+        default_language=os.getenv("DEFAULT_LANGUAGE", "en").strip().lower() or "en",
+        backup_dir=os.getenv("BACKUP_DIR", "backups").strip() or "backups",
+        environment=os.getenv("ENVIRONMENT", "production").strip().lower() or "production",
+        maintenance_mode_default=_parse_bool(os.getenv("MAINTENANCE_MODE"), False),
+        broadcast_concurrency=_parse_int(os.getenv("BROADCAST_CONCURRENCY"), 15, min_value=1, name="BROADCAST_CONCURRENCY"),
+        broadcast_delay_seconds=_parse_float(os.getenv("BROADCAST_DELAY_SECONDS"), 0.06, min_value=0.01, name="BROADCAST_DELAY_SECONDS"),
+        scheduler_timezone=os.getenv("SCHEDULER_TIMEZONE", "UTC").strip() or "UTC",
+    )
+
+    if validate:
+        settings.validate()
+    return settings

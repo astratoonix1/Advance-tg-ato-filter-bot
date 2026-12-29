@@ -1,0 +1,138 @@
+# Creator / Credit: Raj (@raj_dev_01) — https://t.me/raj_dev_01
+"""User account, search history, language picker, and settings handlers."""
+
+from __future__ import annotations
+
+from typing import Callable
+
+from aiogram import F, Router
+from aiogram.filters import Command
+from aiogram.types import CallbackQuery, Message
+
+from database.repositories import DatabaseRepositories
+from keyboards.user_kb import history_keyboard, language_keyboard
+from localization.manager import SUPPORTED_LANGUAGES, LocalizationManager
+from services.premium import PremiumService
+from utils.security import escape_html
+from utils.time_utils import format_datetime
+
+router = Router(name="user_account")
+Translator = Callable[..., str]
+
+
+async def _build_account_text(
+    user_id: int,
+    first_name: str,
+    username: str,
+    lang: str,
+    premium: PremiumService,
+) -> str:
+    tier = await premium.get_user_tier_info(user_id)
+    expiry = format_datetime(tier["expires_at"]) if tier["expires_at"] else "N/A"
+    uname = f"@{escape_html(username)}" if username else "Not set"
+    return (
+        f"<b>My Account</b>\n\n"
+        f"• Name: <b>{escape_html(first_name)}</b>\n"
+        f"• Username: {uname}\n"
+        f"• User ID: <code>{user_id}</code>\n"
+        f"• Plan Tier: <b>{tier['badge']}</b>\n"
+        f"• Daily Searches: <b>{tier['used_today']}/{tier['daily_limit']}</b> "
+        f"(Remaining: {tier['remaining']})\n"
+        f"• Premium Expiry: <b>{expiry}</b>\n"
+        f"• Language: <b>{SUPPORTED_LANGUAGES.get(lang, 'English')}</b>"
+    )
+
+
+@router.message(Command("account"))
+async def cmd_account(message: Message, premium: PremiumService, user_lang: str) -> None:
+    user = message.from_user
+    text = await _build_account_text(user.id, user.first_name or "User", user.username or "", user_lang, premium)
+    await message.answer(text)
+
+
+@router.callback_query(F.data == "menu:account")
+async def cb_account(callback: CallbackQuery, premium: PremiumService, user_lang: str) -> None:
+    user = callback.from_user
+    text = await _build_account_text(user.id, user.first_name or "User", user.username or "", user_lang, premium)
+    if callback.message:
+        await callback.message.answer(text)
+    await callback.answer()
+
+
+@router.message(Command("history"))
+async def cmd_history(message: Message, repos: DatabaseRepositories, premium: PremiumService, t: Translator) -> None:
+    tier = await premium.get_user_tier_info(message.from_user.id)
+    items = await repos.get_user_history(message.from_user.id, limit=int(tier["history_limit"]))
+    text, has_items = _format_history(items, t)
+    await message.answer(text, reply_markup=history_keyboard(t, has_items=has_items))
+
+
+@router.callback_query(F.data == "menu:history")
+async def cb_history(callback: CallbackQuery, repos: DatabaseRepositories, premium: PremiumService, t: Translator) -> None:
+    tier = await premium.get_user_tier_info(callback.from_user.id)
+    items = await repos.get_user_history(callback.from_user.id, limit=int(tier["history_limit"]))
+    text, has_items = _format_history(items, t)
+    if callback.message:
+        await callback.message.answer(text, reply_markup=history_keyboard(t, has_items=has_items))
+    await callback.answer()
+
+
+@router.callback_query(F.data == "hist:clear")
+async def cb_clear_history(callback: CallbackQuery, repos: DatabaseRepositories, t: Translator) -> None:
+    removed = await repos.clear_user_history(callback.from_user.id)
+    await callback.answer(t("history_cleared", count=removed), show_alert=True)
+    if callback.message:
+        await callback.message.edit_text(t("history_empty"), reply_markup=history_keyboard(t, has_items=False))
+
+
+def _format_history(items: list[dict], t: Translator) -> tuple[str, bool]:
+    if not items:
+        return t("history_empty"), False
+    lines = ["<b>Search History</b>\n"]
+    for idx, entry in enumerate(items[:20], start=1):
+        q = escape_html(entry.get("query", ""))
+        cnt = int(entry.get("results_count", 0))
+        lines.append(f"{idx}. <code>{q}</code> · {cnt} results")
+    return "\n".join(lines), True
+
+
+@router.message(Command("language"))
+async def cmd_language(message: Message, user_lang: str, t: Translator) -> None:
+    await message.answer(t("language_prompt"), reply_markup=language_keyboard(user_lang, t))
+
+
+@router.callback_query(F.data == "menu:language")
+async def cb_language_menu(callback: CallbackQuery, user_lang: str, t: Translator) -> None:
+    if callback.message:
+        await callback.message.answer(t("language_prompt"), reply_markup=language_keyboard(user_lang, t))
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("lang:"))
+async def cb_select_language(
+    callback: CallbackQuery,
+    repos: DatabaseRepositories,
+    i18n: LocalizationManager,
+) -> None:
+    code = (callback.data or "").split(":", 1)[1].strip().lower()
+    if code not in SUPPORTED_LANGUAGES:
+        await callback.answer("Unsupported language.", show_alert=True)
+        return
+    await repos.set_user_language(callback.from_user.id, code)
+    msg = i18n.translate(code, "language_selected", lang=SUPPORTED_LANGUAGES[code])
+    await callback.answer(SUPPORTED_LANGUAGES[code])
+    if callback.message:
+        await callback.message.edit_text(
+            msg,
+            reply_markup=language_keyboard(code, lambda k, **kw: i18n.translate(code, k, **kw)),
+        )
+
+
+@router.message(Command("settings"))
+async def cmd_settings(message: Message, user_lang: str, t: Translator) -> None:
+    text = (
+        "<b>User Settings</b>\n\n"
+        f"• Current Language: <b>{SUPPORTED_LANGUAGES.get(user_lang, 'English')}</b>\n"
+        "• Select a language below to update menus and alerts."
+    )
+    await message.answer(text, reply_markup=language_keyboard(user_lang, t))
