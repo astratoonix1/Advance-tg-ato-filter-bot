@@ -228,7 +228,7 @@ async def cb_select_language(
         await callback.answer(tr(t, "lang_unsupported", "Unsupported language."), show_alert=True)
         return
     await repos.set_user_language(callback.from_user.id, code)
-    new_t = lambda k, **kw: i18n.translate(code, k, **kw)
+    new_t = lambda _k, /, **kw: i18n.translate(code, _k, **kw)
     msg = i18n.translate(code, "language_selected", lang=SUPPORTED_LANGUAGES[code])
     await callback.answer(SUPPORTED_LANGUAGES[code])
     await safe_edit_or_send(callback, msg, reply_markup=language_keyboard(code, new_t))

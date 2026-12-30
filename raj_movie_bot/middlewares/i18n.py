@@ -28,8 +28,8 @@ class I18nMiddleware(BaseMiddleware):
     ) -> Any:
         lang = self._i18n.normalize_lang(data.get("user_lang"))
 
-        def translate(key: str, **kwargs: object) -> str:
-            return self._i18n.translate(lang, key, **kwargs)
+        def translate(_key: str, /, **kwargs: object) -> str:
+            return self._i18n.translate(lang, _key, **kwargs)
 
         data["i18n"] = self._i18n
         data["user_lang"] = lang
