@@ -1,0 +1,291 @@
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
+"""Unit tests for Go MTProto Stream Online integration and paid-user gating."""
+
+from __future__ import annotations
+
+import asyncio
+import pathlib
+import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+from handlers.user.stream import cb_stream_online
+from keyboards.user_kb import file_delivery_keyboard, stream_access_keyboard
+from services.file_delivery import send_file_to_pm
+from services.stream_links import (
+    build_signed_stream_token,
+    build_watch_url,
+    format_file_size,
+    guess_mime_type,
+    is_stream_eligible,
+    to_internal_channel_id,
+    verify_signed_stream_token,
+)
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+TEST_SECRET = "unit-test-stream-secret-key-123456"
+
+
+def _make_settings(**overrides):
+    defaults = dict(
+        owner_id=100,
+        all_admin_ids=(100, 101),
+        movie_group="https://t.me/example_movies",
+        update_channel="https://t.me/example_updates",
+        auto_delete_minutes=0,
+        stream_base_url="https://stream.example.com",
+        stream_secret=TEST_SECRET,
+        stream_link_ttl_seconds=3600,
+    )
+    defaults.update(overrides)
+    return SimpleNamespace(**defaults)
+
+
+def _make_doc(**overrides):
+    doc = {
+        "fingerprint": "fp_abc123def456",
+        "channel_id": -1001234567890,
+        "message_id": 42,
+        "title": "Sample Movie",
+        "file_name": "Sample.Movie.2026.1080p.mp4",
+        "file_size": 1073741824,  # 1.0 GB
+        "quality": "1080p",
+        "media_type": "video",
+    }
+    doc.update(overrides)
+    return doc
+
+
+def _make_repos(*, premium=None, extra_searches=0, file_doc=None, raise_error=False):
+    async def get_premium(_uid):
+        if raise_error:
+            raise RuntimeError("db down")
+        return premium
+
+    async def get_extra(_uid):
+        if raise_error:
+            raise RuntimeError("db down")
+        return extra_searches
+
+    async def get_setting(_key, default=None):
+        return default
+
+    async def get_file(_fp):
+        return file_doc
+
+    return SimpleNamespace(
+        get_premium=get_premium,
+        get_extra_searches=get_extra,
+        get_setting=get_setting,
+        get_file_by_fingerprint=get_file,
+        increment_file_access=AsyncMock(),
+    )
+
+
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
+
+
+class TestStreamOnlineIntegration(unittest.TestCase):
+    def test_channel_id_mime_and_size_helpers(self) -> None:
+        self.assertEqual(to_internal_channel_id(-1001234567890), 1234567890)
+        self.assertEqual(to_internal_channel_id(-98765), 98765)
+        self.assertEqual(to_internal_channel_id(555), 555)
+        self.assertEqual(guess_mime_type("movie.mkv"), "video/x-matroska")
+        self.assertEqual(guess_mime_type("clip.mp4"), "video/mp4")
+        self.assertEqual(format_file_size(0), "Unknown")
+        self.assertEqual(format_file_size(512), "512 B")
+        self.assertEqual(format_file_size(1024 * 1024), "1.0 MB")
+        self.assertEqual(format_file_size(4 * 1024 * 1024 * 1024), "4.0 GB")
+
+    def test_signed_token_roundtrip_tamper_and_expiry(self) -> None:
+        now = 1_700_000_000
+        token = build_signed_stream_token(
+            channel_id=-1001234567890,
+            message_id=77,
+            file_name="Test.1080p.mp4",
+            file_size=2_500_000_000,
+            mime_type="video/mp4",
+            user_id=999,
+            secret=TEST_SECRET,
+            ttl_seconds=3600,
+            now=now,
+        )
+        claims = verify_signed_stream_token(token, secret=TEST_SECRET, now=now + 60)
+        self.assertIsNotNone(claims)
+        assert claims is not None
+        self.assertEqual(claims["cid"], 1234567890)
+        self.assertEqual(claims["mid"], 77)
+        self.assertEqual(claims["fs"], 2_500_000_000)
+        self.assertEqual(claims["uid"], 999)
+
+        # Wrong secret rejected
+        self.assertIsNone(verify_signed_stream_token(token, secret="wrong-secret-key-00000", now=now + 10))
+        # Tampered payload rejected
+        payload_b64, sig_hex = token.split(".", 1)
+        tampered = f"{payload_b64}A.{sig_hex}"
+        self.assertIsNone(verify_signed_stream_token(tampered, secret=TEST_SECRET, now=now + 10))
+        # Expired rejected
+        self.assertIsNone(verify_signed_stream_token(token, secret=TEST_SECRET, now=now + 4000))
+
+    def test_build_watch_url_requires_base_and_secret(self) -> None:
+        doc = _make_doc()
+        url = build_watch_url(_make_settings(), doc=doc, user_id=500)
+        self.assertTrue(url.startswith("https://stream.example.com/watch/"))
+        token = url.split("/watch/", 1)[1]
+        self.assertIsNotNone(verify_signed_stream_token(token, secret=TEST_SECRET))
+
+        self.assertEqual(build_watch_url(_make_settings(stream_base_url=""), doc=doc, user_id=500), "")
+        self.assertEqual(build_watch_url(_make_settings(stream_secret=""), doc=doc, user_id=500), "")
+        self.assertEqual(build_watch_url(_make_settings(stream_base_url="ftp://bad.host"), doc=doc, user_id=500), "")
+
+    def test_stream_eligibility_matrix(self) -> None:
+        settings = _make_settings()
+
+        # Free user -> denied
+        self.assertFalse(asyncio.run(is_stream_eligible(_make_repos(), settings, 500)))
+        # Active Premium plan -> allowed
+        self.assertTrue(asyncio.run(is_stream_eligible(_make_repos(premium={"plan_id": "monthly"}), settings, 500)))
+        # Search Top-Up wallet > 0 -> allowed
+        self.assertTrue(asyncio.run(is_stream_eligible(_make_repos(extra_searches=5), settings, 500)))
+        # Owner & Admin -> allowed
+        self.assertTrue(asyncio.run(is_stream_eligible(_make_repos(), settings, 100)))
+        self.assertTrue(asyncio.run(is_stream_eligible(_make_repos(), settings, 101)))
+        self.assertTrue(asyncio.run(is_stream_eligible(_make_repos(), settings, 500, is_admin=True)))
+        # DB error -> fails closed
+        self.assertFalse(asyncio.run(is_stream_eligible(_make_repos(raise_error=True), settings, 500)))
+
+    def test_file_delivery_keyboard_stream_variants(self) -> None:
+        paid_kb = file_delivery_keyboard(
+            movie_group="https://t.me/g",
+            update_channel="https://t.me/u",
+            stream_url="https://stream.example.com/watch/tok.sig",
+        )
+        self.assertEqual(paid_kb.inline_keyboard[0][0].text, "📺 Stream Online")
+        self.assertEqual(paid_kb.inline_keyboard[0][0].url, "https://stream.example.com/watch/tok.sig")
+        self.assertEqual(paid_kb.inline_keyboard[1][0].callback_data, "info:creator")
+
+        free_kb = file_delivery_keyboard(
+            movie_group="https://t.me/g",
+            update_channel="https://t.me/u",
+            stream_callback="stream:fp_123",
+        )
+        self.assertEqual(free_kb.inline_keyboard[0][0].text, "📺 Stream Online")
+        self.assertEqual(free_kb.inline_keyboard[0][0].callback_data, "stream:fp_123")
+        self.assertIsNone(getattr(free_kb.inline_keyboard[0][0], "url", None))
+
+    def test_send_file_to_pm_attaches_stream_button_by_tier(self) -> None:
+        settings = _make_settings()
+        doc = _make_doc()
+
+        # Paid (Top-Up) gets direct URL
+        bot_paid = SimpleNamespace(copy_message=AsyncMock(return_value=SimpleNamespace(message_id=1)))
+        res = asyncio.run(
+            send_file_to_pm(
+                bot_paid,
+                user_id=500,
+                doc=doc,
+                settings=settings,
+                repos=_make_repos(extra_searches=3),
+            )
+        )
+        self.assertTrue(res["ok"])
+        kb_paid = bot_paid.copy_message.call_args.kwargs["reply_markup"]
+        self.assertEqual(kb_paid.inline_keyboard[0][0].text, "📺 Stream Online")
+        self.assertTrue(kb_paid.inline_keyboard[0][0].url.startswith("https://stream.example.com/watch/"))
+
+        # Free user gets gating callback (no stream URL leaked)
+        bot_free = SimpleNamespace(copy_message=AsyncMock(return_value=SimpleNamespace(message_id=2)))
+        res_free = asyncio.run(
+            send_file_to_pm(
+                bot_free,
+                user_id=500,
+                doc=doc,
+                settings=settings,
+                repos=_make_repos(premium=None, extra_searches=0),
+            )
+        )
+        self.assertTrue(res_free["ok"])
+        kb_free = bot_free.copy_message.call_args.kwargs["reply_markup"]
+        self.assertEqual(kb_free.inline_keyboard[0][0].text, "📺 Stream Online")
+        self.assertIsNone(getattr(kb_free.inline_keyboard[0][0], "url", None))
+        self.assertEqual(kb_free.inline_keyboard[0][0].callback_data, "stream:fp_abc123def456")
+
+    def test_stream_callback_blocks_free_and_allows_upgraded_user(self) -> None:
+        settings = _make_settings()
+        doc = _make_doc()
+
+        # Free user receives Premium + Top-Up buttons
+        cb_free = SimpleNamespace(
+            from_user=SimpleNamespace(id=777),
+            data="stream:fp_abc123def456",
+            answer=AsyncMock(),
+            message=SimpleNamespace(answer=AsyncMock()),
+        )
+        asyncio.run(cb_stream_online(cb_free, _make_repos(file_doc=doc), settings))
+        cb_free.message.answer.assert_awaited_once()
+        sent_text = cb_free.message.answer.call_args.args[0]
+        sent_kb = cb_free.message.answer.call_args.kwargs["reply_markup"]
+        self.assertIn("Stream Online", sent_text)
+        cbs = [btn.callback_data for row in sent_kb.inline_keyboard for btn in row]
+        self.assertIn("menu:premium", cbs)
+        self.assertIn("menu:topup", cbs)
+
+        # Upgraded Premium user receives direct player URL
+        cb_prem = SimpleNamespace(
+            from_user=SimpleNamespace(id=777),
+            data="stream:fp_abc123def456",
+            answer=AsyncMock(),
+            message=SimpleNamespace(answer=AsyncMock()),
+        )
+        asyncio.run(
+            cb_stream_online(
+                cb_prem,
+                _make_repos(premium={"plan_id": "starter"}, file_doc=doc),
+                settings,
+            )
+        )
+        cb_prem.message.answer.assert_awaited_once()
+        prem_kb = cb_prem.message.answer.call_args.kwargs["reply_markup"]
+        self.assertEqual(prem_kb.inline_keyboard[0][0].text, "📺 Open Stream Player")
+        self.assertTrue(prem_kb.inline_keyboard[0][0].url.startswith("https://stream.example.com/watch/"))
+
+    def test_go_stream_server_files_preserve_engine_without_password_gate(self) -> None:
+        stream_dir = ROOT / "stream_server"
+        main_go = (stream_dir / "main.go").read_text(encoding="utf-8")
+        index_html = (stream_dir / "index.html").read_text(encoding="utf-8")
+        dockerfile = (stream_dir / "Dockerfile").read_text(encoding="utf-8")
+        go_mod = (stream_dir / "go.mod").read_text(encoding="utf-8")
+
+        # Preserves exact Go MTProto engine features
+        self.assertIn("go 1.24", go_mod)
+        self.assertIn("github.com/gotd/td", go_mod)
+        self.assertIn("FROM scratch", dockerfile)
+        self.assertIn("TgFileReader", main_go)
+        self.assertIn("calculateBlockSize", main_go)
+        self.assertIn("StatusPartialContent", main_go)
+        self.assertIn("UploadGetFile", main_go)
+        self.assertIn("hmac.Equal", main_go)
+        self.assertIn("formatSize", main_go)
+
+        # No password prompt or manual Access ID approval gate
+        for forbidden in ("renderPasswordPrompt", "renderPendingApproval", "getOrCreateApproval", "PasswordHash"):
+            self.assertNotIn(forbidden, main_go)
+        self.assertNotIn("password chahiye", index_html.lower())
+
+        # Preserves rich player features & exact 4GB note
+        for feature in ("Works up to 4GB files", "openInApp('playit')", "openInApp('vlc')", "btnSubtitle", "btnPiP", "btnScreenshot", "vpnNote", "/heartbeat/", "/livecount/"):
+            self.assertIn(feature, index_html)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

@@ -1,0 +1,228 @@
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
+"""Signed stream-link generation and paid-access checks for the Go MTProto stream server."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import logging
+import mimetypes
+import time
+from typing import Any
+
+from config import Settings
+
+logger = logging.getLogger(__name__)
+
+_VIDEO_MIME_BY_EXT: dict[str, str] = {
+    ".mp4": "video/mp4",
+    ".m4v": "video/mp4",
+    ".mkv": "video/x-matroska",
+    ".webm": "video/webm",
+    ".mov": "video/quicktime",
+    ".avi": "video/x-msvideo",
+    ".ts": "video/mp2t",
+}
+
+
+def to_internal_channel_id(channel_id: int) -> int:
+    """Convert a Bot API channel ID (-1001234567890) into an MTProto channel ID (1234567890)."""
+    cid = int(channel_id)
+    if cid < -1_000_000_000_000:
+        return -(cid + 1_000_000_000_000)
+    if cid < 0:
+        return -cid
+    return cid
+
+
+def guess_mime_type(file_name: str, media_type: str = "") -> str:
+    """Return a browser-friendly MIME type for streaming video/document files."""
+    name = (file_name or "").strip().lower()
+    for ext, mime in _VIDEO_MIME_BY_EXT.items():
+        if name.endswith(ext):
+            return mime
+    guessed, _ = mimetypes.guess_type(name)
+    if guessed:
+        return guessed
+    if (media_type or "").lower() == "video":
+        return "video/mp4"
+    return "video/mp4"
+
+
+def format_file_size(num_bytes: int) -> str:
+    """Format byte size using the same base-1024 single-decimal units as the Go stream server."""
+    size = int(num_bytes or 0)
+    if size <= 0:
+        return "Unknown"
+    unit = 1024
+    if size < unit:
+        return f"{size} B"
+    div = float(unit)
+    exp = 0
+    n = size // unit
+    while n >= unit and exp < 5:
+        div *= unit
+        n //= unit
+        exp += 1
+    suffix = "KMGTPE"[exp]
+    return f"{size / div:.1f} {suffix}B"
+
+
+# --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
+
+
+async def is_stream_eligible(
+    repos: Any,
+    settings: Settings,
+    user_id: int,
+    *,
+    is_admin: bool = False,
+) -> bool:
+    """Allow Stream Online strictly for Owner/Admin, active Premium Plan, or Top-Up wallet > 0."""
+    uid = int(user_id)
+    if is_admin:
+        return True
+    try:
+        owner_id = int(getattr(settings, "owner_id", 0) or 0)
+        if owner_id > 0 and uid == owner_id:
+            return True
+        all_admins = getattr(settings, "all_admin_ids", ()) or ()
+        if uid in {int(aid) for aid in all_admins}:
+            return True
+    except (TypeError, ValueError):
+        pass
+
+    try:
+        prem = await repos.get_premium(uid)
+        if prem:
+            return True
+    except Exception as exc:
+        logger.debug("Stream eligibility premium check failed for user=%s: %s", uid, type(exc).__name__)
+
+    try:
+        extra = int(await repos.get_extra_searches(uid) or 0)
+        if extra > 0:
+            return True
+    except Exception as exc:
+        logger.debug("Stream eligibility top-up check failed for user=%s: %s", uid, type(exc).__name__)
+
+    return False
+
+
+def build_signed_stream_token(
+    *,
+    channel_id: int,
+    message_id: int,
+    file_name: str,
+    file_size: int,
+    mime_type: str,
+    user_id: int,
+    secret: str,
+    ttl_seconds: int = 86400,
+    now: int | None = None,
+) -> str:
+    """Build a URL-safe HMAC-SHA256 token compatible with stream_server/main.go."""
+    if not secret:
+        raise ValueError("STREAM_SECRET is required to sign stream links.")
+    issued_at = int(time.time() if now is None else now)
+    ttl = max(60, int(ttl_seconds or 86400))
+    payload = {
+        "cid": to_internal_channel_id(channel_id),
+        "mid": int(message_id),
+        "fn": (file_name or "video.mp4").strip() or "video.mp4",
+        "fs": max(0, int(file_size or 0)),
+        "mt": (mime_type or "video/mp4").strip() or "video/mp4",
+        "uid": int(user_id),
+        "exp": issued_at + ttl,
+    }
+    raw = json.dumps(payload, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+    payload_b64 = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+    sig_hex = hmac.new(
+        secret.encode("utf-8"),
+        payload_b64.encode("ascii"),
+        hashlib.sha256,
+    ).hexdigest()
+    return f"{payload_b64}.{sig_hex}"
+
+
+def verify_signed_stream_token(
+    token: str,
+    *,
+    secret: str,
+    now: int | None = None,
+) -> dict[str, Any] | None:
+    """Verify an HMAC-SHA256 stream token in constant time and check expiry."""
+    if not token or not secret or "." not in token:
+        return None
+    payload_b64, sig_hex = token.split(".", 1)
+    if not payload_b64 or not sig_hex:
+        return None
+    expected = hmac.new(
+        secret.encode("utf-8"),
+        payload_b64.encode("ascii"),
+        hashlib.sha256,
+    ).hexdigest()
+    if not hmac.compare_digest(sig_hex.lower(), expected.lower()):
+        return None
+    padding = "=" * (-len(payload_b64) % 4)
+    try:
+        claims = json.loads(base64.urlsafe_b64decode((payload_b64 + padding).encode("ascii")).decode("utf-8"))
+    except Exception:
+        return None
+    if not isinstance(claims, dict):
+        return None
+    try:
+        cid = int(claims.get("cid", 0))
+        mid = int(claims.get("mid", 0))
+        exp = int(claims.get("exp", 0))
+    except (TypeError, ValueError):
+        return None
+    current = int(time.time() if now is None else now)
+    if cid <= 0 or mid <= 0 or exp <= current:
+        return None
+    return claims
+
+
+def build_watch_url(settings: Settings, *, doc: dict[str, Any], user_id: int) -> str:
+    """Return a signed /watch/<token> URL when STREAM_BASE_URL and STREAM_SECRET are configured."""
+    base = str(getattr(settings, "stream_base_url", "") or "").strip().rstrip("/")
+    secret = str(getattr(settings, "stream_secret", "") or "").strip()
+    if not base or not secret:
+        return ""
+    if not base.startswith(("http://", "https://")):
+        return ""
+    try:
+        channel_id = int(doc["channel_id"])
+        message_id = int(doc["message_id"])
+    except (KeyError, TypeError, ValueError):
+        return ""
+    if channel_id == 0 or message_id <= 0:
+        return ""
+    file_name = str(doc.get("file_name") or doc.get("title") or "video.mp4")
+    file_size = int(doc.get("file_size") or 0)
+    mime_type = str(doc.get("mime_type") or guess_mime_type(file_name, str(doc.get("media_type") or "")))
+    ttl = int(getattr(settings, "stream_link_ttl_seconds", 86400) or 86400)
+    token = build_signed_stream_token(
+        channel_id=channel_id,
+        message_id=message_id,
+        file_name=file_name,
+        file_size=file_size,
+        mime_type=mime_type,
+        user_id=user_id,
+        secret=secret,
+        ttl_seconds=ttl,
+    )
+    return f"{base}/watch/{token}"
+
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

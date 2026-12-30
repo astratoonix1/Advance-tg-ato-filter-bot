@@ -20,6 +20,8 @@ from core.remote_guard import resolve_operator_identity
 from database.repositories import DatabaseRepositories
 from keyboards.user_kb import file_delivery_keyboard
 from services.auto_delete import append_auto_delete_notice, schedule_message_deletion
+from services.stream_links import build_watch_url, is_stream_eligible
+from utils.pagination import build_callback_data
 from utils.security import escape_html
 
 logger = logging.getLogger(__name__)
@@ -58,14 +60,24 @@ async def send_file_to_pm(
     """
     profile = await repos.get_setting("bot_profile", {}) or {}
     ident = resolve_operator_identity(settings, profile)
+    target_uid = int(user_id)
+    stream_url = ""
+    stream_callback = ""
+    fp = str(doc.get("fingerprint") or "")[:24]
+    if await is_stream_eligible(repos, settings, target_uid):
+        stream_url = build_watch_url(settings, doc=doc, user_id=target_uid)
+    if not stream_url and fp:
+        stream_callback = build_callback_data("stream", fp)
+
     delivery_kb = file_delivery_keyboard(
         movie_group=ident["movie_group"],
         update_channel=ident["update_channel"],
+        stream_url=stream_url,
+        stream_callback=stream_callback,
     )
     caption = build_file_caption(doc, auto_delete_minutes=settings.auto_delete_minutes)
 
     sent_msg: Any = None
-    target_uid = int(user_id)
     try:
         sent_msg = await bot.copy_message(
             chat_id=target_uid,

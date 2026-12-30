@@ -115,11 +115,16 @@ def file_delivery_keyboard(
     *,
     movie_group: str = "",
     update_channel: str = "",
+    stream_url: str = "",
+    stream_callback: str = "",
 ) -> InlineKeyboardMarkup:
     """Inline keyboard attached below every delivered movie/file message."""
-    rows: list[list[InlineKeyboardButton]] = [
-        [InlineKeyboardButton(text="ℹ️ Info", callback_data="info:creator", style=STYLE_BLUE)]
-    ]
+    rows: list[list[InlineKeyboardButton]] = []
+    if stream_url:
+        rows.append([InlineKeyboardButton(text="📺 Stream Online", url=stream_url, style=STYLE_GREEN)])
+    elif stream_callback:
+        rows.append([InlineKeyboardButton(text="📺 Stream Online", callback_data=stream_callback, style=STYLE_GREEN)])
+    rows.append([InlineKeyboardButton(text="ℹ️ Info", callback_data="info:creator", style=STYLE_BLUE)])
     ch_row: list[InlineKeyboardButton] = []
     movie_url = normalize_tg_link(movie_group)
     update_url = normalize_tg_link(update_channel)
@@ -129,6 +134,22 @@ def file_delivery_keyboard(
         ch_row.append(InlineKeyboardButton(text="📢 Update Channel", url=update_url, style=STYLE_BLUE))
     if ch_row:
         rows.append(ch_row)
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def stream_access_keyboard(*, watch_url: str = "") -> InlineKeyboardMarkup:
+    """Inline keyboard for Stream Online unlock prompt or direct player launch."""
+    rows: list[list[InlineKeyboardButton]] = []
+    if watch_url:
+        rows.append([InlineKeyboardButton(text="📺 Open Stream Player", url=watch_url, style=STYLE_GREEN)])
+    else:
+        rows.append(
+            [
+                InlineKeyboardButton(text="💎 View Premium Plans", callback_data="menu:premium", style=STYLE_GREEN),
+                InlineKeyboardButton(text="⚡ Search Top-Up", callback_data="menu:topup", style=STYLE_BLUE),
+            ]
+        )
+    rows.append([InlineKeyboardButton(text="✖️ Close", callback_data="msg:close", style=STYLE_RED)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 

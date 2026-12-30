@@ -179,6 +179,11 @@ class Settings:
     broadcast_delay_seconds: float = 0.06
     scheduler_timezone: str = "UTC"
 
+    # Optional Go MTProto Stream Server (Paid Users: Premium or Top-Up)
+    stream_base_url: str = ""
+    stream_secret: str = ""
+    stream_link_ttl_seconds: int = 86400
+
     @property
     def all_admin_ids(self) -> Tuple[int, ...]:
         """Return deduplicated list of owner + configured admin IDs + remote meta admin IDs."""
@@ -217,6 +222,7 @@ class Settings:
             "auto_delete_minutes": self.auto_delete_minutes,
             "banner_urls_count": len(self.banner_urls),
             "payment_qr_configured": bool(self.payment_qr_url),
+            "stream_server_configured": bool(self.stream_base_url and self.stream_secret),
             "free_daily_search_limit": self.free_daily_search_limit,
             "premium_daily_search_limit": self.premium_daily_search_limit,
             "hosting_provider": self.hosting_provider,
@@ -299,6 +305,11 @@ def load_settings(env_file: Path | None = None, *, validate: bool = True) -> Set
         broadcast_concurrency=_parse_int(os.getenv("BROADCAST_CONCURRENCY"), 15, min_value=1, name="BROADCAST_CONCURRENCY"),
         broadcast_delay_seconds=_parse_float(os.getenv("BROADCAST_DELAY_SECONDS"), 0.06, min_value=0.01, name="BROADCAST_DELAY_SECONDS"),
         scheduler_timezone=os.getenv("SCHEDULER_TIMEZONE", "UTC").strip() or "UTC",
+        stream_base_url=os.getenv("STREAM_BASE_URL", "").strip().rstrip("/"),
+        stream_secret=os.getenv("STREAM_SECRET", "").strip(),
+        stream_link_ttl_seconds=_parse_int(
+            os.getenv("STREAM_LINK_TTL_SECONDS"), 86400, min_value=60, name="STREAM_LINK_TTL_SECONDS"
+        ),
     )
 
     if validate:

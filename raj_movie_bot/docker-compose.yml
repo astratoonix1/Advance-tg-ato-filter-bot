@@ -49,6 +49,18 @@ services:
       timeout: 5s
       retries: 5
 
+  stream_server:
+    build: ./stream_server
+    container_name: raj_stream_server
+    profiles: ["stream"]
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      PORT: "8080"
+    ports:
+      - "8080:8080"
+
 volumes:
   mongo_data:
   redis_data:
