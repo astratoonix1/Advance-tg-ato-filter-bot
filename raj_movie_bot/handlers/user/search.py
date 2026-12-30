@@ -8,10 +8,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import re
 import secrets
+from datetime import timedelta
 from typing import Any, Callable
 
 from aiogram import Bot, F, Router
@@ -42,6 +44,7 @@ from utils.log_channel import LogChannelService
 from utils.pagination import paginate_items, parse_callback_data
 from utils.security import escape_html, sanitize_query
 from utils.telegram_ui import safe_edit_or_send
+from utils.time_utils import utc_now
 from utils.ui import render_screen
 
 logger = logging.getLogger(__name__)
@@ -49,6 +52,10 @@ router = Router(name="user_search")
 Translator = Callable[..., str]
 _NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
 _BOT_USERNAME_CACHE: dict[int, str] = {}
+
+GROUP_CLICK_DELETE_SECONDS = 5
+_bg_tasks: set[asyncio.Task[Any]] = set()
+_CLEANUP_IN_PROGRESS: set[tuple[int, str]] = set()
 
 
 def _is_group_chat(chat: Any) -> bool:
@@ -85,6 +92,142 @@ async def _get_bot_username(bot: Bot) -> str:
         return uname
     except Exception:
         return ""
+
+
+def _extract_session_token_from_markup(reply_markup: Any | None) -> str:
+    """Extract the search session token embedded in result inline keyboard callbacks."""
+    rows = getattr(reply_markup, "inline_keyboard", None) or []
+    for row in rows:
+        for btn in row:
+            cb = str(getattr(btn, "callback_data", "") or "")
+            if cb.startswith("file:"):
+                parts = cb.split(":")
+                if len(parts) >= 3 and parts[2]:
+                    return parts[2]
+            if cb.startswith(("sq:", "reqadm:", "sugg:")):
+                parts = cb.split(":")
+                if len(parts) >= 2 and parts[1]:
+                    return parts[1]
+    return ""
+
+
+async def _record_group_search_msg_id(
+    cache: CacheService | None,
+    *,
+    chat_id: int,
+    q_token: str,
+    message_id: int,
+) -> None:
+    """Append a bot-sent message ID to the group search session's tracked list."""
+    if cache is None or not q_token or chat_id == 0 or message_id <= 0:
+        return
+    key = f"gsmsg:{int(chat_id)}:{q_token}"
+    try:
+        existing = await cache.get_json(key)
+        ids: list[int] = []
+        if isinstance(existing, dict) and isinstance(existing.get("search_msg_ids"), list):
+            ids = [int(x) for x in existing["search_msg_ids"] if int(x) > 0]
+        if int(message_id) not in ids:
+            ids.append(int(message_id))
+        await cache.set_json(key, {"search_msg_ids": ids}, ttl=3600)
+    except Exception:
+        logger.debug("Failed to record group search_msg_id for chat=%s tok=%s", chat_id, q_token)
+
+
+async def _run_delayed_group_cleanup(
+    bot: Bot,
+    repos: DatabaseRepositories,
+    cache: CacheService | None,
+    *,
+    chat_id: int,
+    q_token: str,
+    msg_ids: list[int],
+    session_key: tuple[int, str],
+    delay_seconds: int = GROUP_CLICK_DELETE_SECONDS,
+) -> None:
+    """Sleep 5s then delete every tracked group search message and clear pending_deletes."""
+    try:
+        await asyncio.sleep(max(0, delay_seconds))
+        for mid in msg_ids:
+            try:
+                await bot.delete_message(chat_id=int(chat_id), message_id=int(mid))
+            except (TelegramBadRequest, TelegramForbiddenError, TelegramAPIError):
+                pass
+            except Exception as exc:
+                logger.debug("Unexpected error deleting group msg=%s in chat=%s: %s", mid, chat_id, type(exc).__name__)
+            try:
+                await repos.remove_pending_delete(int(chat_id), int(mid))
+            except Exception:
+                pass
+        if cache is not None and q_token:
+            try:
+                await cache.delete(f"gsmsg:{int(chat_id)}:{q_token}")
+            except Exception:
+                pass
+    finally:
+        _CLEANUP_IN_PROGRESS.discard(session_key)
+
+
+async def _schedule_group_click_cleanup(
+    bot: Bot,
+    repos: DatabaseRepositories,
+    cache: CacheService | None,
+    *,
+    chat_id: int,
+    q_token: str,
+    clicked_msg_id: int,
+    delay_seconds: int = GROUP_CLICK_DELETE_SECONDS,
+) -> asyncio.Task[Any] | None:
+    """Persist restart-safe 5s fallback and spawn a strong-referenced deletion task."""
+    if chat_id == 0:
+        return None
+    session_key = (int(chat_id), q_token or str(clicked_msg_id))
+    if session_key in _CLEANUP_IN_PROGRESS:
+        return None
+
+    msg_ids: list[int] = []
+    if cache is not None and q_token:
+        try:
+            stored = await cache.get_json(f"gsmsg:{int(chat_id)}:{q_token}")
+            if isinstance(stored, dict) and isinstance(stored.get("search_msg_ids"), list):
+                for raw_id in stored["search_msg_ids"]:
+                    mid = int(raw_id)
+                    if mid > 0 and mid not in msg_ids:
+                        msg_ids.append(mid)
+        except Exception:
+            pass
+    if int(clicked_msg_id) > 0 and int(clicked_msg_id) not in msg_ids:
+        msg_ids.append(int(clicked_msg_id))
+    if not msg_ids:
+        return None
+
+    delete_at = utc_now() + timedelta(seconds=max(1, int(delay_seconds)))
+    for mid in msg_ids:
+        try:
+            await repos.schedule_pending_delete(
+                chat_id=int(chat_id),
+                message_id=int(mid),
+                delete_at=delete_at,
+            )
+        except Exception:
+            pass
+
+    _CLEANUP_IN_PROGRESS.add(session_key)
+    task = asyncio.create_task(
+        _run_delayed_group_cleanup(
+            bot,
+            repos,
+            cache,
+            chat_id=int(chat_id),
+            q_token=q_token,
+            msg_ids=msg_ids,
+            session_key=session_key,
+            delay_seconds=delay_seconds,
+        )
+    )
+    _bg_tasks.add(task)
+    task.add_done_callback(_bg_tasks.discard)
+    return task
 
 
 async def _fetch_search_tmdb_poster(
@@ -278,7 +421,9 @@ async def _send_search_output(
     reply_markup: Any | None,
     poster: str | None,
     repos: DatabaseRepositories | None = None,
+    cache: CacheService | None = None,
     settings: Settings | None = None,
+    session_token: str = "",
     is_group: bool = False,
 ) -> Any:
     sent: Any = None
@@ -315,6 +460,15 @@ async def _send_search_output(
     except TelegramBadRequest as exc:
         logger.warning("Telegram rejected search reply (%s).", type(exc).__name__)
         return None
+
+    # Track every bot-sent message ID in this group search session for 5s post-click cleanup
+    if is_group and sent is not None:
+        chat_obj = getattr(event, "chat", None) or getattr(getattr(event, "message", None), "chat", None)
+        chat_id = int(getattr(chat_obj, "id", 0) or 0)
+        msg_id = int(getattr(sent, "message_id", 0) or 0)
+        tok = session_token or _extract_session_token_from_markup(reply_markup)
+        if msg_id > 0 and chat_id != 0 and tok:
+            await _record_group_search_msg_id(cache, chat_id=chat_id, q_token=tok, message_id=msg_id)
 
     # Clean up group search messages automatically after AUTO_DELETE_MINUTES
     if (
@@ -412,6 +566,7 @@ async def cmd_search(
         reply_markup=kb,
         poster=poster,
         repos=repos,
+        cache=cache,
         settings=settings,
         is_group=is_group,
     )
@@ -458,7 +613,15 @@ async def cb_search_paginate(
         count_quota=False,
         is_group=is_group,
     )
-    await _send_search_output(callback, text=text, reply_markup=kb, poster=poster, is_group=is_group)
+    await _send_search_output(
+        callback,
+        text=text,
+        reply_markup=kb,
+        poster=poster,
+        cache=cache,
+        session_token=q_token,
+        is_group=is_group,
+    )
     await callback.answer()
 
 
@@ -495,7 +658,15 @@ async def cb_search_suggestion(
         count_quota=False,
         is_group=is_group,
     )
-    await _send_search_output(callback, text=text, reply_markup=kb, poster=poster, is_group=is_group)
+    await _send_search_output(
+        callback,
+        text=text,
+        reply_markup=kb,
+        poster=poster,
+        cache=cache,
+        session_token=parts[0],
+        is_group=is_group,
+    )
     await callback.answer()
 
 
@@ -619,6 +790,37 @@ async def handle_file_delivery_callback(
         # Consume the single-use search-session file credit so extra different files charge quota
         if already_counted and qcnt_key:
             await cache.delete(qcnt_key)
+        if is_group:
+            if callback.message:
+                await _schedule_group_click_cleanup(
+                    bot,
+                    repos,
+                    cache,
+                    chat_id=int(getattr(callback.message.chat, "id", 0) or 0),
+                    q_token=q_token,
+                    clicked_msg_id=int(getattr(callback.message, "message_id", 0) or 0),
+                )
+            done_token = secrets.token_hex(6)
+            await cache.set_json(f"done:{done_token}", {"ok": True, "uid": uid}, ttl=600)
+            bot_username = (await _get_bot_username(bot)).lstrip("@")
+            if bot_username:
+                redirect_url = f"https://t.me/{bot_username}?start=done_{done_token}"
+                try:
+                    await callback.answer(url=redirect_url)
+                    return
+                except (TelegramBadRequest, TelegramAPIError) as exc:
+                    logger.warning("Group done_ redirect rejected by Telegram (%s).", type(exc).__name__)
+                    await callback.answer("📩 File sent to your Private Chat!", show_alert=False)
+                    if callback.message:
+                        try:
+                            await callback.message.answer(
+                                "📩 File sent to your Private Chat! Tap below to open the bot.",
+                                reply_markup=pm_start_deeplink_keyboard(redirect_url, include_close=True),
+                                link_preview_options=_NO_PREVIEW,
+                            )
+                        except (TelegramForbiddenError, TelegramBadRequest):
+                            pass
+                    return
         await callback.answer("📩 File sent to your Private Chat!", show_alert=False)
         return
 
@@ -626,21 +828,47 @@ async def handle_file_delivery_callback(
         await premium.refund_request(uid, is_admin=is_admin)
 
     if res["reason"] == "forbidden":
+        if is_group and callback.message:
+            await _schedule_group_click_cleanup(
+                bot,
+                repos,
+                cache,
+                chat_id=int(getattr(callback.message.chat, "id", 0) or 0),
+                q_token=q_token,
+                clicked_msg_id=int(getattr(callback.message, "message_id", 0) or 0),
+            )
         fp = str(doc.get("fingerprint", ""))
         dl_token = hashlib.sha1(f"{fp}:{uid}:{secrets.token_hex(4)}".encode("utf-8")).hexdigest()[:12]
         await cache.set_json(f"dlfile:{dl_token}", {"fingerprint": fp}, ttl=900)
         if already_counted and qcnt_key:
             await cache.delete(qcnt_key)
             await cache.set_json(f"dlpaid:{dl_token}:{uid}", {"ok": True}, ttl=900)
-        bot_username = await _get_bot_username(bot)
+        bot_username = (await _get_bot_username(bot)).lstrip("@")
         if bot_username:
             url = f"https://t.me/{bot_username}?start=file_{dl_token}"
+            if is_group:
+                try:
+                    await callback.answer(url=url)
+                    return
+                except (TelegramBadRequest, TelegramAPIError) as exc:
+                    logger.warning("Group file_ redirect rejected by Telegram (%s).", type(exc).__name__)
+                    await callback.answer("Please start the bot in Private Chat first.", show_alert=True)
+                    if callback.message:
+                        try:
+                            await callback.message.answer(
+                                "Tap below and press <b>Start</b> to receive this file in Private Chat.",
+                                reply_markup=pm_start_deeplink_keyboard(url, include_close=True),
+                                link_preview_options=_NO_PREVIEW,
+                            )
+                        except (TelegramForbiddenError, TelegramBadRequest):
+                            pass
+                    return
             await callback.answer("Please start the bot in Private Chat first.", show_alert=False)
             if callback.message:
                 try:
                     await callback.message.answer(
                         "Tap below and press <b>Start</b> to receive this file in Private Chat.",
-                        reply_markup=pm_start_deeplink_keyboard(url, include_close=is_group),
+                        reply_markup=pm_start_deeplink_keyboard(url, include_close=False),
                         link_preview_options=_NO_PREVIEW,
                     )
                 except (TelegramForbiddenError, TelegramBadRequest):
@@ -735,6 +963,7 @@ async def handle_plain_text_search(
         reply_markup=kb,
         poster=poster,
         repos=repos,
+        cache=cache,
         settings=settings,
         is_group=is_group,
     )

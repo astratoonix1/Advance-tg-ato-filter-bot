@@ -215,6 +215,15 @@ async def cmd_start(
     uid = message.from_user.id if message.from_user else 0
     if len(parts) == 2:
         payload = parts[1].strip()
+        if payload.startswith("done_"):
+            done_token = payload[5:].strip()
+            if cache and done_token:
+                await cache.delete(f"done:{done_token}")
+            await message.answer(
+                "✅ Your file has been sent above.",
+                link_preview_options=_NO_PREVIEW,
+            )
+            return
         if payload.startswith("mv_"):
             mv_token = payload[3:].strip()
             allowed, tier_info = await premium.consume_request(

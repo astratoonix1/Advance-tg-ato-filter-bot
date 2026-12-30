@@ -486,11 +486,12 @@ class TestFeaturesV5(unittest.TestCase):
             await handle_plain_text_search(bot_msg, bot, repos, cache, premium, settings, None, _fake_t)
             bot_msg.answer.assert_not_awaited()
 
-            # Group direct file click where user hasn't started bot in PM -> refunds quota + sends deep-link URL
-            cb_msg = MagicMock(chat=types.SimpleNamespace(type="supergroup", id=-100555))
+            # Group direct file click where user hasn't started bot in PM -> refunds quota + auto-jumps via callback.answer(url=...)
+            cb_msg = MagicMock(chat=types.SimpleNamespace(type="supergroup", id=-100555), message_id=400)
             cb_msg.answer = AsyncMock()
             cb = MagicMock(from_user=types.SimpleNamespace(id=101), message=cb_msg)
             cb.answer = AsyncMock()
+            bot.delete_message = AsyncMock()
 
             await handle_file_delivery_callback(
                 cb,
@@ -506,13 +507,19 @@ class TestFeaturesV5(unittest.TestCase):
             )
             # Refunded because PM forbidden
             self.assertEqual(await repos.get_daily_usage(101), 0)
-            # Group never received the video/document; only deep-link prompt
-            self.assertTrue(cb_msg.answer.await_count == 1)
-            sent_text = cb_msg.answer.call_args.args[0]
-            sent_kb = cb_msg.answer.call_args.kwargs["reply_markup"]
-            self.assertIn("Private Chat", sent_text)
-            dl_url = sent_kb.inline_keyboard[0][0].url
+            # Group never received the video/document; auto-jumped via callback.answer(url=...)
+            cb_msg.answer.assert_not_awaited()
+            dl_url = cb.answer.call_args.kwargs["url"]
+            self.assertNotIn("show_alert", cb.answer.call_args.kwargs)
             self.assertTrue(dl_url.startswith("https://t.me/MyMovieBot?start=file_"))
+
+            # Clean up any scheduled background sleep task spawned by this test
+            from handlers.user.search import _CLEANUP_IN_PROGRESS, _bg_tasks
+
+            for task in list(_bg_tasks):
+                task.cancel()
+            _bg_tasks.clear()
+            _CLEANUP_IN_PROGRESS.clear()
 
             # Once user opens bot in PM, file sends strictly to user_id=101 and consumes 1 quota unit
             bot.copy_message = AsyncMock(return_value=types.SimpleNamespace(message_id=900))
@@ -763,6 +770,193 @@ class TestFeaturesV5(unittest.TestCase):
             ok_err, info_err = await broken_prem.consume_request(605, handler="test_fail_closed")
             self.assertFalse(ok_err)
             self.assertTrue(info_err.get("error"))
+
+        asyncio.run(_run())
+
+    def test_group_auto_jump_redirect_and_5s_session_cleanup(self) -> None:
+        from aiogram.exceptions import TelegramBadRequest
+        from handlers.user.search import (
+            GROUP_CLICK_DELETE_SECONDS,
+            _CLEANUP_IN_PROGRESS,
+            _bg_tasks,
+            _record_group_search_msg_id,
+            _schedule_group_click_cleanup,
+        )
+
+        self.assertEqual(GROUP_CLICK_DELETE_SECONDS, 5)
+        sample_file = {
+            "fingerprint": "aabbccddeeff",
+            "title": "Avatar",
+            "file_name": "Avatar.2009.1080p.mkv",
+            "quality": "1080p",
+            "year": 2009,
+            "file_id": "FILE_ID_AVATAR",
+            "channel_id": -1001234,
+            "message_id": 55,
+            "media_type": "video",
+            "languages": ["english"],
+            "file_size": 1200,
+        }
+
+        async def _run() -> None:
+            _bg_tasks.clear()
+            _CLEANUP_IN_PROGRESS.clear()
+            db = _InMemoryDB()
+            repos = _QuotaRepos(db, files=[sample_file])
+            pending_scheduled: list[tuple[int, int]] = []
+            pending_removed: list[tuple[int, int]] = []
+
+            async def _sched(*, chat_id: int, message_id: int, delete_at) -> None:
+                del delete_at
+                pending_scheduled.append((int(chat_id), int(message_id)))
+
+            async def _rem(chat_id: int, message_id: int) -> None:
+                pending_removed.append((int(chat_id), int(message_id)))
+
+            repos.schedule_pending_delete = _sched  # type: ignore[method-assign]
+            repos.remove_pending_delete = _rem  # type: ignore[method-assign]
+
+            cache = _FakeCache()
+            settings = _make_settings()
+            premium = PremiumService(repos, settings)
+            bot = MagicMock()
+            bot.get_me = AsyncMock(return_value=types.SimpleNamespace(username="MyMovieBot"))
+            bot.copy_message = AsyncMock(return_value=types.SimpleNamespace(message_id=950))
+            deleted: list[tuple[int, int]] = []
+
+            async def _del_msg(*, chat_id: int, message_id: int) -> None:
+                if message_id == 202:
+                    raise TelegramBadRequest("message to delete not found")
+                deleted.append((int(chat_id), int(message_id)))
+
+            bot.delete_message = AsyncMock(side_effect=_del_msg)
+
+            # 1. Track multiple group messages belonging to the same search session
+            q_tok = "sess123456"
+            await _record_group_search_msg_id(cache, chat_id=-100777, q_token=q_tok, message_id=201)
+            await _record_group_search_msg_id(cache, chat_id=-100777, q_token=q_tok, message_id=202)
+            await _record_group_search_msg_id(cache, chat_id=-100777, q_token=q_tok, message_id=203)
+
+            # Pre-exhaust user 701 to 2/3 so this click reaches 3/3 right after delivery
+            await premium.consume_request(701)
+            await premium.consume_request(701)
+
+            # Mock sleep so the test completes instantly while asserting sleep(5) was called
+            sleep_calls: list[float] = []
+
+            async def _fake_sleep(secs: float) -> None:
+                sleep_calls.append(secs)
+
+            with patch("handlers.user.search.asyncio.sleep", side_effect=_fake_sleep):
+                cb_msg = MagicMock(chat=types.SimpleNamespace(type="supergroup", id=-100777), message_id=201)
+                cb_msg.answer = AsyncMock()
+                cb = MagicMock(from_user=types.SimpleNamespace(id=701), message=cb_msg)
+                cb.answer = AsyncMock()
+
+                await handle_file_delivery_callback(
+                    cb,
+                    bot=bot,
+                    settings=settings,
+                    repos=repos,
+                    cache=cache,
+                    premium=premium,
+                    doc=sample_file,
+                    t=_fake_t,
+                    q_token=q_tok,
+                    is_admin=False,
+                )
+
+                # Redirected via callback.answer(url="https://t.me/MyMovieBot?start=done_<token>") without show_alert
+                redirect_url = cb.answer.call_args.kwargs["url"]
+                self.assertNotIn("show_alert", cb.answer.call_args.kwargs)
+                self.assertTrue(redirect_url.startswith("https://t.me/MyMovieBot?start=done_"))
+                done_payload = redirect_url.split("start=", 1)[1]
+                self.assertLessEqual(len(done_payload), 64)
+                self.assertRegex(done_payload, r"^[A-Za-z0-9_-]+$")
+
+                # Strong task reference held and pending_deletes fallback persisted (PM auto-delete + all 3 group IDs)
+                self.assertEqual(len(_bg_tasks), 1)
+                self.assertEqual(
+                    set(pending_scheduled),
+                    {(701, 950), (-100777, 201), (-100777, 202), (-100777, 203)},
+                )
+
+                # Rapid double-click does NOT spawn a duplicate cleanup task
+                dup_task = await _schedule_group_click_cleanup(
+                    bot,
+                    repos,
+                    cache,
+                    chat_id=-100777,
+                    q_token=q_tok,
+                    clicked_msg_id=201,
+                )
+                self.assertIsNone(dup_task)
+
+                # Wait for background cleanup task to complete
+                tasks = list(_bg_tasks)
+                await asyncio.gather(*tasks)
+
+            self.assertEqual(sleep_calls, [5])
+            # 201 & 203 deleted, 202 tolerated TelegramBadRequest silently, all 3 cleared from pending_deletes
+            self.assertEqual(set(deleted), {(-100777, 201), (-100777, 203)})
+            self.assertEqual(set(pending_removed), {(-100777, 201), (-100777, 202), (-100777, 203)})
+            self.assertEqual(len(_bg_tasks), 0)
+
+            # 2. User is now at 3/3 — /start done_<token> MUST succeed with no re-send and no extra quota charge
+            bot.copy_message.reset_mock()
+            pm_done = MagicMock(text=f"/start {done_payload}", from_user=types.SimpleNamespace(id=701))
+            pm_done.answer = AsyncMock()
+            await cmd_start(pm_done, bot, settings, repos, MagicMock(), cache, premium, None, _fake_t, is_admin=False)
+            bot.copy_message.assert_not_awaited()
+            self.assertEqual(await repos.get_daily_usage(701), 3)
+            self.assertIn("sent above", pm_done.answer.call_args.args[0])
+
+            # 3. Quota-blocked click (4/3) does NOT redirect via url= and does NOT schedule 5s deletion
+            pending_scheduled.clear()
+            cb_blocked_msg = MagicMock(chat=types.SimpleNamespace(type="supergroup", id=-100777), message_id=301)
+            cb_blocked_msg.answer = AsyncMock()
+            cb_blocked = MagicMock(from_user=types.SimpleNamespace(id=701), message=cb_blocked_msg)
+            cb_blocked.answer = AsyncMock()
+            await handle_file_delivery_callback(
+                cb_blocked,
+                bot=bot,
+                settings=settings,
+                repos=repos,
+                cache=cache,
+                premium=premium,
+                doc=sample_file,
+                t=_fake_t,
+                q_token="blocked_tok",
+                is_admin=False,
+            )
+            self.assertNotIn("url", cb_blocked.answer.call_args.kwargs)
+            self.assertEqual(pending_scheduled, [])
+            self.assertEqual(len(_bg_tasks), 0)
+
+            # 4. If Telegram rejects callback.answer(url=...) with TelegramBadRequest, fall back cleanly to button
+            bot.copy_message = AsyncMock(side_effect=TelegramForbiddenError("forbidden"))
+            cb_fb_msg = MagicMock(chat=types.SimpleNamespace(type="supergroup", id=-100777), message_id=401)
+            cb_fb_msg.answer = AsyncMock()
+            cb_fb = MagicMock(from_user=types.SimpleNamespace(id=702), message=cb_fb_msg)
+            cb_fb.answer = AsyncMock(side_effect=[TelegramBadRequest("BUTTON_URL_INVALID"), None])
+            with patch("handlers.user.search.asyncio.sleep", side_effect=_fake_sleep):
+                await handle_file_delivery_callback(
+                    cb_fb,
+                    bot=bot,
+                    settings=settings,
+                    repos=repos,
+                    cache=cache,
+                    premium=premium,
+                    doc=sample_file,
+                    t=_fake_t,
+                    q_token="fb_tok",
+                    is_admin=False,
+                )
+                await asyncio.gather(*list(_bg_tasks))
+            self.assertEqual(await repos.get_daily_usage(702), 0)
+            self.assertEqual(cb_fb_msg.answer.await_count, 1)
+            fb_kb = cb_fb_msg.answer.call_args.kwargs["reply_markup"]
+            self.assertTrue(fb_kb.inline_keyboard[0][0].url.startswith("https://t.me/MyMovieBot?start=file_"))
 
         asyncio.run(_run())
 
