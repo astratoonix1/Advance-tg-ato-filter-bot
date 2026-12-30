@@ -296,6 +296,115 @@ class TestPaymentsWorkflow(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_voice_guides_and_default_upi_qr(self) -> None:
+        import os
+        import types
+        from unittest.mock import AsyncMock, MagicMock, patch
+
+        from config import load_settings
+        from database.collections import DEFAULT_PLANS
+        from handlers.user.payments import (
+            _PREMIUM_VOICE_PATH,
+            _TOPUP_VOICE_PATH,
+            _VOICE_FILE_ID_CACHE,
+            _build_payment_caption,
+            _build_topup_caption,
+            _resolve_qr_source,
+            _send_promo_audio,
+            cb_premium_menu,
+            cb_topup_menu,
+        )
+        from payments.plans import TOPUP_PACKS
+
+        self.assertTrue(_PREMIUM_VOICE_PATH.is_file())
+        self.assertGreater(_PREMIUM_VOICE_PATH.stat().st_size, 100_000)
+        self.assertTrue(_TOPUP_VOICE_PATH.is_file())
+        self.assertGreater(_TOPUP_VOICE_PATH.stat().st_size, 100_000)
+
+        env = {
+            "BOT_TOKEN": "123456:TESTTOKEN",
+            "OWNER_ID": "12345",
+            "MONGO_URI": "mongodb://localhost:27017",
+        }
+        with patch.dict(os.environ, env, clear=True):
+            cfg = load_settings(validate=True)
+        self.assertEqual(cfg.upi_id, "rajdev9101@oksbi")
+        self.assertEqual(cfg.payment_upi_id, "rajdev9101@oksbi")
+        self.assertEqual(cfg.payment_qr_url, "assets/upi_qr.png")
+
+        kind, source = _resolve_qr_source(cfg.payment_qr_url)
+        self.assertEqual(kind, "file")
+        self.assertIsNotNone(source)
+
+        for plan in DEFAULT_PLANS:
+            cap = _build_payment_caption(
+                plan,
+                upi_id=cfg.upi_id,
+                payment_note="",
+                instructions=cfg.payment_instructions,
+            )
+            self.assertIn("rajdev9101@oksbi", cap)
+            self.assertLessEqual(len(cap), 1020)
+
+        for pack in TOPUP_PACKS:
+            cap = _build_topup_caption(
+                pack,
+                upi_id=cfg.upi_id,
+                payment_note="",
+                instructions=cfg.payment_instructions,
+            )
+            self.assertIn("rajdev9101@oksbi", cap)
+            self.assertLessEqual(len(cap), 1020)
+
+        class _PayRepos:
+            async def list_plans(self, active_only: bool = True) -> list[dict]:
+                return list(DEFAULT_PLANS)
+
+            async def get_setting(self, key: str, default=None):
+                return {}
+
+            async def get_extra_searches(self, user_id: int) -> int:
+                return 0
+
+        async def _run_audio() -> None:
+            _VOICE_FILE_ID_CACHE.clear()
+            sent_prem = types.SimpleNamespace(audio=types.SimpleNamespace(file_id="FID_RAJ"))
+            sent_top = types.SimpleNamespace(audio=types.SimpleNamespace(file_id="FID_DEV"))
+
+            msg_prem = MagicMock(answer_audio=AsyncMock(return_value=sent_prem))
+            cb_prem = MagicMock(from_user=types.SimpleNamespace(id=1), message=msg_prem, answer=AsyncMock())
+            with patch("handlers.user.payments.safe_edit_or_send", new=AsyncMock()):
+                await cb_premium_menu(cb_prem, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
+                await cb_premium_menu(cb_prem, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
+            self.assertEqual(msg_prem.answer_audio.await_count, 2)
+            first_audio = msg_prem.answer_audio.call_args_list[0].kwargs["audio"]
+            second_audio = msg_prem.answer_audio.call_args_list[1].kwargs["audio"]
+            self.assertTrue(hasattr(first_audio, "path") and str(first_audio.path).endswith("raj.mp3"))
+            self.assertEqual(second_audio, "FID_RAJ")
+
+            msg_top = MagicMock(answer_audio=AsyncMock(return_value=sent_top))
+            cb_top = MagicMock(from_user=types.SimpleNamespace(id=1), message=msg_top, answer=AsyncMock())
+            with patch("handlers.user.payments.render_screen", new=AsyncMock()):
+                await cb_topup_menu(cb_top, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
+                await cb_topup_menu(cb_top, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
+            self.assertEqual(msg_top.answer_audio.await_count, 2)
+            first_top = msg_top.answer_audio.call_args_list[0].kwargs["audio"]
+            second_top = msg_top.answer_audio.call_args_list[1].kwargs["audio"]
+            self.assertTrue(hasattr(first_top, "path") and str(first_top.path).endswith("dev.mp3"))
+            self.assertEqual(second_top, "FID_DEV")
+
+            # Make sure _send_promo_audio handles missing message cleanly
+            await _send_promo_audio(
+                MagicMock(message=None),
+                path=_PREMIUM_VOICE_PATH,
+                title="Test",
+                performer="Raj Dev",
+                caption="Test",
+            )
+            _VOICE_FILE_ID_CACHE.clear()
+
+        asyncio.run(_run_audio())
+
 
 if __name__ == "__main__":
     unittest.main()

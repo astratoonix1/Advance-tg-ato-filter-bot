@@ -157,10 +157,10 @@ class Settings:
     auto_delete_minutes: int = 10
 
     # Payments (Manual Verification Only)
-    payment_qr_url: str = ""
-    upi_id: str = ""
+    payment_qr_url: str = "assets/upi_qr.png"
+    upi_id: str = "rajdev9101@oksbi"
     payment_note: str = ""
-    payment_upi_id: str = ""
+    payment_upi_id: str = "rajdev9101@oksbi"
     payment_instructions: str = (
         "Send payment using the authorized payment method, then submit your "
         "transaction reference ID (and optional receipt screenshot) for manual admin verification."
@@ -246,7 +246,7 @@ def load_settings(env_file: Path | None = None, *, validate: bool = True) -> Set
     admin_ids = _parse_int_tuple(os.getenv("ADMIN_IDS", ""))
     force_sub = _parse_int_tuple(os.getenv("FORCE_SUB_CHANNELS", ""))
     db_channels = _parse_int_tuple(os.getenv("DB_CHANNEL_IDS", ""))
-    resolved_upi = (os.getenv("UPI_ID") or os.getenv("PAYMENT_UPI_ID") or "").strip()
+    resolved_upi = (os.getenv("UPI_ID") or os.getenv("PAYMENT_UPI_ID") or "rajdev9101@oksbi").strip()
 
     settings = Settings(
         bot_token=os.getenv("BOT_TOKEN", "").strip(),
@@ -291,7 +291,7 @@ def load_settings(env_file: Path | None = None, *, validate: bool = True) -> Set
         rate_limit_messages=_parse_int(os.getenv("RATE_LIMIT_MESSAGES"), 8, min_value=1, name="RATE_LIMIT_MESSAGES"),
         rate_limit_window_seconds=_parse_int(os.getenv("RATE_LIMIT_WINDOW_SECONDS"), 10, min_value=1, name="RATE_LIMIT_WINDOW_SECONDS"),
         auto_delete_minutes=_parse_int(os.getenv("AUTO_DELETE_MINUTES"), 10, min_value=0, name="AUTO_DELETE_MINUTES"),
-        payment_qr_url=os.getenv("PAYMENT_QR_URL", "").strip(),
+        payment_qr_url=(os.getenv("PAYMENT_QR_URL") or "assets/upi_qr.png").strip(),
         upi_id=resolved_upi,
         payment_note=os.getenv("PAYMENT_NOTE", "").strip(),
         payment_upi_id=resolved_upi,

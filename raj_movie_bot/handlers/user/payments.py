@@ -45,6 +45,47 @@ router = Router(name="user_payments")
 Translator = Callable[..., str]
 _NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
 _BOT_ROOT = Path(__file__).resolve().parents[2]
+_DEFAULT_UPI_ID = "rajdev9101@oksbi"
+_DEFAULT_QR_PATH = "assets/upi_qr.png"
+_PREMIUM_VOICE_PATH = _BOT_ROOT / "assets" / "raj.mp3"
+_TOPUP_VOICE_PATH = _BOT_ROOT / "assets" / "dev.mp3"
+_VOICE_FILE_ID_CACHE: dict[str, str] = {}
+
+
+async def _send_promo_audio(
+    target: CallbackQuery | Message,
+    *,
+    path: Path,
+    title: str,
+    performer: str,
+    caption: str,
+) -> None:
+    """Send a bundled MP3 voice guide and cache its Telegram file_id for instant replay."""
+    msg = target if isinstance(target, Message) else getattr(target, "message", target)
+    if msg is None or not hasattr(msg, "answer_audio"):
+        return
+    if not path.is_file() or path.stat().st_size <= 0:
+        logger.warning("Promo audio missing at %s; skipping voice send.", path)
+        return
+
+    cache_key = str(path.resolve())
+    cached_id = _VOICE_FILE_ID_CACHE.get(cache_key)
+    audio_source: str | FSInputFile = cached_id if cached_id else FSInputFile(cache_key)
+    try:
+        sent = await msg.answer_audio(
+            audio=audio_source,
+            title=title,
+            performer=performer,
+            caption=caption,
+        )
+        sent_audio = getattr(sent, "audio", None)
+        sent_file_id = getattr(sent_audio, "file_id", None)
+        if not cached_id and isinstance(sent_file_id, str) and sent_file_id:
+            _VOICE_FILE_ID_CACHE[cache_key] = sent_file_id
+    except (TelegramAPIError, OSError) as exc:
+        if cached_id:
+            _VOICE_FILE_ID_CACHE.pop(cache_key, None)
+        logger.warning("Failed to send promo audio %s (%s: %s)", path.name, type(exc).__name__, exc)
 
 
 class PaymentForm(StatesGroup):
@@ -196,7 +237,7 @@ async def _render_plans(
 ) -> tuple[str, object]:
     plans = await repos.list_plans(active_only=True)
     pay_cfg = await repos.get_setting("payment_config", {}) or {}
-    upi_display = str(settings.upi_id or pay_cfg.get("upi_id") or "").strip()
+    upi_display = str(settings.upi_id or pay_cfg.get("upi_id") or _DEFAULT_UPI_ID).strip()
 
     lines = [
         "<b>💎 Premium Subscription Plans (INR ₹)</b>\n",
@@ -223,6 +264,13 @@ async def cmd_myplan(
 ) -> None:
     text, kb = await _render_plans(repos, settings, t)
     await message.answer(text, reply_markup=kb, link_preview_options=_NO_PREVIEW)
+    await _send_promo_audio(
+        message,
+        path=_PREMIUM_VOICE_PATH,
+        title="Premium Plans & Stream Online Guide",
+        performer="Raj Dev",
+        caption="🎧 <b>Premium Plans Voice Guide</b> — suniye kaise milega Stream Online aur Daily Quota!",
+    )
 
 
 @router.callback_query(F.data == "menu:premium")
@@ -235,6 +283,13 @@ async def cb_premium_menu(
     text, kb = await _render_plans(repos, settings, t)
     await safe_edit_or_send(callback, text, reply_markup=kb)
     await callback.answer()
+    await _send_promo_audio(
+        callback,
+        path=_PREMIUM_VOICE_PATH,
+        title="Premium Plans & Stream Online Guide",
+        performer="Raj Dev",
+        caption="🎧 <b>Premium Plans Voice Guide</b> — suniye kaise milega Stream Online aur Daily Quota!",
+    )
 
 
 @router.callback_query(F.data == "menu:topup")
@@ -246,7 +301,7 @@ async def cb_topup_menu(
 ) -> None:
     balance = await repos.get_extra_searches(callback.from_user.id)
     pay_cfg = await repos.get_setting("payment_config", {}) or {}
-    upi_display = str(settings.upi_id or pay_cfg.get("upi_id") or "").strip()
+    upi_display = str(settings.upi_id or pay_cfg.get("upi_id") or _DEFAULT_UPI_ID).strip()
 
     lines = [
         "<b>⚡ Search Top-Up Wallet</b>\n",
@@ -267,6 +322,13 @@ async def cb_topup_menu(
         preserve_media=True,
     )
     await callback.answer()
+    await _send_promo_audio(
+        callback,
+        path=_TOPUP_VOICE_PATH,
+        title="Search Top-Up Wallet Guide",
+        performer="Raj Dev",
+        caption="🎧 <b>Top-Up Wallet Voice Guide</b> — extra searches kabhi expire nahi hote, Stream Online ke sath!",
+    )
 
 
 @router.callback_query(F.data.startswith("topup:"))
@@ -286,7 +348,7 @@ async def cb_select_topup(
         return
 
     pay_cfg = await repos.get_setting("payment_config", {}) or {}
-    upi_id = str(settings.upi_id or pay_cfg.get("upi_id") or "").strip()
+    upi_id = str(settings.upi_id or pay_cfg.get("upi_id") or _DEFAULT_UPI_ID).strip()
     payment_note = str(settings.payment_note or "").strip()
     instructions = str(
         pay_cfg.get("instructions")
@@ -308,7 +370,7 @@ async def cb_select_topup(
         callback,
         caption=caption,
         reply_markup=kb,
-        payment_qr_url=settings.payment_qr_url,
+        payment_qr_url=settings.payment_qr_url or _DEFAULT_QR_PATH,
     )
     await callback.answer()
 
@@ -361,7 +423,7 @@ async def cb_select_plan(
         return
 
     pay_cfg = await repos.get_setting("payment_config", {}) or {}
-    upi_id = str(settings.upi_id or pay_cfg.get("upi_id") or "").strip()
+    upi_id = str(settings.upi_id or pay_cfg.get("upi_id") or _DEFAULT_UPI_ID).strip()
     payment_note = str(settings.payment_note or "").strip()
     instructions = str(
         pay_cfg.get("instructions")
@@ -383,7 +445,7 @@ async def cb_select_plan(
         callback,
         caption=caption,
         reply_markup=kb,
-        payment_qr_url=settings.payment_qr_url,
+        payment_qr_url=settings.payment_qr_url or _DEFAULT_QR_PATH,
     )
     await callback.answer()
 

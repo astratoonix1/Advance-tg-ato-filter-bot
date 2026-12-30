@@ -1253,8 +1253,9 @@ class TestFeaturesV5(unittest.TestCase):
             acc_text = await _build_account_text(941, "Raj", "raj_user", "en", premium, is_admin=False)
             self.assertIn("Extra Top-Up Balance: <b>4</b> searches", acc_text)
 
-            # cb_topup_menu renders single-page in place with render_screen
-            cb = MagicMock(from_user=types.SimpleNamespace(id=941), answer=AsyncMock())
+            # cb_topup_menu renders single-page in place with render_screen and sends dev.mp3 voice guide
+            msg = MagicMock(answer_audio=AsyncMock())
+            cb = MagicMock(from_user=types.SimpleNamespace(id=941), message=msg, answer=AsyncMock())
             with patch("handlers.user.payments.render_screen", new=AsyncMock()) as mock_render:
                 await cb_topup_menu(cb, settings, repos, _fake_t)
             mock_render.assert_awaited_once()
@@ -1266,6 +1267,7 @@ class TestFeaturesV5(unittest.TestCase):
             self.assertEqual(len(kb_rows), 8)
             self.assertEqual(kb_rows[-1][0].callback_data, "menu:premium")
             cb.answer.assert_awaited_once()
+            msg.answer_audio.assert_awaited_once()
 
         asyncio.run(_run())
 
