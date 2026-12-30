@@ -16,33 +16,62 @@ from aiogram.types import CallbackQuery
 from config import Settings
 from database.repositories import DatabaseRepositories
 from keyboards.user_kb import stream_access_keyboard
-from services.stream_links import build_watch_url, format_file_size, is_stream_eligible
+from services.stream_links import (
+    build_watch_url,
+    consume_stream_quota,
+    format_file_size,
+    is_stream_eligible,
+)
 from utils.security import escape_html
 
 router = Router(name="user_stream")
 
 
-def _build_locked_stream_text() -> str:
+def _build_locked_stream_text(*, exhausted: bool = False) -> str:
+    if exhausted:
+        return (
+            "📺 <b>Stream Online Quota Exhausted</b>\n\n"
+            "You have used all your available quota/balance for today.\n"
+            "Each stream counts as <b>1 quota use</b> (resets at 12:00 AM IST for Premium plans).\n\n"
+            "Upgrade to a higher Premium Plan or add a Search Top-Up pack to keep streaming:"
+        )
     return (
-        "📺 <b>Stream Online (Members Only)</b>\n\n"
+        "📺 <b>Stream Online (Premium / Top-Up Only)</b>\n\n"
         "Online streaming works with the fast Go MTProto player (up to <b>4GB</b> files, "
         "no password required, PlayIt &amp; VLC support).\n\n"
-        "To unlock <b>Stream Online</b>, activate either:\n"
-        "• 💎 Any <b>Premium Plan</b>, or\n"
-        "• ⚡ Any <b>Search Top-Up</b> pack\n\n"
+        "• <b>Not available for Free users.</b>\n"
+        "• Included with 💎 <b>Premium Plans</b> (uses your daily quota — 1 stream = 1 quota).\n"
+        "• Included with ⚡ <b>Search Top-Up</b> packs (uses 1 extra balance per stream).\n\n"
         "Tap a button below to upgrade and stream instantly:"
     )
 
 
-def _build_ready_stream_text(doc: dict) -> str:
+def _build_ready_stream_text(doc: dict, *, quota_info: dict | None = None) -> str:
     title = escape_html(str(doc.get("title") or doc.get("file_name") or "Video"))
     file_name = escape_html(str(doc.get("file_name") or ""))
     size_label = format_file_size(int(doc.get("file_size") or 0))
+    info = quota_info or {}
+    source = str(info.get("source") or "")
+    if source == "daily_quota":
+        balance_line = (
+            f"Daily Quota Remaining: <b>{info.get('remaining', 0)} / {info.get('daily_limit', 0)}</b> "
+            "(1 quota used)\n"
+        )
+    elif source == "extra_searches":
+        balance_line = (
+            f"Extra Top-Up Balance: <b>{info.get('extra_searches', 0)}</b> searches left "
+            "(1 balance used)\n"
+        )
+    elif source == "admin" or info.get("unlimited"):
+        balance_line = "Quota Remaining: <b>Unlimited</b>\n"
+    else:
+        balance_line = ""
     return (
         f"📺 <b>Ready to Stream Online</b>\n\n"
         f"Title: <b>{title}</b>\n"
         f"File: <code>{file_name}</code>\n"
-        f"Size: <b>{size_label}</b>\n\n"
+        f"Size: <b>{size_label}</b>\n"
+        f"{balance_line}\n"
         "Tap below to open the high-speed player (works up to 4GB, no password required):"
     )
 
@@ -125,9 +154,26 @@ async def cb_stream_online(
         )
         return
 
+    allowed_quota, quota_info = await consume_stream_quota(
+        repos,
+        settings,
+        user_id,
+        is_admin=is_admin,
+    )
+    if not allowed_quota:
+        if quota_info.get("source") == "error":
+            await callback.answer("Unable to verify your quota right now. Please try again.", show_alert=True)
+            return
+        await callback.answer("Quota exhausted for Stream Online.", show_alert=False)
+        await callback.message.answer(
+            _build_locked_stream_text(exhausted=True),
+            reply_markup=stream_access_keyboard(),
+        )
+        return
+
     await callback.answer("Stream link ready!")
     await callback.message.answer(
-        _build_ready_stream_text(doc),
+        _build_ready_stream_text(doc, quota_info=quota_info),
         reply_markup=stream_access_keyboard(watch_url=watch_url),
     )
 

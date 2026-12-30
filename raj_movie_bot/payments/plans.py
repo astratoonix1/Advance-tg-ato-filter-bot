@@ -123,7 +123,10 @@ def format_topup_line(pack: dict[str, Any]) -> str:
     total = int(pack.get("total_searches", base + bonus))
     amount_text = escape_html(format_amount(int(pack.get("price", 0)), str(pack.get("currency", "INR"))))
     bonus_note = f" (+{bonus} Free)" if bonus > 0 else ""
-    return f"⚡ <b>{base} Searches</b> — <b>{amount_text}</b>{escape_html(bonus_note)} · <i>{total} total</i>"
+    return (
+        f"⚡ <b>{base} Searches</b> — <b>{amount_text}</b>{escape_html(bonus_note)}"
+        f" · <i>{total} total</i>"
+    )
 
 
 def get_default_plan(plan_id: str = "", duration_days: int | None = None) -> dict[str, Any] | None:
@@ -224,7 +227,8 @@ def format_plan_line(plan: dict[str, Any]) -> str:
     badge_suffix = f" · <i>{escape_html(badge)}</i>" if badge else ""
     return (
         f"{emoji} <b>{name}</b> — <b>{amount_text}</b> ({per_day}){badge_suffix}\n"
-        f"  Daily Quota: <b>{limit}</b> searches/day · {benefits}"
+        f"  Daily Quota: <b>{limit}</b> searches/day · {benefits}\n"
+        f"  📺 Stream Online: <b>Up to {limit}/day</b> (uses your daily quota)"
     )
 
 

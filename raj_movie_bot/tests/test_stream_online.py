@@ -182,9 +182,25 @@ class TestStreamOnlineIntegration(unittest.TestCase):
         settings = _make_settings()
         doc = _make_doc()
 
-        # Paid (Top-Up) gets direct URL
-        bot_paid = SimpleNamespace(copy_message=AsyncMock(return_value=SimpleNamespace(message_id=1)))
-        res = asyncio.run(
+        # Owner/Admin gets direct unlimited URL (exempt from metering)
+        bot_admin = SimpleNamespace(copy_message=AsyncMock(return_value=SimpleNamespace(message_id=1)))
+        res_admin = asyncio.run(
+            send_file_to_pm(
+                bot_admin,
+                user_id=100,
+                doc=doc,
+                settings=settings,
+                repos=_make_repos(),
+            )
+        )
+        self.assertTrue(res_admin["ok"])
+        kb_admin = bot_admin.copy_message.call_args.kwargs["reply_markup"]
+        self.assertEqual(kb_admin.inline_keyboard[0][0].text, "📺 Stream Online")
+        self.assertTrue(kb_admin.inline_keyboard[0][0].url.startswith("https://stream.example.com/watch/"))
+
+        # Non-admin paid (Top-Up/Premium) gets metered callback (prevents bypassing stream credit limit)
+        bot_paid = SimpleNamespace(copy_message=AsyncMock(return_value=SimpleNamespace(message_id=2)))
+        res_paid = asyncio.run(
             send_file_to_pm(
                 bot_paid,
                 user_id=500,
@@ -193,13 +209,14 @@ class TestStreamOnlineIntegration(unittest.TestCase):
                 repos=_make_repos(extra_searches=3),
             )
         )
-        self.assertTrue(res["ok"])
+        self.assertTrue(res_paid["ok"])
         kb_paid = bot_paid.copy_message.call_args.kwargs["reply_markup"]
         self.assertEqual(kb_paid.inline_keyboard[0][0].text, "📺 Stream Online")
-        self.assertTrue(kb_paid.inline_keyboard[0][0].url.startswith("https://stream.example.com/watch/"))
+        self.assertIsNone(getattr(kb_paid.inline_keyboard[0][0], "url", None))
+        self.assertEqual(kb_paid.inline_keyboard[0][0].callback_data, "stream:fp_abc123def456")
 
         # Free user gets gating callback (no stream URL leaked)
-        bot_free = SimpleNamespace(copy_message=AsyncMock(return_value=SimpleNamespace(message_id=2)))
+        bot_free = SimpleNamespace(copy_message=AsyncMock(return_value=SimpleNamespace(message_id=3)))
         res_free = asyncio.run(
             send_file_to_pm(
                 bot_free,
@@ -572,6 +589,148 @@ class TestStreamOnlineIntegration(unittest.TestCase):
         admin_text = cb_admin.message.answer.call_args.args[0]
         self.assertIn("missing: stream_server/raj binary", admin_text)
         self.assertIn("Docker runtime", admin_text)
+
+    def test_quota_backed_stream_online_and_disclaimer(self) -> None:
+        from database.collections import DEFAULT_PLANS
+        from payments.plans import format_plan_line
+
+        # 1) Every plan advertises Stream Online up to its exact daily quota (no separate credit bucket)
+        for plan in DEFAULT_PLANS:
+            line = format_plan_line(plan)
+            limit = int(plan["daily_search_limit"])
+            self.assertIn(f"📺 Stream Online: <b>Up to {limit}/day</b> (uses your daily quota)", line)
+
+        # Disclaimer exists on Premium Plans screen & states Free users don't get streaming
+        payments_py = (ROOT / "handlers" / "user" / "payments.py").read_text(encoding="utf-8")
+        self.assertIn("not available for Free users", payments_py)
+        self.assertIn("1 stream = 1 quota", payments_py)
+        self.assertIn("Stream Online: Up to {limit}/day", payments_py)
+
+        # 2) Full atomic quota metering test
+        async def run() -> None:
+            daily: dict[int, int] = {}
+            extras: dict[int, int] = {}
+            premiums: dict[int, dict] = {}
+
+            class _Repos:
+                async def get_premium(self, uid: int):
+                    return premiums.get(uid)
+
+                async def get_extra_searches(self, uid: int) -> int:
+                    return extras.get(uid, 0)
+
+                async def try_consume_daily_usage(self, uid: int, limit: int, date_key: str | None = None):
+                    used = daily.get(uid, 0)
+                    if used >= limit:
+                        return False, used
+                    daily[uid] = used + 1
+                    return True, daily[uid]
+
+                async def try_consume_extra_search(self, uid: int):
+                    cur = extras.get(uid, 0)
+                    if cur < 1:
+                        return False, cur
+                    extras[uid] = cur - 1
+                    return True, extras[uid]
+
+                async def get_file_by_fingerprint(self, _fp: str):
+                    return _make_doc()
+
+            repos = _Repos()
+            settings = _make_settings()
+
+            # Free user -> BLOCKED, daily usage untouched
+            cb_free = SimpleNamespace(
+                from_user=SimpleNamespace(id=800),
+                data="stream:fp_abc123def456",
+                answer=AsyncMock(),
+                message=SimpleNamespace(answer=AsyncMock()),
+            )
+            await cb_stream_online(cb_free, repos, settings)
+            self.assertIn("Not available for Free users", cb_free.message.answer.call_args.args[0])
+            self.assertEqual(daily.get(800, 0), 0)
+
+            # Premium user with daily_search_limit=2 & extra_searches=1
+            premiums[801] = {"user_id": 801, "plan_id": "plan_7d", "daily_search_limit": 2, "active": True}
+            extras[801] = 1
+
+            # Unconfigured server MUST NOT consume quota or extra_searches
+            cb_unconf = SimpleNamespace(
+                from_user=SimpleNamespace(id=801),
+                data="stream:fp_abc123def456",
+                answer=AsyncMock(),
+                message=SimpleNamespace(answer=AsyncMock()),
+            )
+            await cb_stream_online(cb_unconf, repos, _make_settings(stream_base_url="", stream_secret=""))
+            self.assertEqual(daily.get(801, 0), 0)
+            self.assertEqual(extras[801], 1)
+
+            # Stream 1 & 2 consume daily quota (1/2 left, then 0/2 left)
+            for expected_rem in (1, 0):
+                cb = SimpleNamespace(
+                    from_user=SimpleNamespace(id=801),
+                    data="stream:fp_abc123def456",
+                    answer=AsyncMock(),
+                    message=SimpleNamespace(answer=AsyncMock()),
+                )
+                await cb_stream_online(cb, repos, settings)
+                self.assertIn(f"Daily Quota Remaining: <b>{expected_rem} / 2</b>", cb.message.answer.call_args.args[0])
+
+            # Stream 3 falls back to extra_searches wallet (1 -> 0)
+            cb_extra = SimpleNamespace(
+                from_user=SimpleNamespace(id=801),
+                data="stream:fp_abc123def456",
+                answer=AsyncMock(),
+                message=SimpleNamespace(answer=AsyncMock()),
+            )
+            await cb_stream_online(cb_extra, repos, settings)
+            self.assertIn("Extra Top-Up Balance: <b>0</b> searches left", cb_extra.message.answer.call_args.args[0])
+            self.assertEqual(extras[801], 0)
+
+            # Stream 4 blocked when BOTH daily quota and extra_searches are exhausted
+            cb_block = SimpleNamespace(
+                from_user=SimpleNamespace(id=801),
+                data="stream:fp_abc123def456",
+                answer=AsyncMock(),
+                message=SimpleNamespace(answer=AsyncMock()),
+            )
+            await cb_stream_online(cb_block, repos, settings)
+            self.assertIn("Quota Exhausted", cb_block.message.answer.call_args.args[0])
+
+            # Top-Up-only user (no Premium): strictly consumes extra_searches, NEVER Free daily quota
+            extras[802] = 1
+            cb_topup = SimpleNamespace(
+                from_user=SimpleNamespace(id=802),
+                data="stream:fp_abc123def456",
+                answer=AsyncMock(),
+                message=SimpleNamespace(answer=AsyncMock()),
+            )
+            await cb_stream_online(cb_topup, repos, settings)
+            self.assertEqual(daily.get(802, 0), 0)
+            self.assertEqual(extras[802], 0)
+            self.assertIn("Extra Top-Up Balance: <b>0</b> searches left", cb_topup.message.answer.call_args.args[0])
+
+            # Next tap blocked (Free user has no stream access)
+            cb_topup2 = SimpleNamespace(
+                from_user=SimpleNamespace(id=802),
+                data="stream:fp_abc123def456",
+                answer=AsyncMock(),
+                message=SimpleNamespace(answer=AsyncMock()),
+            )
+            await cb_stream_online(cb_topup2, repos, settings)
+            self.assertIn("Not available for Free users", cb_topup2.message.answer.call_args.args[0])
+
+            # Owner/Admin is exempt & unlimited
+            cb_admin = SimpleNamespace(
+                from_user=SimpleNamespace(id=100),
+                data="stream:fp_abc123def456",
+                answer=AsyncMock(),
+                message=SimpleNamespace(answer=AsyncMock()),
+            )
+            await cb_stream_online(cb_admin, repos, settings, is_admin=True)
+            self.assertIn("Unlimited", cb_admin.message.answer.call_args.args[0])
+
+        asyncio.run(run())
 
 
 if __name__ == "__main__":

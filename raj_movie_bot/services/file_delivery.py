@@ -20,7 +20,7 @@ from core.remote_guard import resolve_operator_identity
 from database.repositories import DatabaseRepositories
 from keyboards.user_kb import file_delivery_keyboard
 from services.auto_delete import append_auto_delete_notice, schedule_message_deletion
-from services.stream_links import build_watch_url, is_stream_eligible
+from services.stream_links import build_watch_url
 from utils.pagination import build_callback_data
 from utils.security import escape_html
 
@@ -64,7 +64,10 @@ async def send_file_to_pm(
     stream_url = ""
     stream_callback = ""
     fp = str(doc.get("fingerprint") or "").strip()[:56]
-    if await is_stream_eligible(repos, settings, target_uid):
+    owner_id = int(getattr(settings, "owner_id", 0) or 0)
+    all_admins = {int(aid) for aid in (getattr(settings, "all_admin_ids", ()) or ())}
+    is_privileged = (owner_id > 0 and target_uid == owner_id) or target_uid in all_admins
+    if is_privileged:
         stream_url = build_watch_url(settings, doc=doc, user_id=target_uid)
     if not stream_url and fp:
         stream_callback = build_callback_data("stream", fp)

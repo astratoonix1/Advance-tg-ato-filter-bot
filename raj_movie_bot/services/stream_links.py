@@ -116,6 +116,91 @@ async def is_stream_eligible(
     return False
 
 
+async def consume_stream_quota(
+    repos: Any,
+    settings: Settings,
+    user_id: int,
+    *,
+    is_admin: bool = False,
+) -> tuple[bool, dict[str, Any]]:
+    """Atomically charge 1 stream against a paid user's daily quota or Top-Up balance.
+
+    Rules:
+    - Owner / Admin: exempt (unlimited).
+    - Active Premium user: consume 1 from today's IST daily quota; if full,
+      fall back to ``extra_searches`` wallet. Block only if both are exhausted.
+    - Top-Up-only user (no Premium): consume 1 strictly from ``extra_searches``
+      (never touches Free 3/day quota).
+    - Free user (no Premium, no Top-Up): blocked.
+    """
+    from utils.time_utils import today_key
+
+    uid = int(user_id)
+    if is_admin:
+        return True, {"source": "admin", "unlimited": True}
+    try:
+        owner_id = int(getattr(settings, "owner_id", 0) or 0)
+        if owner_id > 0 and uid == owner_id:
+            return True, {"source": "admin", "unlimited": True}
+        all_admins = getattr(settings, "all_admin_ids", ()) or ()
+        if uid in {int(aid) for aid in all_admins}:
+            return True, {"source": "admin", "unlimited": True}
+    except (TypeError, ValueError):
+        pass
+
+    day = today_key()
+    try:
+        prem = await repos.get_premium(uid)
+        if prem:
+            if not hasattr(repos, "try_consume_daily_usage"):
+                return True, {"source": "premium_legacy", "unlimited": True}
+            default_prem_limit = int(getattr(settings, "premium_daily_search_limit", 250) or 250)
+            daily_limit = max(1, int(prem.get("daily_search_limit") or default_prem_limit))
+            ok, new_used = await repos.try_consume_daily_usage(uid, daily_limit, date_key=day)
+            if ok:
+                return True, {
+                    "source": "daily_quota",
+                    "used_today": int(new_used),
+                    "daily_limit": daily_limit,
+                    "remaining": max(0, daily_limit - int(new_used)),
+                }
+            if hasattr(repos, "try_consume_extra_search"):
+                extra_ok, new_extra = await repos.try_consume_extra_search(uid)
+                if extra_ok:
+                    return True, {
+                        "source": "extra_searches",
+                        "extra_searches": int(new_extra),
+                        "used_today": int(new_used),
+                        "daily_limit": daily_limit,
+                        "remaining": 0,
+                    }
+            return False, {
+                "source": "exhausted",
+                "used_today": int(new_used),
+                "daily_limit": daily_limit,
+                "remaining": 0,
+                "extra_searches": 0,
+            }
+
+        # Non-premium user: strictly use paid Top-Up wallet (Free users cannot stream)
+        if hasattr(repos, "try_consume_extra_search"):
+            extra_ok, new_extra = await repos.try_consume_extra_search(uid)
+            if extra_ok:
+                return True, {
+                    "source": "extra_searches",
+                    "extra_searches": int(new_extra),
+                }
+            return False, {"source": "exhausted", "extra_searches": int(new_extra)}
+
+        extra = int(await repos.get_extra_searches(uid) or 0)
+        if extra > 0:
+            return True, {"source": "extra_searches_legacy", "extra_searches": extra}
+        return False, {"source": "locked"}
+    except Exception as exc:
+        logger.warning("Stream quota consumption failed closed for user=%s: %s", uid, type(exc).__name__)
+        return False, {"source": "error"}
+
+
 def build_signed_stream_token(
     *,
     channel_id: int,

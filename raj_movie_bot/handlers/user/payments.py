@@ -96,6 +96,7 @@ def _build_payment_caption(
         "",
         "<b>Benefits Included:</b>",
         f"• {limit} Searches/Day",
+        f"• 📺 Stream Online: Up to {limit}/day (uses your daily quota — 1 stream = 1 quota)",
         *[f"• {escape_html(benefit)}" for benefit in benefits],
     ]
     if upi_id:
@@ -129,6 +130,7 @@ def _build_topup_caption(
     lines = [
         f"⚡ <b>Search Top-Up — {escape_html(pack.get('label', ''))}</b>",
         f"• Searches Credited: <b>{total} searches</b>{escape_html(bonus_line)}",
+        "• Stream Online: <b>Included</b> (uses 1 extra balance per stream)",
         f"• Exact Amount: <b>{amount_text}</b>",
         "• Validity: <b>Never expires</b> (used after your daily quota resets)",
     ]
@@ -198,7 +200,8 @@ async def _render_plans(
 
     lines = [
         "<b>💎 Premium Subscription Plans (INR ₹)</b>\n",
-        "Upgrade for higher daily search quota, fast direct delivery, and priority movie requests.\n",
+        "Upgrade for higher daily quota, fast direct delivery, priority movie requests, and <b>Stream Online</b>.\n",
+        "<i>📺 Note: Stream Online is for paid members only (not available for Free users) and counts toward your plan's daily quota (1 stream = 1 quota).</i>\n",
     ]
     for plan in plans:
         lines.append(format_plan_line(plan))
@@ -248,7 +251,7 @@ async def cb_topup_menu(
     lines = [
         "<b>⚡ Search Top-Up Wallet</b>\n",
         f"• Extra Top-Up Balance: <b>{balance}</b> searches\n",
-        "Extra searches never reset at midnight IST and are automatically used only after your daily quota ends.\n",
+        "Extra searches never reset at midnight IST, are used after your daily quota ends, and also unlock <b>Stream Online</b> (1 stream = 1 balance).\n",
     ]
     for pack in TOPUP_PACKS:
         lines.append(format_topup_line(pack))

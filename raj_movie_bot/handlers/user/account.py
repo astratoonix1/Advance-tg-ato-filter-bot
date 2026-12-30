@@ -45,6 +45,20 @@ async def _build_account_text(
     expiry = format_datetime(tier["expires_at"]) if tier["expires_at"] else "N/A"
     uname = f"@{escape_html(username)}" if username else "Not set"
     reset_line = f"• Quota Resets: <b>{tier.get('reset_note', QUOTA_RESET_NOTE)}</b>\n"
+    if tier["tier"] == "admin":
+        stream_line = "• Stream Online: <b>Unlimited (Admin)</b>\n"
+    elif tier["tier"] == "premium":
+        stream_line = (
+            f"• Stream Online: <b>Included</b> "
+            f"(up to {tier['daily_limit']}/day · uses daily quota)\n"
+        )
+    elif int(tier.get("extra_searches", 0) or 0) > 0:
+        stream_line = (
+            f"• Stream Online: <b>Included</b> "
+            f"(uses Top-Up balance: {tier['extra_searches']} left)\n"
+        )
+    else:
+        stream_line = "• Stream Online: <b>Locked</b> (Premium / Top-Up only)\n"
     return (
         f"<b>My Account</b>\n\n"
         f"• Name: <b>{escape_html(first_name)}</b>\n"
@@ -54,6 +68,7 @@ async def _build_account_text(
         f"• Used Today: <b>{tier['used_today']} / {tier['daily_limit']}</b>\n"
         f"• Remaining: <b>{tier['remaining']}</b>\n"
         f"• Extra Top-Up Balance: <b>{tier.get('extra_searches', 0)}</b> searches\n"
+        f"{stream_line}"
         f"{reset_line}"
         f"• Premium Expiry: <b>{expiry}</b>\n"
         f"• Language: <b>{SUPPORTED_LANGUAGES.get(lang, 'English')}</b>"

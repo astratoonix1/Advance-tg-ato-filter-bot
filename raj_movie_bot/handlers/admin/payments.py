@@ -91,12 +91,19 @@ async def cb_review_payment(
                         int(updated["user_id"]),
                         f"🎉 Your payment <b>{payment_id}</b> has been verified and approved!\n"
                         f"Added <b>+{added}</b> searches to your wallet.\n"
-                        f"• Extra Top-Up Balance: <b>{new_balance}</b> searches",
+                        f"• Extra Top-Up Balance: <b>{new_balance}</b> searches\n"
+                        "• 📺 Stream Online: Unlocked (uses 1 balance per stream)",
                     )
                 except TelegramAPIError:
                     pass
             else:
                 expiry = format_datetime(result.get("expires_at"))
+                daily_limit = int(result.get("daily_search_limit", 0) or 0)
+                stream_note = (
+                    f"\n• 📺 Stream Online: Up to <b>{daily_limit}/day</b> (uses your daily quota)"
+                    if daily_limit > 0
+                    else "\n• 📺 Stream Online: Unlocked (uses your daily quota)"
+                )
                 await safe_edit_caption_or_text(
                     callback,
                     f"✅ Approved <code>{payment_id}</code> for user <code>{updated['user_id']}</code>.\n"
@@ -107,7 +114,7 @@ async def cb_review_payment(
                     await bot.send_message(
                         int(updated["user_id"]),
                         f"🎉 Your payment <b>{payment_id}</b> has been verified and approved!\n"
-                        f"Premium is now active until <b>{expiry}</b>.",
+                        f"Premium is now active until <b>{expiry}</b>.{stream_note}",
                     )
                 except TelegramAPIError:
                     pass
