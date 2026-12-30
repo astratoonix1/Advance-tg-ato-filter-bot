@@ -284,6 +284,14 @@ class _InMemoryCollection:
                 return dict(doc)
         return None
 
+    async def update_many(self, filt: dict, update: dict):
+        matched = 0
+        for doc in self.docs:
+            if self._matches(doc, filt):
+                self._apply(doc, update, is_insert=False)
+                matched += 1
+        return types.SimpleNamespace(matched_count=matched, modified_count=matched)
+
     async def create_indexes(self, indexes: list) -> None:
         self.indexes.extend(indexes)
 
@@ -435,14 +443,23 @@ class TestFeaturesV5(unittest.TestCase):
                 {"$set": {"key": "runtime_flags", "value": {"free_daily_search_limit": 20}}},
                 upsert=True,
             )
-            self.assertEqual(MIGRATIONS[-1][0], 5)
-            self.assertEqual(MIGRATIONS[-1][1], "daily_quota_ist_and_limit_3")
+            self.assertEqual(MIGRATIONS[4][0], 5)
+            self.assertEqual(MIGRATIONS[4][1], "daily_quota_ist_and_limit_3")
+            self.assertEqual(MIGRATIONS[-1][0], 6)
+            self.assertEqual(MIGRATIONS[-1][1], "update_plan_tiers_and_quotas")
 
+            await db[Collections.PREMIUM_USERS].update_one(
+                {"user_id": 901},
+                {"$set": {"user_id": 901, "plan_id": "plan_7d", "daily_search_limit": 250, "active": True}},
+                upsert=True,
+            )
             applied = await run_migrations(db, _make_settings(free_daily_search_limit=20))
-            self.assertEqual(applied, 1)
+            self.assertEqual(applied, 2)
             flags_doc = await db[Collections.BOT_SETTINGS].find_one({"key": "runtime_flags"})
             self.assertEqual(flags_doc["value"]["free_daily_search_limit"], 3)
             self.assertGreaterEqual(len(db[Collections.DAILY_USAGE].indexes), 2)
+            prem_doc = await db[Collections.PREMIUM_USERS].find_one({"user_id": 901})
+            self.assertEqual(prem_doc["daily_search_limit"], 15)
 
         asyncio.run(_run())
 
@@ -1113,6 +1130,44 @@ class TestFeaturesV5(unittest.TestCase):
             )
             mv_tok = kb_mv.inline_keyboard[0][0].callback_data.split(":", 2)[2]
             self.assertNotEqual(mv_tok, _query_token("Tenet"))
+
+        asyncio.run(_run())
+
+    def test_premium_per_plan_daily_quota_enforced(self) -> None:
+        async def _run() -> None:
+            db = _InMemoryDB()
+            repos = _QuotaRepos(db)
+
+            async def _get_prem(uid: int):
+                if uid == 910:
+                    return {"user_id": 910, "plan_id": "plan_7d", "daily_search_limit": 15}
+                if uid == 920:
+                    return {"user_id": 920, "plan_id": "plan_30d", "daily_search_limit": 20}
+                return None
+
+            repos.get_premium = _get_prem  # type: ignore[method-assign]
+            premium = PremiumService(repos, _make_settings())
+
+            # Starter (plan_7d): allows exactly 15/day, blocks #16
+            for i in range(15):
+                ok, info = await premium.consume_request(910, handler="starter_test")
+                self.assertTrue(ok, f"Starter request #{i + 1} should be allowed")
+                self.assertEqual(info["daily_limit"], 15)
+            ok16, info16 = await premium.consume_request(910, handler="starter_test")
+            self.assertFalse(ok16)
+            self.assertEqual(info16["used_today"], 15)
+            self.assertEqual(info16["remaining"], 0)
+            allowed_chk, _ = await premium.check_search_allowed(910, handler="starter_chk")
+            self.assertFalse(allowed_chk)
+
+            # Monthly (plan_30d): allows exactly 20/day, blocks #21
+            for i in range(20):
+                ok, info = await premium.consume_request(920, handler="monthly_test")
+                self.assertTrue(ok, f"Monthly request #{i + 1} should be allowed")
+                self.assertEqual(info["daily_limit"], 20)
+            ok21, info21 = await premium.consume_request(920, handler="monthly_test")
+            self.assertFalse(ok21)
+            self.assertEqual(info21["used_today"], 20)
 
         asyncio.run(_run())
 

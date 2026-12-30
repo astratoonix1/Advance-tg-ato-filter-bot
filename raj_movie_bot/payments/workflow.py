@@ -15,6 +15,7 @@ from __future__ import annotations
 from enum import Enum
 from typing import TYPE_CHECKING, Any
 
+from payments.plans import resolve_plan_daily_limit
 from utils.security import is_valid_payment_reference
 
 if TYPE_CHECKING:
@@ -65,12 +66,16 @@ class PaymentWorkflow:
         plan = await self._repos.get_plan(plan_id)
         if not plan or not plan.get("active"):
             raise ValueError("Selected subscription plan is not available.")
+        amount = int(plan.get("price", 0))
+        duration_days = int(plan.get("duration_days", 0))
+        if amount <= 0 or duration_days <= 0:
+            raise ValueError("Selected subscription plan has invalid pricing configuration.")
 
         payment = await self._repos.create_payment_request(
             user_id=user_id,
             plan_id=plan_id,
-            duration_days=int(plan["duration_days"]),
-            amount=int(plan["price"]),
+            duration_days=duration_days,
+            amount=amount,
             currency=str(plan.get("currency", "INR")),
             reference_id=clean_ref,
             proof_file_id=proof_file_id,
@@ -110,7 +115,7 @@ class PaymentWorkflow:
             raise ValueError("Payment was already processed concurrently.")
 
         plan = await self._repos.get_plan(str(updated["plan_id"]))
-        daily_limit = int((plan or {}).get("daily_search_limit", 250))
+        daily_limit = resolve_plan_daily_limit(plan, plan_id=str(updated["plan_id"]))
 
         premium = await self._repos.grant_premium(
             user_id=int(updated["user_id"]),

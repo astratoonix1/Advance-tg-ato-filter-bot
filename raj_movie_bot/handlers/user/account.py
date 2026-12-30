@@ -68,21 +68,6 @@ async def cmd_account(
     is_admin: bool = False,
 ) -> None:
     user = message.from_user
-    allowed, tier_info = await premium.check_search_allowed(
-        user.id,
-        is_admin=is_admin,
-        handler="cmd_account",
-    )
-    if not allowed:
-        if tier_info.get("error"):
-            await message.answer(QUOTA_ERROR_TEXT, link_preview_options=_NO_PREVIEW)
-            return
-        await message.answer(
-            format_quota_exceeded_text(tier_info["daily_limit"]),
-            reply_markup=quota_exceeded_keyboard(is_group=getattr(message.chat, "type", "") in ("group", "supergroup")),
-            link_preview_options=_NO_PREVIEW,
-        )
-        return
     text = await _build_account_text(
         user.id,
         user.first_name or "User",
@@ -103,23 +88,6 @@ async def cb_account(
     is_admin: bool = False,
 ) -> None:
     user = callback.from_user
-    allowed, tier_info = await premium.check_search_allowed(
-        user.id,
-        is_admin=is_admin,
-        handler="cb_account",
-    )
-    if not allowed:
-        if tier_info.get("error"):
-            await safe_edit_or_send(callback, QUOTA_ERROR_TEXT)
-            await callback.answer("Please try again shortly.", show_alert=True)
-            return
-        await safe_edit_or_send(
-            callback,
-            format_quota_exceeded_text(tier_info["daily_limit"]),
-            reply_markup=quota_exceeded_keyboard(is_group=False),
-        )
-        await callback.answer("Free quota expired.", show_alert=True)
-        return
     text = await _build_account_text(
         user.id,
         user.first_name or "User",

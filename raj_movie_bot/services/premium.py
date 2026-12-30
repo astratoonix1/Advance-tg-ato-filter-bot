@@ -143,7 +143,7 @@ class PremiumService:
             return {
                 "tier": "premium",
                 "is_premium": True,
-                "is_exempt": True,
+                "is_exempt": False,
                 "badge": "PREMIUM",
                 "daily_limit": limit,
                 "used_today": used,
@@ -236,13 +236,14 @@ class PremiumService:
                 return True, info
 
             if info["tier"] == "premium":
-                _, new_count = await self._repos.try_consume_daily_usage(
+                allowed, new_count = await self._repos.try_consume_daily_usage(
                     int(user_id),
                     int(info["daily_limit"]),
                     date_key=day,
                 )
-                updated = await self.get_user_tier_info(user_id, is_admin=is_admin)
-                updated["used_today"] = new_count
+                updated = dict(info)
+                updated["used_today"] = int(new_count)
+                updated["remaining"] = max(0, int(info["daily_limit"]) - int(new_count))
                 _log_quota_decision(
                     user_id=int(user_id),
                     is_owner_or_admin=False,
@@ -251,9 +252,9 @@ class PremiumService:
                     limit=int(info["daily_limit"]),
                     date_key=day,
                     handler=handler,
-                    allowed=True,
+                    allowed=bool(allowed),
                 )
-                return True, updated
+                return bool(allowed), updated
 
             allowed, new_count = await self._repos.try_consume_daily_usage(
                 int(user_id),

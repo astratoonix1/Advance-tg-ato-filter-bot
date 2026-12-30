@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from database.collections import DEFAULT_PLANS
 from utils.security import escape_html
 
 _PLAN_EMOJI_BY_DAYS = {
@@ -19,6 +20,58 @@ _PLAN_EMOJI_BY_DAYS = {
     180: "🚀",
     365: "👑",
 }
+_DEFAULT_PLANS_BY_ID: dict[str, dict[str, Any]] = {
+    str(p["plan_id"]): p for p in DEFAULT_PLANS
+}
+_DEFAULT_PLANS_BY_DAYS: dict[int, dict[str, Any]] = {
+    int(p["duration_days"]): p for p in DEFAULT_PLANS
+}
+
+
+def get_default_plan(plan_id: str = "", duration_days: int | None = None) -> dict[str, Any] | None:
+    """Lookup canonical plan defaults by plan_id or duration_days."""
+    if plan_id and str(plan_id) in _DEFAULT_PLANS_BY_ID:
+        return _DEFAULT_PLANS_BY_ID[str(plan_id)]
+    if duration_days is not None and int(duration_days) in _DEFAULT_PLANS_BY_DAYS:
+        return _DEFAULT_PLANS_BY_DAYS[int(duration_days)]
+    return None
+
+
+def resolve_plan_daily_limit(
+    plan: dict[str, Any] | None,
+    *,
+    plan_id: str = "",
+    fallback: int = 15,
+) -> int:
+    """Return authoritative per-plan daily search quota (15/20/35/50/100)."""
+    if isinstance(plan, dict) and plan.get("daily_search_limit") is not None:
+        try:
+            val = int(plan["daily_search_limit"])
+            if val > 0:
+                return val
+        except (TypeError, ValueError):
+            pass
+    default = get_default_plan(
+        plan_id or str((plan or {}).get("plan_id") or ""),
+        (plan or {}).get("duration_days"),
+    )
+    if default and default.get("daily_search_limit"):
+        return int(default["daily_search_limit"])
+    return max(1, int(fallback))
+
+
+def resolve_plan_benefits(plan: dict[str, Any] | None) -> list[str]:
+    """Return clean list of benefits for a plan, falling back to canonical defaults."""
+    if isinstance(plan, dict):
+        raw = plan.get("benefits")
+        if isinstance(raw, list) and raw:
+            return [str(item).strip() for item in raw if str(item).strip()]
+        if isinstance(raw, str) and raw.strip():
+            return [part.strip() for part in raw.split("·") if part.strip()]
+        default = get_default_plan(str(plan.get("plan_id") or ""), plan.get("duration_days"))
+        if default and isinstance(default.get("benefits"), list):
+            return [str(item).strip() for item in default["benefits"] if str(item).strip()]
+    return ["Fast Direct Delivery", "Priority Requests"]
 
 
 def currency_symbol(currency: str | None) -> str:
@@ -37,12 +90,15 @@ def format_amount(price: int | float, currency: str | None = "INR") -> str:
 def plan_per_day_text(price: int | float, duration_days: int, currency: str | None = "INR") -> str:
     days = max(1, int(duration_days or 1))
     sym = currency_symbol(currency)
-    per_day = float(price) / days
-    return f"~{sym}{per_day:.2f}/day"
+    price_f = float(price)
+    per_day = price_f / days
+    is_exact = abs(round(price_f * 100) % days) == 0 and round(price_f * 100) == round(price_f, 2) * 100
+    prefix = "" if is_exact else "~"
+    return f"{prefix}{sym}{per_day:.2f}/day"
 
 
 def plan_button_label(plan: dict[str, Any]) -> str:
-    """Return crisp emoji button label such as '⭐ 7 Days — ₹10'."""
+    """Return crisp emoji button label such as '⭐ 7 Days — ₹35'."""
     days = int(plan.get("duration_days", 30))
     price = int(plan.get("price", 0))
     currency = str(plan.get("currency", "INR"))
@@ -53,20 +109,24 @@ def plan_button_label(plan: dict[str, Any]) -> str:
 # --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
 def format_plan_line(plan: dict[str, Any]) -> str:
-    """Format an INR plan cleanly for inline listings."""
+    """Format an INR plan cleanly for inline listings without duplicate per-day badges."""
     name = escape_html(plan.get("name", "Plan"))
     days = int(plan.get("duration_days", 30))
     price = int(plan.get("price", 0))
     currency = str(plan.get("currency", "INR"))
     emoji = escape_html(str(plan.get("emoji") or _PLAN_EMOJI_BY_DAYS.get(days, "💎")))
-    limit = int(plan.get("daily_search_limit", 250))
+    limit = resolve_plan_daily_limit(plan)
+    benefits = " · ".join(escape_html(b) for b in resolve_plan_benefits(plan))
     amount_text = escape_html(format_amount(price, currency))
-    per_day = escape_html(plan_per_day_text(price, days, currency))
+    per_day_raw = plan_per_day_text(price, days, currency)
+    per_day = escape_html(per_day_raw)
     badge = str(plan.get("badge") or "").strip()
+    if badge and badge.lstrip("~").lower() == per_day_raw.lstrip("~").lower():
+        badge = ""
     badge_suffix = f" · <i>{escape_html(badge)}</i>" if badge else ""
     return (
         f"{emoji} <b>{name}</b> — <b>{amount_text}</b> ({per_day}){badge_suffix}\n"
-        f"  Daily Quota: <b>{limit}</b> searches · Fast Direct Delivery · Priority Requests"
+        f"  Daily Quota: <b>{limit}</b> searches/day · {benefits}"
     )
 
 

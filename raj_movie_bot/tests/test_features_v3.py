@@ -158,26 +158,35 @@ class TestFeaturesV3(unittest.TestCase):
         asyncio.run(run())
 
     def test_inr_default_plans_and_migration_003_present(self) -> None:
+        from payments.plans import format_plan_line, plan_per_day_text
+
         expected = [
-            ("plan_7d", 7, 10, "⭐ 7 Days — ₹10"),
-            ("plan_30d", 30, 35, "🔥 30 Days — ₹35"),
-            ("plan_90d", 90, 99, "💎 90 Days — ₹99"),
-            ("plan_180d", 180, 179, "🚀 180 Days — ₹179"),
-            ("plan_365d", 365, 299, "👑 365 Days — ₹299"),
+            ("plan_7d", 7, 35, 15, "₹5.00/day", "", "⭐ 7 Days — ₹35", "Fast Direct Delivery · Priority Requests"),
+            ("plan_30d", 30, 119, 20, "~₹3.97/day", "Popular · Save ~21%", "🔥 30 Days — ₹119", "Fast Delivery · Priority Requests · Admin Support"),
+            ("plan_90d", 90, 299, 35, "~₹3.32/day", "Save ~34%", "💎 90 Days — ₹299", "Priority Support · Faster Uploads · No Wait Queue"),
+            ("plan_180d", 180, 529, 50, "~₹2.94/day", "Save ~41%", "🚀 180 Days — ₹529", "Full Admin Support · Website Support · Early Access"),
+            ("plan_365d", 365, 899, 100, "~₹2.46/day", "Best Value · Save ~51%", "👑 365 Days — ₹899", "Full Admin Care · Website Support · Premium User List · Custom Requests"),
         ]
         self.assertEqual(len(DEFAULT_PLANS), 5)
-        for plan, (pid, days, price, label) in zip(DEFAULT_PLANS, expected):
+        for plan, (pid, days, price, quota, per_day, badge, label, benefits) in zip(DEFAULT_PLANS, expected):
             self.assertEqual(plan["plan_id"], pid)
             self.assertEqual(plan["duration_days"], days)
             self.assertEqual(plan["price"], price)
+            self.assertEqual(plan["daily_search_limit"], quota)
+            self.assertEqual(plan["badge"], badge)
             self.assertEqual(plan["currency"], "INR")
             self.assertEqual(format_amount(price, "INR"), f"₹{price}")
+            self.assertEqual(plan_per_day_text(price, days, "INR"), per_day)
             self.assertEqual(plan_button_label(plan), label)
+            line = format_plan_line(plan)
+            self.assertIn(f"Daily Quota: <b>{quota}</b> searches/day · {benefits}", line)
+            self.assertNotIn("1.43", line)
 
         self.assertEqual(Collections.PENDING_DELETES, "pending_deletes")
         migrations_py = (ROOT / "database" / "migrations.py").read_text(encoding="utf-8")
         self.assertIn("update_inr_plans_and_pending_deletes", migrations_py)
         self.assertIn('(3, "update_inr_plans_and_pending_deletes"', migrations_py)
+        self.assertIn('(6, "update_plan_tiers_and_quotas"', migrations_py)
         self.assertIn("Collections.PENDING_DELETES", migrations_py)
         self.assertIn("premium_daily_search_limit", migrations_py)
 

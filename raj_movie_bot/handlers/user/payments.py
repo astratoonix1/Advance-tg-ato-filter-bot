@@ -23,7 +23,13 @@ from config import Settings
 from database.repositories import DatabaseRepositories
 from keyboards.admin_kb import admin_payment_review_keyboard
 from keyboards.user_kb import payment_qr_keyboard, plans_keyboard
-from payments.plans import format_amount, format_plan_line, plan_per_day_text
+from payments.plans import (
+    format_amount,
+    format_plan_line,
+    plan_per_day_text,
+    resolve_plan_benefits,
+    resolve_plan_daily_limit,
+)
 from payments.workflow import PaymentWorkflow
 from utils.log_channel import LogChannelService
 from utils.pagination import parse_callback_data
@@ -75,7 +81,8 @@ def _build_payment_caption(
     days = int(plan.get("duration_days", 30))
     price = int(plan.get("price", 0))
     currency = str(plan.get("currency", "INR"))
-    limit = int(plan.get("daily_search_limit", 250))
+    limit = resolve_plan_daily_limit(plan)
+    benefits = resolve_plan_benefits(plan)
     amount_text = escape_html(format_amount(price, currency))
     per_day = escape_html(plan_per_day_text(price, days, currency))
 
@@ -85,9 +92,8 @@ def _build_payment_caption(
         f"• Exact Amount: <b>{amount_text}</b> ({per_day})",
         "",
         "<b>Benefits Included:</b>",
-        f"• {limit} Daily Searches",
-        "• Fast Direct Delivery",
-        "• Priority Movie Requests",
+        f"• {limit} Searches/Day",
+        *[f"• {escape_html(benefit)}" for benefit in benefits],
     ]
     if upi_id:
         lines.append(f"\n📲 <b>UPI ID (tap to copy):</b> <code>{escape_html(upi_id)}</code>")

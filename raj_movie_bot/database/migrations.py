@@ -259,12 +259,39 @@ async def _migration_005_daily_quota_ist_and_limit_3(
     )
 
 
+async def _migration_006_update_plan_tiers_and_quotas(
+    db: AsyncIOMotorDatabase, _settings: Settings
+) -> None:
+    """Upsert updated INR plan pricing, badges, benefits, and per-plan daily search quotas."""
+    now = utc_now()
+    for plan in DEFAULT_PLANS:
+        doc = {
+            **plan,
+            "currency": "INR",
+            "active": True,
+            "updated_at": now,
+        }
+        await db[Collections.SUBSCRIPTIONS].update_one(
+            {"plan_id": plan["plan_id"]},
+            {
+                "$set": doc,
+                "$setOnInsert": {"created_at": now},
+            },
+            upsert=True,
+        )
+        await db[Collections.PREMIUM_USERS].update_many(
+            {"plan_id": plan["plan_id"]},
+            {"$set": {"daily_search_limit": int(plan["daily_search_limit"]), "updated_at": now}},
+        )
+
+
 MIGRATIONS: list[tuple[int, str, MigrationFn]] = [
     (1, "seed_settings_and_plans", _migration_001_seed_settings_and_plans),
     (2, "normalize_file_fields", _migration_002_normalize_file_fields),
     (3, "update_inr_plans_and_pending_deletes", _migration_003_update_inr_plans_and_pending_deletes),
     (4, "requests_and_autopost", _migration_004_requests_and_autopost),
     (5, "daily_quota_ist_and_limit_3", _migration_005_daily_quota_ist_and_limit_3),
+    (6, "update_plan_tiers_and_quotas", _migration_006_update_plan_tiers_and_quotas),
 ]
 
 
