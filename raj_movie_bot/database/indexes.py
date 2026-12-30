@@ -4,7 +4,7 @@
 #                             Keep original copyright & creator credit intact.
 # ---------------------------------------------------------------------------
 
-"""Idempotent MongoDB index creation across all 16 collections."""
+"""Idempotent MongoDB index creation across all 17 collections."""
 
 from __future__ import annotations
 
@@ -119,6 +119,10 @@ async def ensure_indexes(db: AsyncIOMotorDatabase) -> None:
         Collections.UPDATE_CHANNEL_POSTS: [
             IndexModel([("query_token", ASCENDING)], unique=True, name="uniq_update_post_token"),
             IndexModel([("normalized_title", ASCENDING), ("posted_at", DESCENDING)], name="idx_update_post_title_time"),
+        ],
+        Collections.DAILY_USAGE: [
+            IndexModel([("user_id", ASCENDING), ("date_key", ASCENDING)], unique=True, name="uniq_daily_usage_user_date"),
+            IndexModel([("date_key", ASCENDING)], name="idx_daily_usage_date"),
         ],
     }
 

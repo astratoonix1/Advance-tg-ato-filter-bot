@@ -150,6 +150,21 @@ async def main() -> None:
     repos = DatabaseRepositories(db)
     backup_manager = BackupManager(db, backup_dir=settings.backup_dir)
 
+    if settings.free_daily_search_limit > 3:
+        logger.warning(
+            "FREE_DAILY_SEARCH_LIMIT env var is set to %s (above recommended limit of 3).",
+            settings.free_daily_search_limit,
+        )
+    _rt_flags = await repos.get_setting("runtime_flags", {}) or {}
+    _effective_free_limit = int(_rt_flags.get("free_daily_search_limit", settings.free_daily_search_limit or 3) or 3)
+    if _effective_free_limit > 3:
+        logger.warning(
+            "Effective MongoDB runtime_flags.free_daily_search_limit is %s (> 3)! "
+            "Run /setlimit free 3 or re-check Migration 005.",
+            _effective_free_limit,
+        )
+    logger.info("Effective free_daily_search_limit (Asia/Kolkata IST): %s", _effective_free_limit)
+
     # 2. Cache (Redis with bounded memory fallback)
     cache = CacheService(redis_url=settings.redis_url, prefix=settings.redis_key_prefix)
     await cache.connect()

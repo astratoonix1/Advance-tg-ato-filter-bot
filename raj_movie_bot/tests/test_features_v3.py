@@ -97,7 +97,7 @@ class TestFeaturesV3(unittest.TestCase):
         self.assertIn("select_rotating_banner(", start_py)
         self.assertIn("_LAST_BANNER_INDEX_BY_USER", start_py)
         self.assertIn("link_preview_options=_NO_PREVIEW", start_py)
-        self.assertIn("deliver_indexed_file(", start_py)
+        self.assertIn("send_file_to_pm(", start_py)
 
     def test_poster_get_file_and_request_fallback_wiring(self) -> None:
         user_kb = (ROOT / "keyboards" / "user_kb.py").read_text(encoding="utf-8")
@@ -114,7 +114,7 @@ class TestFeaturesV3(unittest.TestCase):
         self.assertIn('@router.callback_query(F.data.startswith("getpg:"))', disc_py)
         self.assertIn('@router.callback_query(F.data.startswith("dbmv:"))', disc_py)
         self.assertIn('@router.callback_query(F.data.startswith("reqmv:"))', disc_py)
-        self.assertIn("deliver_indexed_file(", disc_py)
+        self.assertIn("handle_file_delivery_callback(", disc_py)
         self.assertIn("file_selector_keyboard(", disc_py)
         self.assertIn("movie_poster_keyboard(", disc_py)
         self.assertIn("render_screen(", disc_py)

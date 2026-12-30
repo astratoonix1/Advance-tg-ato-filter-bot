@@ -23,11 +23,12 @@ from keyboards.user_kb import (
     discovery_pagination_keyboard,
     file_selector_keyboard,
     movie_poster_keyboard,
+    quota_exceeded_keyboard,
     top_searches_keyboard,
 )
 from services.cache import CacheService
-from services.file_delivery import deliver_indexed_file
 from services.movie_requests import submit_movie_request
+from services.premium import QUOTA_ERROR_TEXT, PremiumService, format_quota_exceeded_text
 from tmdb.client import TMDBClient
 from tmdb.formatter import format_movie_card, poster_url
 from utils.log_channel import LogChannelService
@@ -193,13 +194,55 @@ async def _send_movie_poster_card(
 
 # --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
-async def cmd_trending(message: Message, tmdb: TMDBClient, repos: DatabaseRepositories, t: Translator) -> None:
+async def cmd_trending(
+    message: Message,
+    tmdb: TMDBClient,
+    repos: DatabaseRepositories,
+    premium: PremiumService,
+    t: Translator,
+    is_admin: bool = False,
+) -> None:
+    allowed, tier_info = await premium.check_search_allowed(
+        message.from_user.id,
+        is_admin=is_admin,
+        handler="cmd_trending",
+    )
+    if not allowed:
+        if tier_info.get("error"):
+            await message.answer(QUOTA_ERROR_TEXT, link_preview_options=_NO_PREVIEW)
+            return
+        await message.answer(
+            format_quota_exceeded_text(tier_info["daily_limit"]),
+            reply_markup=quota_exceeded_keyboard(is_group=getattr(message.chat, "type", "") in ("group", "supergroup")),
+            link_preview_options=_NO_PREVIEW,
+        )
+        return
     text, kb = await _show_discovery(category="trending", page=1, tmdb=tmdb, repos=repos, t=t)
     await message.answer(text, reply_markup=kb, link_preview_options=_NO_PREVIEW)
 
 
 @router.message(Command("top"))
-async def cmd_top(message: Message, t: Translator) -> None:
+async def cmd_top(
+    message: Message,
+    premium: PremiumService,
+    t: Translator,
+    is_admin: bool = False,
+) -> None:
+    allowed, tier_info = await premium.check_search_allowed(
+        message.from_user.id,
+        is_admin=is_admin,
+        handler="cmd_top",
+    )
+    if not allowed:
+        if tier_info.get("error"):
+            await message.answer(QUOTA_ERROR_TEXT, link_preview_options=_NO_PREVIEW)
+            return
+        await message.answer(
+            format_quota_exceeded_text(tier_info["daily_limit"]),
+            reply_markup=quota_exceeded_keyboard(is_group=getattr(message.chat, "type", "") in ("group", "supergroup")),
+            link_preview_options=_NO_PREVIEW,
+        )
+        return
     text = (
         "🔥 <b>Top Searches</b>\n\n"
         "Pick a category below to explore trending, popular, latest, or top rated movies."
@@ -208,13 +251,56 @@ async def cmd_top(message: Message, t: Translator) -> None:
 
 
 @router.message(Command("latest"))
-async def cmd_latest(message: Message, tmdb: TMDBClient, repos: DatabaseRepositories, t: Translator) -> None:
+async def cmd_latest(
+    message: Message,
+    tmdb: TMDBClient,
+    repos: DatabaseRepositories,
+    premium: PremiumService,
+    t: Translator,
+    is_admin: bool = False,
+) -> None:
+    allowed, tier_info = await premium.check_search_allowed(
+        message.from_user.id,
+        is_admin=is_admin,
+        handler="cmd_latest",
+    )
+    if not allowed:
+        if tier_info.get("error"):
+            await message.answer(QUOTA_ERROR_TEXT, link_preview_options=_NO_PREVIEW)
+            return
+        await message.answer(
+            format_quota_exceeded_text(tier_info["daily_limit"]),
+            reply_markup=quota_exceeded_keyboard(is_group=getattr(message.chat, "type", "") in ("group", "supergroup")),
+            link_preview_options=_NO_PREVIEW,
+        )
+        return
     text, kb = await _show_discovery(category="latest", page=1, tmdb=tmdb, repos=repos, t=t)
     await message.answer(text, reply_markup=kb, link_preview_options=_NO_PREVIEW)
 
 
 @router.message(Command("tmdb"))
-async def cmd_tmdb_search(message: Message, tmdb: TMDBClient, t: Translator) -> None:
+async def cmd_tmdb_search(
+    message: Message,
+    tmdb: TMDBClient,
+    premium: PremiumService,
+    t: Translator,
+    is_admin: bool = False,
+) -> None:
+    allowed, tier_info = await premium.check_search_allowed(
+        message.from_user.id,
+        is_admin=is_admin,
+        handler="cmd_tmdb",
+    )
+    if not allowed:
+        if tier_info.get("error"):
+            await message.answer(QUOTA_ERROR_TEXT, link_preview_options=_NO_PREVIEW)
+            return
+        await message.answer(
+            format_quota_exceeded_text(tier_info["daily_limit"]),
+            reply_markup=quota_exceeded_keyboard(is_group=getattr(message.chat, "type", "") in ("group", "supergroup")),
+            link_preview_options=_NO_PREVIEW,
+        )
+        return
     if not tmdb.is_configured:
         await message.answer(
             "TMDB search is not configured yet. Please send any movie name to search indexed files directly.",
@@ -256,8 +342,29 @@ async def cb_discovery(
     callback: CallbackQuery,
     tmdb: TMDBClient,
     repos: DatabaseRepositories,
+    premium: PremiumService,
     t: Translator,
+    is_admin: bool = False,
 ) -> None:
+    allowed, tier_info = await premium.check_search_allowed(
+        callback.from_user.id,
+        is_admin=is_admin,
+        handler="cb_discovery",
+    )
+    if not allowed:
+        if tier_info.get("error"):
+            await render_screen(callback, text=QUOTA_ERROR_TEXT, reply_markup=None, photo=None, preserve_media=True)
+            await callback.answer("Please try again shortly.", show_alert=True)
+            return
+        await render_screen(
+            callback,
+            text=format_quota_exceeded_text(tier_info["daily_limit"]),
+            reply_markup=quota_exceeded_keyboard(is_group=False),
+            photo=None,
+            preserve_media=True,
+        )
+        await callback.answer("Free quota expired.", show_alert=True)
+        return
     parts = parse_callback_data(callback.data, "disc")
     if not parts or len(parts) < 2:
         await callback.answer()
@@ -278,7 +385,28 @@ async def cb_tmdb_details(
     tmdb: TMDBClient,
     repos: DatabaseRepositories,
     cache: CacheService,
+    premium: PremiumService,
+    is_admin: bool = False,
 ) -> None:
+    allowed, tier_info = await premium.check_search_allowed(
+        callback.from_user.id,
+        is_admin=is_admin,
+        handler="cb_tmdb_details",
+    )
+    if not allowed:
+        if tier_info.get("error"):
+            await render_screen(callback, text=QUOTA_ERROR_TEXT, reply_markup=None, photo=None, preserve_media=True)
+            await callback.answer("Please try again shortly.", show_alert=True)
+            return
+        await render_screen(
+            callback,
+            text=format_quota_exceeded_text(tier_info["daily_limit"]),
+            reply_markup=quota_exceeded_keyboard(is_group=False),
+            photo=None,
+            preserve_media=True,
+        )
+        await callback.answer("Free quota expired.", show_alert=True)
+        return
     parts = parse_callback_data(callback.data, "tmdb")
     if not parts:
         await callback.answer()
@@ -323,8 +451,29 @@ async def cb_db_movie_details(
     callback: CallbackQuery,
     repos: DatabaseRepositories,
     cache: CacheService,
+    premium: PremiumService,
+    is_admin: bool = False,
 ) -> None:
     """Open poster/detail card for an indexed Available Movie lacking a TMDB ID."""
+    allowed, tier_info = await premium.check_search_allowed(
+        callback.from_user.id,
+        is_admin=is_admin,
+        handler="cb_db_movie_details",
+    )
+    if not allowed:
+        if tier_info.get("error"):
+            await render_screen(callback, text=QUOTA_ERROR_TEXT, reply_markup=None, photo=None, preserve_media=True)
+            await callback.answer("Please try again shortly.", show_alert=True)
+            return
+        await render_screen(
+            callback,
+            text=format_quota_exceeded_text(tier_info["daily_limit"]),
+            reply_markup=quota_exceeded_keyboard(is_group=False),
+            photo=None,
+            preserve_media=True,
+        )
+        await callback.answer("Free quota expired.", show_alert=True)
+        return
     parts = parse_callback_data(callback.data, "dbmv")
     if not parts:
         await callback.answer()
@@ -364,9 +513,11 @@ async def cb_get_file(
     settings: Settings,
     repos: DatabaseRepositories,
     cache: CacheService,
+    premium: PremiumService,
     t: Translator,
+    is_admin: bool = False,
 ) -> None:
-    """Deliver immediately if 1 file matches, else open a paginated quality/file selector."""
+    """Deliver immediately to PM if 1 file matches, else open a paginated quality/file selector."""
     parts = parse_callback_data(callback.data, "getfile")
     if not parts:
         await callback.answer()
@@ -413,17 +564,39 @@ async def cb_get_file(
         return
 
     if len(matches) == 1:
-        await callback.answer("Sending authorized file...")
-        target_chat_id = callback.from_user.id
-        await deliver_indexed_file(
-            bot,
-            chat_id=target_chat_id,
-            doc=matches[0],
+        from handlers.user.search import handle_file_delivery_callback
+
+        await handle_file_delivery_callback(
+            callback,
+            bot=bot,
             settings=settings,
             repos=repos,
+            cache=cache,
+            premium=premium,
+            doc=matches[0],
             t=t,
-            fallback_message=callback.message,
+            is_admin=is_admin,
         )
+        return
+
+    allowed, tier_info = await premium.check_search_allowed(
+        callback.from_user.id,
+        is_admin=is_admin,
+        handler="cb_get_file_selector",
+    )
+    if not allowed:
+        if tier_info.get("error"):
+            await render_screen(callback, text=QUOTA_ERROR_TEXT, reply_markup=None, photo=None, preserve_media=True)
+            await callback.answer("Please try again shortly.", show_alert=True)
+            return
+        await render_screen(
+            callback,
+            text=format_quota_exceeded_text(tier_info["daily_limit"]),
+            reply_markup=quota_exceeded_keyboard(is_group=False),
+            photo=None,
+            preserve_media=True,
+        )
+        await callback.answer("Free quota expired.", show_alert=True)
         return
 
     serialized = [_serialize_selector_file(doc) for doc in matches]
@@ -454,8 +627,27 @@ async def cb_get_file(
 async def cb_get_file_page(
     callback: CallbackQuery,
     cache: CacheService,
+    premium: PremiumService,
     t: Translator,
+    is_admin: bool = False,
 ) -> None:
+    allowed, tier_info = await premium.check_search_allowed(
+        callback.from_user.id,
+        is_admin=is_admin,
+        handler="cb_get_file_page",
+    )
+    if not allowed:
+        if tier_info.get("error"):
+            await safe_edit_or_send(callback, QUOTA_ERROR_TEXT)
+            await callback.answer("Please try again shortly.", show_alert=True)
+            return
+        await safe_edit_or_send(
+            callback,
+            format_quota_exceeded_text(tier_info["daily_limit"]),
+            reply_markup=quota_exceeded_keyboard(is_group=False),
+        )
+        await callback.answer("Free quota expired.", show_alert=True)
+        return
     parts = parse_callback_data(callback.data, "getpg")
     if not parts or len(parts) < 2:
         await callback.answer()

@@ -236,11 +236,35 @@ async def _migration_004_requests_and_autopost(
     )
 
 
+async def _migration_005_daily_quota_ist_and_limit_3(
+    db: AsyncIOMotorDatabase, settings: Settings
+) -> None:
+    """Set free_daily_search_limit to 3 in existing runtime_flags and index daily_usage."""
+    from pymongo import ASCENDING, IndexModel
+
+    now = utc_now()
+    target_limit = int(settings.free_daily_search_limit or 3)
+    if target_limit > 3:
+        target_limit = 3
+    await db[Collections.BOT_SETTINGS].update_one(
+        {"key": "runtime_flags"},
+        {"$set": {"value.free_daily_search_limit": target_limit, "updated_at": now}},
+        upsert=True,
+    )
+    await db[Collections.DAILY_USAGE].create_indexes(
+        [
+            IndexModel([("user_id", ASCENDING), ("date_key", ASCENDING)], unique=True, name="uniq_daily_usage_user_date"),
+            IndexModel([("date_key", ASCENDING)], name="idx_daily_usage_date"),
+        ]
+    )
+
+
 MIGRATIONS: list[tuple[int, str, MigrationFn]] = [
     (1, "seed_settings_and_plans", _migration_001_seed_settings_and_plans),
     (2, "normalize_file_fields", _migration_002_normalize_file_fields),
     (3, "update_inr_plans_and_pending_deletes", _migration_003_update_inr_plans_and_pending_deletes),
     (4, "requests_and_autopost", _migration_004_requests_and_autopost),
+    (5, "daily_quota_ist_and_limit_3", _migration_005_daily_quota_ist_and_limit_3),
 ]
 
 

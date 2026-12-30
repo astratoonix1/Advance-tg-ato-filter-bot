@@ -4,7 +4,7 @@
 #                             Keep original copyright & creator credit intact.
 # ---------------------------------------------------------------------------
 
-"""Async MongoDB repository layer covering all 16 collections."""
+"""Async MongoDB repository layer covering all 17 collections."""
 
 from __future__ import annotations
 
@@ -166,29 +166,110 @@ class DatabaseRepositories:
             "payments": int(pay_res.deleted_count),
         }
 
-    async def increment_user_search(self, user_id: int) -> int:
-        """Atomically increment daily & total searches, resetting on a new UTC day."""
-        day = today_key()
-        user = await self.get_user(user_id)
-        if not user or user.get("daily_search_date") != day:
-            updated = await self.db[Collections.USERS].find_one_and_update(
-                {"user_id": user_id},
-                {
-                    "$set": {"daily_search_date": day, "daily_searches": 1, "last_active_at": utc_now()},
-                    "$inc": {"total_searches": 1},
-                },
+    async def get_daily_usage(self, user_id: int, date_key: str | None = None) -> int:
+        """Read today's (Asia/Kolkata IST) consumed request count from daily_usage."""
+        day = date_key or today_key()
+        doc = await self.db[Collections.DAILY_USAGE].find_one(
+            {"user_id": int(user_id), "date_key": day},
+            {"count": 1},
+        )
+        return int(doc.get("count", 0)) if doc else 0
+
+    async def try_consume_daily_usage(
+        self,
+        user_id: int,
+        limit: int,
+        date_key: str | None = None,
+    ) -> tuple[bool, int]:
+        """Atomically consume 1 daily quota unit if count < limit (race/double-click safe).
+
+        Returns (allowed, current_count_after_operation).
+        """
+        day = date_key or today_key()
+        safe_limit = max(0, int(limit))
+        now = utc_now()
+        if safe_limit <= 0:
+            current = await self.get_daily_usage(user_id, day)
+            return False, current
+
+        # Ensure document exists atomically without altering existing count
+        try:
+            await self.db[Collections.DAILY_USAGE].update_one(
+                {"user_id": int(user_id), "date_key": day},
+                {"$setOnInsert": {"user_id": int(user_id), "date_key": day, "count": 0, "created_at": now}},
+                upsert=True,
+            )
+        except DuplicateKeyError:
+            # Another concurrent write already created the (user_id, date_key) doc; continue to atomic guard
+            pass
+
+        # Atomic conditional increment prevents concurrent spam/double-click bypass
+        try:
+            updated = await self.db[Collections.DAILY_USAGE].find_one_and_update(
+                {"user_id": int(user_id), "date_key": day, "count": {"$lt": safe_limit}},
+                {"$inc": {"count": 1}, "$set": {"updated_at": now}},
                 return_document=ReturnDocument.AFTER,
             )
-            return int((updated or {}).get("daily_searches", 1))
-        updated = await self.db[Collections.USERS].find_one_and_update(
-            {"user_id": user_id},
+        except DuplicateKeyError:
+            # Guard against upsert+DuplicateKeyError races: re-read non-upsert count and deny if >= limit
+            current = await self.get_daily_usage(user_id, day)
+            return False, max(current, safe_limit)
+        if updated is None:
+            current = await self.get_daily_usage(user_id, day)
+            return False, current
+
+        new_count = int(updated.get("count", 1))
+        # Mirror onto users doc for legacy admin/stats views
+        await self.db[Collections.USERS].update_one(
+            {"user_id": int(user_id)},
             {
-                "$inc": {"daily_searches": 1, "total_searches": 1},
-                "$set": {"last_active_at": utc_now()},
+                "$set": {"daily_search_date": day, "daily_searches": new_count, "last_active_at": now},
+                "$inc": {"total_searches": 1},
             },
+        )
+        return True, new_count
+
+    async def decrement_daily_usage(self, user_id: int, date_key: str | None = None) -> int:
+        """Safely refund 1 quota unit when delivery could not complete (e.g. PM forbidden)."""
+        day = date_key or today_key()
+        updated = await self.db[Collections.DAILY_USAGE].find_one_and_update(
+            {"user_id": int(user_id), "date_key": day, "count": {"$gt": 0}},
+            {"$inc": {"count": -1}, "$set": {"updated_at": utc_now()}},
             return_document=ReturnDocument.AFTER,
         )
-        return int((updated or {}).get("daily_searches", 1))
+        new_count = int(updated.get("count", 0)) if updated else 0
+        await self.db[Collections.USERS].update_one(
+            {"user_id": int(user_id), "daily_search_date": day},
+            {"$set": {"daily_searches": new_count}},
+        )
+        return new_count
+
+    async def increment_user_search(self, user_id: int) -> int:
+        """Atomically increment daily & total searches, resetting on a new IST day."""
+        day = today_key()
+        now = utc_now()
+        try:
+            await self.db[Collections.DAILY_USAGE].update_one(
+                {"user_id": int(user_id), "date_key": day},
+                {"$setOnInsert": {"user_id": int(user_id), "date_key": day, "count": 0, "created_at": now}},
+                upsert=True,
+            )
+        except DuplicateKeyError:
+            pass
+        updated = await self.db[Collections.DAILY_USAGE].find_one_and_update(
+            {"user_id": int(user_id), "date_key": day},
+            {"$inc": {"count": 1}, "$set": {"updated_at": now}},
+            return_document=ReturnDocument.AFTER,
+        )
+        count = int((updated or {}).get("count", 1))
+        await self.db[Collections.USERS].update_one(
+            {"user_id": int(user_id)},
+            {
+                "$set": {"daily_search_date": day, "daily_searches": count, "last_active_at": now},
+                "$inc": {"total_searches": 1},
+            },
+        )
+        return count
 
     async def list_users(self, *, skip: int = 0, limit: int = 20, only_active: bool = False) -> list[dict[str, Any]]:
         query: dict[str, Any] = {"is_banned": False, "is_blocked": {"$ne": True}} if only_active else {}
@@ -511,7 +592,7 @@ class DatabaseRepositories:
         if not doc:
             return None
         expires = ensure_utc(doc.get("expires_at"))
-        if not doc.get("active") or (expires and expires <= utc_now()):
+        if not doc.get("active") or expires is None or expires <= utc_now():
             return None
         return doc
 

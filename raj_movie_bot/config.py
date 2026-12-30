@@ -146,7 +146,7 @@ class Settings:
     tmdb_cache_ttl_seconds: int = 3600
 
     # Search, Delivery & Limits
-    free_daily_search_limit: int = 20
+    free_daily_search_limit: int = 3
     premium_daily_search_limit: int = 250
     results_per_page: int = 8
     search_cache_ttl_seconds: int = 180
@@ -269,7 +269,7 @@ def load_settings(env_file: Path | None = None, *, validate: bool = True) -> Set
         tmdb_api_key=os.getenv("TMDB_API_KEY", "").strip(),
         tmdb_timeout_seconds=_parse_float(os.getenv("TMDB_TIMEOUT_SECONDS"), 12.0, min_value=1.0, name="TMDB_TIMEOUT_SECONDS"),
         tmdb_cache_ttl_seconds=_parse_int(os.getenv("TMDB_CACHE_TTL_SECONDS"), 3600, min_value=60, name="TMDB_CACHE_TTL_SECONDS"),
-        free_daily_search_limit=_parse_int(os.getenv("FREE_DAILY_SEARCH_LIMIT"), 20, min_value=1, name="FREE_DAILY_SEARCH_LIMIT"),
+        free_daily_search_limit=_parse_int(os.getenv("FREE_DAILY_SEARCH_LIMIT"), 3, min_value=1, name="FREE_DAILY_SEARCH_LIMIT"),
         premium_daily_search_limit=_parse_int(os.getenv("PREMIUM_DAILY_SEARCH_LIMIT"), 250, min_value=1, name="PREMIUM_DAILY_SEARCH_LIMIT"),
         results_per_page=_parse_int(os.getenv("RESULTS_PER_PAGE"), 8, min_value=1, name="RESULTS_PER_PAGE"),
         search_cache_ttl_seconds=_parse_int(os.getenv("SEARCH_CACHE_TTL_SECONDS"), 180, min_value=10, name="SEARCH_CACHE_TTL_SECONDS"),

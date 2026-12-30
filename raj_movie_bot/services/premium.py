@@ -4,81 +4,302 @@
 #                             Keep original copyright & creator credit intact.
 # ---------------------------------------------------------------------------
 
-"""Premium membership limits, quota checking, and lifecycle management."""
+"""Premium membership limits, atomic IST daily quota tracking, and fail-closed diagnostics."""
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from config import Settings
 from database.repositories import DatabaseRepositories
 from utils.time_utils import today_key
 
+logger = logging.getLogger(__name__)
+QUOTA_RESET_NOTE = "12:00 AM IST"
+QUOTA_ERROR_TEXT = "⚠️ Unable to verify your daily quota right now. Please try again shortly."
+
+
+def format_quota_exceeded_text(limit: int) -> str:
+    """Return the exact user-facing English free quota expired message."""
+    safe_limit = max(1, int(limit))
+    return (
+        "⛔ <b>Your free quota has expired.</b>\n"
+        f"You have used all <b>{safe_limit}/{safe_limit}</b> free requests for today. "
+        f"Please try again tomorrow (resets at {QUOTA_RESET_NOTE}), "
+        "or upgrade to a Premium Plan for more daily searches."
+    )
+
+
+def _log_quota_decision(
+    *,
+    user_id: int,
+    is_owner_or_admin: bool,
+    bot_premium: bool,
+    used: int,
+    limit: int,
+    date_key: str,
+    handler: str,
+    allowed: bool,
+) -> None:
+    """Emit structured server-side quota diagnostic line for hosting logs."""
+    decision = "ALLOW" if allowed else "BLOCK"
+    logger.info(
+        "[QUOTA] user_id=%s is_owner_or_admin=%s bot_premium=%s used=%s/%s date=%s handler=%s decision=%s",
+        int(user_id),
+        bool(is_owner_or_admin),
+        bool(bot_premium),
+        int(used),
+        int(limit),
+        date_key,
+        handler or "unknown",
+        decision,
+    )
+
+
+def _fail_closed_info(limit: int = 3) -> dict[str, Any]:
+    safe_limit = max(1, int(limit))
+    return {
+        "tier": "free",
+        "is_premium": False,
+        "is_exempt": False,
+        "badge": "FREE",
+        "daily_limit": safe_limit,
+        "used_today": safe_limit,
+        "remaining": 0,
+        "expires_at": None,
+        "plan_id": "free",
+        "reset_note": QUOTA_RESET_NOTE,
+        "history_limit": 0,
+        "error": True,
+    }
+
 
 # --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
 class PremiumService:
-    """Enforces separate Free vs Premium experiences and daily search quotas."""
+    """Enforces Free (default 3/day IST) vs bot-DB Premium/Admin quotas fail-closed.
+
+    NOTE: Telegram's built-in ``from_user.is_premium`` is NEVER consulted. Only
+    ``OWNER_ID``/``ADMIN_IDS`` and active MongoDB ``premium_users`` records with
+    ``active=True`` and ``expires_at > utc_now()`` are exempt.
+    """
 
     def __init__(self, repos: DatabaseRepositories, settings: Settings) -> None:
         self._repos = repos
         self._settings = settings
 
-    async def get_user_tier_info(self, user_id: int, is_admin: bool = False) -> dict[str, Any]:
-        """Return effective tier, daily limit, remaining searches, and expiry."""
-        flags = await self._repos.get_setting("runtime_flags", {}) or {}
-        free_limit = int(flags.get("free_daily_search_limit", self._settings.free_daily_search_limit))
-        default_premium_limit = int(
-            flags.get("premium_daily_search_limit", self._settings.premium_daily_search_limit)
-        )
-
-        user = await self._repos.get_user(user_id) or {}
-        today = today_key()
-        used = int(user.get("daily_searches", 0)) if user.get("daily_search_date") == today else 0
-
+    def _is_privileged(self, user_id: int, is_admin: bool = False) -> bool:
         if is_admin:
+            return True
+        uid = int(user_id)
+        if uid == int(self._settings.owner_id):
+            return True
+        return uid in {int(aid) for aid in self._settings.all_admin_ids}
+
+    async def _get_limits(self) -> tuple[int, int]:
+        flags = await self._repos.get_setting("runtime_flags", {}) or {}
+        raw_free = flags.get("free_daily_search_limit")
+        if raw_free is None:
+            raw_free = self._settings.free_daily_search_limit or 3
+        try:
+            free_limit = max(1, int(raw_free))
+        except (TypeError, ValueError):
+            free_limit = 3
+
+        raw_prem = flags.get("premium_daily_search_limit")
+        if raw_prem is None:
+            raw_prem = self._settings.premium_daily_search_limit or 250
+        try:
+            default_premium_limit = max(1, int(raw_prem))
+        except (TypeError, ValueError):
+            default_premium_limit = 250
+        return free_limit, default_premium_limit
+
+    async def get_user_tier_info(self, user_id: int, is_admin: bool = False) -> dict[str, Any]:
+        """Return effective tier, real-time IST daily usage, remaining quota, and expiry."""
+        free_limit, default_premium_limit = await self._get_limits()
+        day = today_key()
+        used = await self._repos.get_daily_usage(int(user_id), day)
+
+        if self._is_privileged(user_id, is_admin=is_admin):
             return {
                 "tier": "admin",
                 "is_premium": True,
+                "is_exempt": True,
                 "badge": "ADMIN",
                 "daily_limit": 999999,
                 "used_today": used,
                 "remaining": 999999,
                 "expires_at": None,
                 "plan_id": "admin",
+                "reset_note": QUOTA_RESET_NOTE,
                 "history_limit": self._settings.history_limit_premium,
             }
 
-        prem = await self._repos.get_premium(user_id)
+        prem = await self._repos.get_premium(int(user_id))
         if prem:
-            limit = int(prem.get("daily_search_limit", default_premium_limit))
+            limit = max(1, int(prem.get("daily_search_limit", default_premium_limit)))
             return {
                 "tier": "premium",
                 "is_premium": True,
+                "is_exempt": True,
                 "badge": "PREMIUM",
                 "daily_limit": limit,
                 "used_today": used,
                 "remaining": max(0, limit - used),
                 "expires_at": prem.get("expires_at"),
                 "plan_id": prem.get("plan_id", "premium"),
+                "reset_note": QUOTA_RESET_NOTE,
                 "history_limit": self._settings.history_limit_premium,
             }
 
         return {
             "tier": "free",
             "is_premium": False,
+            "is_exempt": False,
             "badge": "FREE",
             "daily_limit": free_limit,
             "used_today": used,
             "remaining": max(0, free_limit - used),
             "expires_at": None,
             "plan_id": "free",
+            "reset_note": QUOTA_RESET_NOTE,
             "history_limit": self._settings.history_limit_free,
         }
 
-    async def check_search_allowed(self, user_id: int, is_admin: bool = False) -> tuple[bool, dict[str, Any]]:
-        info = await self.get_user_tier_info(user_id, is_admin=is_admin)
-        return info["remaining"] > 0, info
+    async def check_search_allowed(
+        self,
+        user_id: int,
+        is_admin: bool = False,
+        *,
+        handler: str = "check",
+    ) -> tuple[bool, dict[str, Any]]:
+        """Non-mutating fail-closed quota check with diagnostic logging."""
+        day = today_key()
+        try:
+            info = await self.get_user_tier_info(user_id, is_admin=is_admin)
+            is_priv = info["tier"] == "admin"
+            is_bot_prem = info["tier"] == "premium"
+            allowed = True if info.get("is_exempt") else (info["remaining"] > 0)
+            _log_quota_decision(
+                user_id=int(user_id),
+                is_owner_or_admin=is_priv,
+                bot_premium=is_bot_prem,
+                used=int(info["used_today"]),
+                limit=int(info["daily_limit"]),
+                date_key=day,
+                handler=handler,
+                allowed=allowed,
+            )
+            return allowed, info
+        except Exception:
+            logger.exception("Quota check failed closed for user_id=%s handler=%s", user_id, handler)
+            fallback = _fail_closed_info(self._settings.free_daily_search_limit or 3)
+            _log_quota_decision(
+                user_id=int(user_id),
+                is_owner_or_admin=False,
+                bot_premium=False,
+                used=int(fallback["used_today"]),
+                limit=int(fallback["daily_limit"]),
+                date_key=day,
+                handler=handler,
+                allowed=False,
+            )
+            return False, fallback
+
+    async def consume_request(
+        self,
+        user_id: int,
+        is_admin: bool = False,
+        *,
+        handler: str = "consume",
+    ) -> tuple[bool, dict[str, Any]]:
+        """Atomically check & consume 1 IST daily request unit (strictly fail-closed).
+
+        OWNER_ID, ADMIN_IDS, and active MongoDB bot Premium users are always exempt.
+        """
+        day = today_key()
+        try:
+            info = await self.get_user_tier_info(user_id, is_admin=is_admin)
+            if info["tier"] == "admin":
+                _log_quota_decision(
+                    user_id=int(user_id),
+                    is_owner_or_admin=True,
+                    bot_premium=False,
+                    used=int(info["used_today"]),
+                    limit=int(info["daily_limit"]),
+                    date_key=day,
+                    handler=handler,
+                    allowed=True,
+                )
+                return True, info
+
+            if info["tier"] == "premium":
+                _, new_count = await self._repos.try_consume_daily_usage(
+                    int(user_id),
+                    int(info["daily_limit"]),
+                    date_key=day,
+                )
+                updated = await self.get_user_tier_info(user_id, is_admin=is_admin)
+                updated["used_today"] = new_count
+                _log_quota_decision(
+                    user_id=int(user_id),
+                    is_owner_or_admin=False,
+                    bot_premium=True,
+                    used=int(new_count),
+                    limit=int(info["daily_limit"]),
+                    date_key=day,
+                    handler=handler,
+                    allowed=True,
+                )
+                return True, updated
+
+            allowed, new_count = await self._repos.try_consume_daily_usage(
+                int(user_id),
+                int(info["daily_limit"]),
+                date_key=day,
+            )
+            updated = dict(info)
+            updated["used_today"] = int(new_count)
+            updated["remaining"] = max(0, int(info["daily_limit"]) - int(new_count))
+            _log_quota_decision(
+                user_id=int(user_id),
+                is_owner_or_admin=False,
+                bot_premium=False,
+                used=int(new_count),
+                limit=int(info["daily_limit"]),
+                date_key=day,
+                handler=handler,
+                allowed=bool(allowed),
+            )
+            return bool(allowed), updated
+        except Exception:
+            logger.exception("Quota consume failed closed for user_id=%s handler=%s", user_id, handler)
+            fallback = _fail_closed_info(self._settings.free_daily_search_limit or 3)
+            _log_quota_decision(
+                user_id=int(user_id),
+                is_owner_or_admin=False,
+                bot_premium=False,
+                used=int(fallback["used_today"]),
+                limit=int(fallback["daily_limit"]),
+                date_key=day,
+                handler=handler,
+                allowed=False,
+            )
+            return False, fallback
+
+    async def refund_request(self, user_id: int, is_admin: bool = False) -> None:
+        """Refund 1 quota unit when an operation could not deliver (e.g. PM forbidden)."""
+        try:
+            if self._is_privileged(user_id, is_admin=is_admin):
+                return
+            prem = await self._repos.get_premium(int(user_id))
+            if prem:
+                return
+            await self._repos.decrement_daily_usage(int(user_id), date_key=today_key())
+        except Exception:
+            logger.exception("Quota refund failed for user_id=%s", user_id)
 
 # ---------------------------------------------------------------------------
 # End of file — Original Creator & Author : Raj Dev (@raj_dev_01)

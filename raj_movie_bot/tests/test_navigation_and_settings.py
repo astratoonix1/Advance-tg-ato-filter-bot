@@ -82,10 +82,14 @@ class TestNavigationAndSettings(unittest.TestCase):
         main_block = user_kb.split("def main_menu_keyboard", 1)[1].split("\ndef ", 1)[0]
         self.assertIn('text="🎬 Movie Group"', main_block)
         self.assertIn('text="📢 Update Channel"', main_block)
-        self.assertIn('text="❓ Help"', main_block)
+        self.assertIn('text="💎 Premium Plans", callback_data="menu:premium"', main_block)
         self.assertIn('text="ℹ️ Info", callback_data="menu:info"', main_block)
+        self.assertIn('text="➕ More", callback_data="menu:more"', main_block)
         self.assertNotIn("Support Group", main_block)
         self.assertNotIn("Help & About", main_block)
+
+        more_block = user_kb.split("def more_menu_keyboard", 1)[1].split("\ndef ", 1)[0]
+        self.assertIn('text="❓ Help"', more_block)
 
     def test_movie_delivery_keyboard_and_safe_info_callback(self) -> None:
         user_kb = (ROOT / "keyboards" / "user_kb.py").read_text(encoding="utf-8")
@@ -100,7 +104,7 @@ class TestNavigationAndSettings(unittest.TestCase):
         self.assertIn("append_auto_delete_notice(", delivery_py)
 
         search_py = (ROOT / "handlers" / "user" / "search.py").read_text(encoding="utf-8")
-        self.assertIn("deliver_indexed_file(", search_py)
+        self.assertIn("send_file_to_pm(", search_py)
 
         start_py = (ROOT / "handlers" / "user" / "start.py").read_text(encoding="utf-8")
         info_block = start_py.split("async def cb_info_from_file", 1)[1].split("\n@router.", 1)[0]

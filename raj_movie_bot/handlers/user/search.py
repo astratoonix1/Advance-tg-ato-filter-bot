@@ -4,16 +4,18 @@
 #                             Keep original copyright & creator credit intact.
 # ---------------------------------------------------------------------------
 
-"""Auto-filter search engine with Request Admin, TMDB search banner, and in-place UI."""
+"""Auto-filter search (PM, groups & supergroups), strictly PM delivery, and atomic IST quota."""
 
 from __future__ import annotations
 
 import hashlib
 import logging
 import re
+import secrets
 from typing import Any, Callable
 
 from aiogram import Bot, F, Router
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest, TelegramForbiddenError
 from aiogram.filters import Command
 from aiogram.types import CallbackQuery, LinkPreviewOptions, Message
 
@@ -23,14 +25,17 @@ from indexing.matcher import correct_spelling, rank_file_matches
 from indexing.parser import parse_search_filters
 from keyboards.user_kb import (
     back_home_keyboard,
+    pm_start_deeplink_keyboard,
+    quota_exceeded_keyboard,
     request_admin_keyboard,
     search_results_keyboard,
 )
 from services.ai_messages import get_friendly_message
+from services.auto_delete import schedule_message_deletion
 from services.cache import CacheService
-from services.file_delivery import deliver_indexed_file
+from services.file_delivery import send_file_to_pm
 from services.movie_requests import format_movie_not_found_text, submit_movie_request
-from services.premium import PremiumService
+from services.premium import QUOTA_ERROR_TEXT, PremiumService, format_quota_exceeded_text
 from tmdb.client import TMDBClient
 from tmdb.formatter import poster_url
 from utils.log_channel import LogChannelService
@@ -43,10 +48,43 @@ logger = logging.getLogger(__name__)
 router = Router(name="user_search")
 Translator = Callable[..., str]
 _NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
+_BOT_USERNAME_CACHE: dict[int, str] = {}
+
+
+def _is_group_chat(chat: Any) -> bool:
+    return getattr(chat, "type", "") in ("group", "supergroup")
 
 
 def _query_token(raw_query: str) -> str:
+    """Hash helper for cache lookup keys."""
     return hashlib.sha1(raw_query.lower().encode("utf-8")).hexdigest()[:10]
+
+
+def _new_session_token() -> str:
+    """Unique per-search session token so brand-new searches never reuse old qcnt flags."""
+    return secrets.token_hex(5)
+
+
+def _strip_bot_mention(text: str, bot_username: str = "") -> str:
+    cleaned = (text or "").strip()
+    if bot_username:
+        cleaned = re.sub(rf"@{re.escape(bot_username.lstrip('@'))}\b", "", cleaned, flags=re.IGNORECASE)
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+async def _get_bot_username(bot: Bot) -> str:
+    bot_key = id(bot)
+    cached = _BOT_USERNAME_CACHE.get(bot_key)
+    if cached:
+        return cached
+    try:
+        me = await bot.get_me()
+        uname = str(getattr(me, "username", "") or "").strip().lstrip("@")
+        if uname:
+            _BOT_USERNAME_CACHE[bot_key] = uname
+        return uname
+    except Exception:
+        return ""
 
 
 async def _fetch_search_tmdb_poster(
@@ -84,6 +122,9 @@ async def execute_search_screen(
     quality_override: str = "all",
     page: int = 1,
     count_quota: bool = True,
+    quota_already_counted: bool = False,
+    handler_name: str = "search",
+    is_group: bool = False,
 ) -> tuple[str, Any | None, str | None]:
     """Run auto-filter search returning (text, reply_markup, optional_tmdb_poster_url)."""
     flags = await repos.get_setting("runtime_flags", {}) or {}
@@ -94,18 +135,33 @@ async def execute_search_screen(
     if len(query) < 2:
         return t("search_prompt"), None, None
 
+    # Atomic IST daily quota check & consume (blocks immediately at limit, default 3/day)
     if count_quota:
-        allowed, tier_info = await premium.check_search_allowed(user_id, is_admin=is_admin)
+        allowed, tier_info = await premium.consume_request(
+            user_id,
+            is_admin=is_admin,
+            handler=handler_name,
+        )
         if not allowed:
-            return t("search_limit_reached", limit=tier_info["daily_limit"]), None, None
+            if tier_info.get("error"):
+                return QUOTA_ERROR_TEXT, None, None
+            return (
+                format_quota_exceeded_text(tier_info["daily_limit"]),
+                quota_exceeded_keyboard(is_group=is_group),
+                None,
+            )
 
-    q_token = _query_token(query)
-    await cache.set_json(f"qtok:{q_token}", {"query": query}, ttl=3600)
+    query_hash = _query_token(query)
+    q_token = _new_session_token() if count_quota else query_hash
+    await cache.set_json(f"qtok:{q_token}", {"query": query}, ttl=900)
+    # Bind single-use file-delivery credit strictly to this search session (never cross-search)
+    if count_quota or quota_already_counted:
+        await cache.set_json(f"qcnt:{q_token}:{int(user_id)}", {"ok": True}, ttl=900)
 
     clean_title, parsed_quality, parsed_lang, parsed_year = parse_search_filters(query)
     effective_quality = quality_override if quality_override != "all" else parsed_quality
 
-    cache_key = f"srch:{q_token}:{effective_quality or 'all'}:{parsed_lang or 'all'}:{parsed_year or 0}"
+    cache_key = f"srch:{query_hash}:{effective_quality or 'all'}:{parsed_lang or 'all'}:{parsed_year or 0}"
     cached = await cache.get_json(cache_key)
 
     suggestion: str | None = None
@@ -137,7 +193,6 @@ async def execute_search_screen(
         )
 
     if count_quota:
-        await repos.increment_user_search(user_id)
         await repos.record_search(user_id, query, len(items))
 
     per_page = int(flags.get("results_per_page", settings.results_per_page))
@@ -157,7 +212,6 @@ async def execute_search_screen(
         if varied and varied != raw_default:
             safe_varied = escape_html(varied)
             safe_q = escape_html(query)
-            # Highlight movie title cleanly in HTML without breaking markup
             not_found_text = safe_varied.replace(safe_q, f"<b>{safe_q}</b>", 1) if safe_q else safe_varied
         else:
             not_found_text = default_msg
@@ -165,7 +219,7 @@ async def execute_search_screen(
         lines = [not_found_text]
         if suggestion:
             lines.append(t("search_did_you_mean", suggestion=escape_html(suggestion)))
-        kb = request_admin_keyboard(q_token, suggestion=suggestion)
+        kb = request_admin_keyboard(q_token, suggestion=suggestion, is_group=is_group)
         return "\n\n".join(lines), kb, None
 
     banner_poster = await _fetch_search_tmdb_poster(
@@ -191,6 +245,8 @@ async def execute_search_screen(
         filters_line.append(str(parsed_year))
     if filters_line:
         header += f"\nFilters: <code>{' · '.join(filters_line)}</code>"
+    if is_group:
+        header += "\n<i>Tap any file below — it will be sent to your Private Chat (PM).</i>"
 
     kb = search_results_keyboard(
         paged,
@@ -198,40 +254,9 @@ async def execute_search_screen(
         t=t,
         quality_filter=quality_override,
         suggestion=suggestion,
+        is_group=is_group,
     )
     return header[:1020] if banner_poster else header, kb, banner_poster
-
-
-async def _execute_search(
-    *,
-    user_id: int,
-    raw_query: str,
-    repos: DatabaseRepositories,
-    cache: CacheService,
-    premium: PremiumService,
-    settings: Settings,
-    t: Translator,
-    tmdb: TMDBClient | None = None,
-    is_admin: bool = False,
-    quality_override: str = "all",
-    page: int = 1,
-    count_quota: bool = True,
-) -> tuple[str, Any | None]:
-    text, kb, _ = await execute_search_screen(
-        user_id=user_id,
-        raw_query=raw_query,
-        repos=repos,
-        cache=cache,
-        premium=premium,
-        settings=settings,
-        t=t,
-        tmdb=tmdb,
-        is_admin=is_admin,
-        quality_override=quality_override,
-        page=page,
-        count_quota=count_quota,
-    )
-    return text, kb
 
 
 def _serialize_file_hit(doc: dict[str, Any]) -> dict[str, Any]:
@@ -252,30 +277,93 @@ async def _send_search_output(
     text: str,
     reply_markup: Any | None,
     poster: str | None,
-) -> None:
-    if poster:
-        try:
-            await render_screen(
+    repos: DatabaseRepositories | None = None,
+    settings: Settings | None = None,
+    is_group: bool = False,
+) -> Any:
+    sent: Any = None
+    try:
+        if poster:
+            try:
+                sent = await render_screen(
+                    event,
+                    text=text[:1020],
+                    reply_markup=reply_markup,
+                    photo=poster,
+                    preserve_media=True,
+                )
+            except (TelegramForbiddenError, TelegramBadRequest, TelegramAPIError) as exc:
+                logger.warning("Search TMDB banner failed (%s); falling back to text.", type(exc).__name__)
+                sent = await render_screen(
+                    event,
+                    text=text,
+                    reply_markup=reply_markup,
+                    photo=None,
+                    preserve_media=True,
+                )
+        else:
+            sent = await render_screen(
                 event,
-                text=text[:1020],
+                text=text,
                 reply_markup=reply_markup,
-                photo=poster,
+                photo=None,
                 preserve_media=True,
             )
-            return
-        except Exception as exc:
-            logger.warning("Search TMDB banner send failed (%s); falling back to text.", type(exc).__name__)
-    await render_screen(
-        event,
-        text=text,
-        reply_markup=reply_markup,
-        photo=None,
-        preserve_media=True,
-    )
+    except TelegramForbiddenError:
+        logger.warning("Bot lacks permission to send search reply in chat.")
+        return None
+    except TelegramBadRequest as exc:
+        logger.warning("Telegram rejected search reply (%s).", type(exc).__name__)
+        return None
+
+    # Clean up group search messages automatically after AUTO_DELETE_MINUTES
+    if (
+        is_group
+        and isinstance(event, Message)
+        and sent is not None
+        and repos is not None
+        and settings is not None
+        and int(getattr(settings, "auto_delete_minutes", 0) or 0) > 0
+    ):
+        msg_id = int(getattr(sent, "message_id", 0) or 0)
+        chat_id = int(getattr(event.chat, "id", 0) or 0)
+        if msg_id > 0 and chat_id != 0:
+            try:
+                await schedule_message_deletion(
+                    repos,
+                    chat_id=chat_id,
+                    message_id=msg_id,
+                    minutes=int(settings.auto_delete_minutes),
+                )
+            except Exception:
+                pass
+    return sent
 
 
 @router.callback_query(F.data == "menu:search")
-async def cb_search_prompt(callback: CallbackQuery, t: Translator) -> None:
+async def cb_search_prompt(
+    callback: CallbackQuery,
+    premium: PremiumService,
+    t: Translator,
+    is_admin: bool = False,
+) -> None:
+    allowed, tier_info = await premium.check_search_allowed(
+        callback.from_user.id,
+        is_admin=is_admin,
+        handler="cb_search_menu",
+    )
+    if not allowed:
+        if tier_info.get("error"):
+            await safe_edit_or_send(callback, QUOTA_ERROR_TEXT)
+            await callback.answer("Please try again shortly.", show_alert=True)
+            return
+        await safe_edit_or_send(
+            callback,
+            format_quota_exceeded_text(tier_info["daily_limit"]),
+            reply_markup=quota_exceeded_keyboard(is_group=_is_group_chat(getattr(callback.message, "chat", None))),
+        )
+        await callback.answer("Free quota expired.", show_alert=True)
+        return
     await safe_edit_or_send(callback, t("search_prompt"), reply_markup=back_home_keyboard(t))
     await callback.answer()
 
@@ -286,6 +374,7 @@ async def cb_search_prompt(callback: CallbackQuery, t: Translator) -> None:
 
 async def cmd_search(
     message: Message,
+    bot: Bot,
     repos: DatabaseRepositories,
     cache: CacheService,
     premium: PremiumService,
@@ -294,13 +383,19 @@ async def cmd_search(
     t: Translator,
     is_admin: bool = False,
 ) -> None:
+    is_group = _is_group_chat(message.chat)
+    bot_uname = await _get_bot_username(bot) if is_group else ""
     parts = (message.text or "").split(maxsplit=1)
     if len(parts) < 2:
-        await message.answer(t("search_prompt"), link_preview_options=_NO_PREVIEW)
+        try:
+            await message.answer(t("search_prompt"), link_preview_options=_NO_PREVIEW)
+        except (TelegramForbiddenError, TelegramBadRequest):
+            pass
         return
+    raw_query = _strip_bot_mention(parts[1], bot_uname)
     text, kb, poster = await execute_search_screen(
         user_id=message.from_user.id,
-        raw_query=parts[1],
+        raw_query=raw_query,
         repos=repos,
         cache=cache,
         premium=premium,
@@ -308,8 +403,18 @@ async def cmd_search(
         tmdb=tmdb,
         t=t,
         is_admin=is_admin,
+        handler_name="cmd_search",
+        is_group=is_group,
     )
-    await _send_search_output(message, text=text, reply_markup=kb, poster=poster)
+    await _send_search_output(
+        message,
+        text=text,
+        reply_markup=kb,
+        poster=poster,
+        repos=repos,
+        settings=settings,
+        is_group=is_group,
+    )
 
 
 @router.callback_query(F.data.startswith("sq:"))
@@ -337,6 +442,7 @@ async def cb_search_paginate(
     except ValueError:
         page = 1
 
+    is_group = _is_group_chat(getattr(callback.message, "chat", None))
     text, kb, poster = await execute_search_screen(
         user_id=callback.from_user.id,
         raw_query=str(stored["query"]),
@@ -350,8 +456,9 @@ async def cb_search_paginate(
         quality_override=quality_filter,
         page=page,
         count_quota=False,
+        is_group=is_group,
     )
-    await _send_search_output(callback, text=text, reply_markup=kb, poster=poster)
+    await _send_search_output(callback, text=text, reply_markup=kb, poster=poster, is_group=is_group)
     await callback.answer()
 
 
@@ -374,6 +481,7 @@ async def cb_search_suggestion(
     if not isinstance(stored, dict) or not stored.get("query"):
         await callback.answer("Suggestion expired.", show_alert=True)
         return
+    is_group = _is_group_chat(getattr(callback.message, "chat", None))
     text, kb, poster = await execute_search_screen(
         user_id=callback.from_user.id,
         raw_query=str(stored["query"]),
@@ -385,8 +493,9 @@ async def cb_search_suggestion(
         t=t,
         is_admin=is_admin,
         count_quota=False,
+        is_group=is_group,
     )
-    await _send_search_output(callback, text=text, reply_markup=kb, poster=poster)
+    await _send_search_output(callback, text=text, reply_markup=kb, poster=poster, is_group=is_group)
     await callback.answer()
 
 
@@ -448,42 +557,144 @@ async def cb_request_admin(
     )
 
 
+async def handle_file_delivery_callback(
+    callback: CallbackQuery,
+    *,
+    bot: Bot,
+    settings: Settings,
+    repos: DatabaseRepositories,
+    cache: CacheService,
+    premium: PremiumService,
+    doc: dict[str, Any],
+    t: Translator,
+    q_token: str = "",
+    is_admin: bool = False,
+) -> None:
+    """Shared strictly-PM file delivery enforcing atomic quota and deep-link fallback."""
+    uid = int(callback.from_user.id)
+    is_group = _is_group_chat(getattr(callback.message, "chat", None))
+
+    already_counted = False
+    qcnt_key = f"qcnt:{q_token}:{uid}" if q_token else ""
+    if qcnt_key:
+        already_counted = bool(await cache.get_json(qcnt_key))
+
+    charged_now = False
+    if not already_counted:
+        allowed, tier_info = await premium.consume_request(
+            uid,
+            is_admin=is_admin,
+            handler="cb_file_delivery",
+        )
+        if not allowed:
+            if tier_info.get("error"):
+                await callback.answer("Unable to verify quota right now.", show_alert=True)
+                if callback.message:
+                    try:
+                        await callback.message.answer(QUOTA_ERROR_TEXT, link_preview_options=_NO_PREVIEW)
+                    except (TelegramForbiddenError, TelegramBadRequest):
+                        pass
+                return
+            await callback.answer("Free quota expired.", show_alert=True)
+            if callback.message:
+                try:
+                    await callback.message.answer(
+                        format_quota_exceeded_text(tier_info["daily_limit"]),
+                        reply_markup=quota_exceeded_keyboard(is_group=is_group),
+                        link_preview_options=_NO_PREVIEW,
+                    )
+                except (TelegramForbiddenError, TelegramBadRequest):
+                    pass
+            return
+        charged_now = True
+
+    res = await send_file_to_pm(
+        bot,
+        user_id=uid,
+        doc=doc,
+        settings=settings,
+        repos=repos,
+    )
+    if res["ok"]:
+        # Consume the single-use search-session file credit so extra different files charge quota
+        if already_counted and qcnt_key:
+            await cache.delete(qcnt_key)
+        await callback.answer("📩 File sent to your Private Chat!", show_alert=False)
+        return
+
+    if charged_now:
+        await premium.refund_request(uid, is_admin=is_admin)
+
+    if res["reason"] == "forbidden":
+        fp = str(doc.get("fingerprint", ""))
+        dl_token = hashlib.sha1(f"{fp}:{uid}:{secrets.token_hex(4)}".encode("utf-8")).hexdigest()[:12]
+        await cache.set_json(f"dlfile:{dl_token}", {"fingerprint": fp}, ttl=900)
+        if already_counted and qcnt_key:
+            await cache.delete(qcnt_key)
+            await cache.set_json(f"dlpaid:{dl_token}:{uid}", {"ok": True}, ttl=900)
+        bot_username = await _get_bot_username(bot)
+        if bot_username:
+            url = f"https://t.me/{bot_username}?start=file_{dl_token}"
+            await callback.answer("Please start the bot in Private Chat first.", show_alert=False)
+            if callback.message:
+                try:
+                    await callback.message.answer(
+                        "Tap below and press <b>Start</b> to receive this file in Private Chat.",
+                        reply_markup=pm_start_deeplink_keyboard(url, include_close=is_group),
+                        link_preview_options=_NO_PREVIEW,
+                    )
+                except (TelegramForbiddenError, TelegramBadRequest):
+                    pass
+            return
+        await callback.answer("Please open the bot in Private Chat and press Start.", show_alert=True)
+        return
+
+    await callback.answer(t("file_not_found"), show_alert=True)
+
+
 @router.callback_query(F.data.startswith("file:"))
 async def cb_send_file(
     callback: CallbackQuery,
     bot: Bot,
     settings: Settings,
     repos: DatabaseRepositories,
+    cache: CacheService,
+    premium: PremiumService,
     t: Translator,
+    is_admin: bool = False,
 ) -> None:
     parts = parse_callback_data(callback.data, "file")
     if not parts:
         await callback.answer()
         return
     fp_prefix = parts[0]
+    q_token = parts[1] if len(parts) >= 2 else ""
+
     doc = await repos.get_file_by_fingerprint(fp_prefix)
     if not doc:
-        # Fallback match if callback carried truncated prefix
         doc = await repos.db["files"].find_one({"fingerprint": {"$regex": f"^{re.escape(fp_prefix)}"}})
     if not doc:
         await callback.answer(t("file_not_found"), show_alert=True)
         return
 
-    await callback.answer("Sending authorized file...")
-    await deliver_indexed_file(
-        bot,
-        chat_id=callback.from_user.id,
-        doc=doc,
+    await handle_file_delivery_callback(
+        callback,
+        bot=bot,
         settings=settings,
         repos=repos,
+        cache=cache,
+        premium=premium,
+        doc=doc,
         t=t,
-        fallback_message=callback.message,
+        q_token=q_token,
+        is_admin=is_admin,
     )
 
 
 @router.message(F.text & ~F.text.startswith("/"))
 async def handle_plain_text_search(
     message: Message,
+    bot: Bot,
     repos: DatabaseRepositories,
     cache: CacheService,
     premium: PremiumService,
@@ -492,13 +703,21 @@ async def handle_plain_text_search(
     t: Translator,
     is_admin: bool = False,
 ) -> None:
-    if message.chat.type == "channel":
+    """Handle movie searches across Private, Group, and Supergroup chats (never channels)."""
+    if getattr(message.chat, "type", "") not in ("private", "group", "supergroup"):
         return
-    query = (message.text or "").strip()
-    if len(query) < 2:
+    user = getattr(message, "from_user", None)
+    if user is None or getattr(user, "is_bot", False):
         return
+
+    is_group = _is_group_chat(message.chat)
+    bot_uname = await _get_bot_username(bot) if is_group else ""
+    query = _strip_bot_mention(message.text or "", bot_uname)
+    if not query or query.startswith("/") or len(query) < 2:
+        return
+
     text, kb, poster = await execute_search_screen(
-        user_id=message.from_user.id,
+        user_id=user.id,
         raw_query=query,
         repos=repos,
         cache=cache,
@@ -507,8 +726,18 @@ async def handle_plain_text_search(
         tmdb=tmdb,
         t=t,
         is_admin=is_admin,
+        handler_name="group_text_search" if is_group else "pm_text_search",
+        is_group=is_group,
     )
-    await _send_search_output(message, text=text, reply_markup=kb, poster=poster)
+    await _send_search_output(
+        message,
+        text=text,
+        reply_markup=kb,
+        poster=poster,
+        repos=repos,
+        settings=settings,
+        is_group=is_group,
+    )
 
 # ---------------------------------------------------------------------------
 # End of file — Original Creator & Author : Raj Dev (@raj_dev_01)

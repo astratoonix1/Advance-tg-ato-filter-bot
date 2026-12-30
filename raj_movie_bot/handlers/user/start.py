@@ -32,10 +32,13 @@ from keyboards.user_kb import (
     help_about_keyboard,
     info_keyboard,
     main_menu_keyboard,
+    more_menu_keyboard,
+    quota_exceeded_keyboard,
     top_searches_keyboard,
 )
-from services.file_delivery import deliver_indexed_file
+from services.file_delivery import send_file_to_pm
 from services.force_sub import ForceSubscribeService
+from services.premium import QUOTA_ERROR_TEXT, format_quota_exceeded_text
 from utils.security import escape_html
 from utils.telegram_ui import is_media_message, safe_edit_or_send
 from utils.time_utils import format_uptime
@@ -209,16 +212,32 @@ async def cmd_start(
     is_admin: bool = False,
 ) -> None:
     parts = (message.text or "").split(maxsplit=1)
+    uid = message.from_user.id if message.from_user else 0
     if len(parts) == 2:
         payload = parts[1].strip()
         if payload.startswith("mv_"):
             mv_token = payload[3:].strip()
+            allowed, tier_info = await premium.consume_request(
+                uid,
+                is_admin=is_admin,
+                handler="start_mv_deeplink",
+            )
+            if not allowed:
+                if tier_info.get("error"):
+                    await message.answer(QUOTA_ERROR_TEXT, link_preview_options=_NO_PREVIEW)
+                    return
+                await message.answer(
+                    format_quota_exceeded_text(tier_info["daily_limit"]),
+                    reply_markup=quota_exceeded_keyboard(is_group=False),
+                    link_preview_options=_NO_PREVIEW,
+                )
+                return
             post = await repos.get_update_post_by_token(mv_token) if mv_token else None
             if post and post.get("query"):
                 from handlers.user.search import execute_search_screen
 
                 text, kb, poster = await execute_search_screen(
-                    user_id=message.from_user.id if message.from_user else 0,
+                    user_id=uid,
                     raw_query=str(post["query"]),
                     repos=repos,
                     cache=cache,
@@ -227,6 +246,8 @@ async def cmd_start(
                     tmdb=tmdb,
                     t=t,
                     is_admin=is_admin,
+                    count_quota=False,
+                    quota_already_counted=True,
                 )
                 try:
                     await render_screen(message, text=text, reply_markup=kb, photo=poster)
@@ -234,29 +255,60 @@ async def cmd_start(
                     logger.warning("Deep-link search photo failed (%s); falling back to text.", type(exc).__name__)
                     await render_screen(message, text=text, reply_markup=kb, photo=None)
                 return
+            await premium.refund_request(uid, is_admin=is_admin)
             await message.answer(
                 "Please type the movie name below to search our library.",
                 link_preview_options=_NO_PREVIEW,
             )
             return
         if payload.startswith(("get_", "file_")):
-            fp_prefix = payload.split("_", 1)[1].strip()
-            doc = await repos.get_file_by_fingerprint(fp_prefix)
-            if not doc and fp_prefix:
-                doc = await repos.db["files"].find_one({"fingerprint": {"$regex": f"^{re.escape(fp_prefix)}"}})
-            if doc:
-                target_chat_id = message.chat.id if message.chat else message.from_user.id
-                await deliver_indexed_file(
-                    bot,
-                    chat_id=target_chat_id,
-                    doc=doc,
-                    settings=settings,
-                    repos=repos,
-                    t=t,
-                    fallback_message=message,
-                )
+            fp_token = payload.split("_", 1)[1].strip()
+            resolved_fp = fp_token
+            cached_dl = await cache.get_json(f"dlfile:{fp_token}") if cache else None
+            if isinstance(cached_dl, dict) and cached_dl.get("fingerprint"):
+                resolved_fp = str(cached_dl["fingerprint"])
+
+            doc = await repos.get_file_by_fingerprint(resolved_fp)
+            if not doc and resolved_fp:
+                doc = await repos.db["files"].find_one({"fingerprint": {"$regex": f"^{re.escape(resolved_fp)}"}})
+            if not doc:
+                await message.answer(t("file_not_found"), link_preview_options=_NO_PREVIEW)
                 return
-            await message.answer(t("file_not_found"), link_preview_options=_NO_PREVIEW)
+
+            paid_key = f"dlpaid:{fp_token}:{uid}"
+            already_paid = bool(await cache.get_json(paid_key)) if cache else False
+            charged_now = False
+            if not already_paid:
+                allowed, tier_info = await premium.consume_request(
+                    uid,
+                    is_admin=is_admin,
+                    handler="start_file_deeplink",
+                )
+                if not allowed:
+                    if tier_info.get("error"):
+                        await message.answer(QUOTA_ERROR_TEXT, link_preview_options=_NO_PREVIEW)
+                        return
+                    await message.answer(
+                        format_quota_exceeded_text(tier_info["daily_limit"]),
+                        reply_markup=quota_exceeded_keyboard(is_group=False),
+                        link_preview_options=_NO_PREVIEW,
+                    )
+                    return
+                charged_now = True
+
+            res = await send_file_to_pm(
+                bot,
+                user_id=uid,
+                doc=doc,
+                settings=settings,
+                repos=repos,
+            )
+            if not res["ok"]:
+                if charged_now:
+                    await premium.refund_request(uid, is_admin=is_admin)
+                await message.answer(t("file_not_found"), link_preview_options=_NO_PREVIEW)
+            elif already_paid and cache:
+                await cache.delete(paid_key)
             return
 
     caption, ident = await _render_start_caption(
@@ -271,7 +323,6 @@ async def cmd_start(
         movie_group=ident["movie_group"],
         update_channel=ident["update_channel"],
     )
-    uid = message.from_user.id if message.from_user else 0
     await _send_start_banner(message, caption=caption, reply_markup=kb, settings=settings, user_id=uid)
 
 
@@ -350,8 +401,47 @@ async def cb_home(
 
 # --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
+@router.callback_query(F.data == "menu:more")
+async def cb_more_menu(callback: CallbackQuery, t: Translator) -> None:
+    """Render secondary options submenu cleanly in place without stacking messages."""
+    text = (
+        "➕ <b>More Options</b>\n\n"
+        "Choose a feature below to search, browse, check your account, or get help."
+    )
+    await render_screen(
+        callback,
+        text=text,
+        reply_markup=more_menu_keyboard(t),
+        photo=None,
+        preserve_media=True,
+    )
+    await callback.answer()
+
+
 @router.callback_query(F.data == "menu:top")
-async def cb_top_searches(callback: CallbackQuery, t: Translator) -> None:
+async def cb_top_searches(
+    callback: CallbackQuery,
+    premium,
+    t: Translator,
+    is_admin: bool = False,
+) -> None:
+    allowed, tier_info = await premium.check_search_allowed(
+        callback.from_user.id,
+        is_admin=is_admin,
+        handler="cb_top_menu",
+    )
+    if not allowed:
+        if tier_info.get("error"):
+            await safe_edit_or_send(callback, QUOTA_ERROR_TEXT)
+            await callback.answer("Please try again shortly.", show_alert=True)
+            return
+        await safe_edit_or_send(
+            callback,
+            format_quota_exceeded_text(tier_info["daily_limit"]),
+            reply_markup=quota_exceeded_keyboard(is_group=False),
+        )
+        await callback.answer("Free quota expired.", show_alert=True)
+        return
     text = (
         "🔥 <b>Top Searches</b>\n\n"
         "Pick a category below to explore trending, popular, latest, or top rated movies."

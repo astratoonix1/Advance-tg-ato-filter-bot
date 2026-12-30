@@ -4,7 +4,7 @@
 #                             Keep original copyright & creator credit intact.
 # ---------------------------------------------------------------------------
 
-"""User account, search history, language picker, and settings handlers."""
+"""User account (live IST quota), search history, language picker, and settings handlers."""
 
 from __future__ import annotations
 
@@ -12,18 +12,24 @@ from typing import Callable
 
 from aiogram import F, Router
 from aiogram.filters import Command
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, LinkPreviewOptions, Message
 
 from database.repositories import DatabaseRepositories
-from keyboards.user_kb import account_menu_keyboard, back_home_keyboard, history_keyboard, language_keyboard
+from keyboards.user_kb import (
+    account_menu_keyboard,
+    history_keyboard,
+    language_keyboard,
+    quota_exceeded_keyboard,
+)
 from localization.manager import SUPPORTED_LANGUAGES, LocalizationManager
-from services.premium import PremiumService
+from services.premium import QUOTA_ERROR_TEXT, QUOTA_RESET_NOTE, PremiumService, format_quota_exceeded_text
 from utils.security import escape_html
 from utils.telegram_ui import safe_edit_or_send
 from utils.time_utils import format_datetime
 
 router = Router(name="user_account")
 Translator = Callable[..., str]
+_NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
 
 
 async def _build_account_text(
@@ -32,34 +38,96 @@ async def _build_account_text(
     username: str,
     lang: str,
     premium: PremiumService,
+    *,
+    is_admin: bool = False,
 ) -> str:
-    tier = await premium.get_user_tier_info(user_id)
+    tier = await premium.get_user_tier_info(user_id, is_admin=is_admin)
     expiry = format_datetime(tier["expires_at"]) if tier["expires_at"] else "N/A"
     uname = f"@{escape_html(username)}" if username else "Not set"
+    reset_line = f"• Quota Resets: <b>{tier.get('reset_note', QUOTA_RESET_NOTE)}</b>\n"
     return (
         f"<b>My Account</b>\n\n"
         f"• Name: <b>{escape_html(first_name)}</b>\n"
         f"• Username: {uname}\n"
         f"• User ID: <code>{user_id}</code>\n"
         f"• Plan Tier: <b>{tier['badge']}</b>\n"
-        f"• Daily Searches: <b>{tier['used_today']}/{tier['daily_limit']}</b> "
-        f"(Remaining: {tier['remaining']})\n"
+        f"• Used Today: <b>{tier['used_today']} / {tier['daily_limit']}</b>\n"
+        f"• Remaining: <b>{tier['remaining']}</b>\n"
+        f"{reset_line}"
         f"• Premium Expiry: <b>{expiry}</b>\n"
         f"• Language: <b>{SUPPORTED_LANGUAGES.get(lang, 'English')}</b>"
     )
 
 
 @router.message(Command("account"))
-async def cmd_account(message: Message, premium: PremiumService, user_lang: str, t: Translator) -> None:
+async def cmd_account(
+    message: Message,
+    premium: PremiumService,
+    user_lang: str,
+    t: Translator,
+    is_admin: bool = False,
+) -> None:
     user = message.from_user
-    text = await _build_account_text(user.id, user.first_name or "User", user.username or "", user_lang, premium)
-    await message.answer(text, reply_markup=account_menu_keyboard(t))
+    allowed, tier_info = await premium.check_search_allowed(
+        user.id,
+        is_admin=is_admin,
+        handler="cmd_account",
+    )
+    if not allowed:
+        if tier_info.get("error"):
+            await message.answer(QUOTA_ERROR_TEXT, link_preview_options=_NO_PREVIEW)
+            return
+        await message.answer(
+            format_quota_exceeded_text(tier_info["daily_limit"]),
+            reply_markup=quota_exceeded_keyboard(is_group=getattr(message.chat, "type", "") in ("group", "supergroup")),
+            link_preview_options=_NO_PREVIEW,
+        )
+        return
+    text = await _build_account_text(
+        user.id,
+        user.first_name or "User",
+        user.username or "",
+        user_lang,
+        premium,
+        is_admin=is_admin,
+    )
+    await message.answer(text, reply_markup=account_menu_keyboard(t), link_preview_options=_NO_PREVIEW)
 
 
 @router.callback_query(F.data == "menu:account")
-async def cb_account(callback: CallbackQuery, premium: PremiumService, user_lang: str, t: Translator) -> None:
+async def cb_account(
+    callback: CallbackQuery,
+    premium: PremiumService,
+    user_lang: str,
+    t: Translator,
+    is_admin: bool = False,
+) -> None:
     user = callback.from_user
-    text = await _build_account_text(user.id, user.first_name or "User", user.username or "", user_lang, premium)
+    allowed, tier_info = await premium.check_search_allowed(
+        user.id,
+        is_admin=is_admin,
+        handler="cb_account",
+    )
+    if not allowed:
+        if tier_info.get("error"):
+            await safe_edit_or_send(callback, QUOTA_ERROR_TEXT)
+            await callback.answer("Please try again shortly.", show_alert=True)
+            return
+        await safe_edit_or_send(
+            callback,
+            format_quota_exceeded_text(tier_info["daily_limit"]),
+            reply_markup=quota_exceeded_keyboard(is_group=False),
+        )
+        await callback.answer("Free quota expired.", show_alert=True)
+        return
+    text = await _build_account_text(
+        user.id,
+        user.first_name or "User",
+        user.username or "",
+        user_lang,
+        premium,
+        is_admin=is_admin,
+    )
     await safe_edit_or_send(callback, text, reply_markup=account_menu_keyboard(t))
     await callback.answer()
 
@@ -68,17 +136,59 @@ async def cb_account(callback: CallbackQuery, premium: PremiumService, user_lang
 
 # --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
-async def cmd_history(message: Message, repos: DatabaseRepositories, premium: PremiumService, t: Translator) -> None:
-    tier = await premium.get_user_tier_info(message.from_user.id)
-    items = await repos.get_user_history(message.from_user.id, limit=int(tier["history_limit"]))
+async def cmd_history(
+    message: Message,
+    repos: DatabaseRepositories,
+    premium: PremiumService,
+    t: Translator,
+    is_admin: bool = False,
+) -> None:
+    allowed, tier_info = await premium.check_search_allowed(
+        message.from_user.id,
+        is_admin=is_admin,
+        handler="cmd_history",
+    )
+    if not allowed:
+        if tier_info.get("error"):
+            await message.answer(QUOTA_ERROR_TEXT, link_preview_options=_NO_PREVIEW)
+            return
+        await message.answer(
+            format_quota_exceeded_text(tier_info["daily_limit"]),
+            reply_markup=quota_exceeded_keyboard(is_group=getattr(message.chat, "type", "") in ("group", "supergroup")),
+            link_preview_options=_NO_PREVIEW,
+        )
+        return
+    items = await repos.get_user_history(message.from_user.id, limit=int(tier_info["history_limit"]))
     text, has_items = _format_history(items, t)
-    await message.answer(text, reply_markup=history_keyboard(t, has_items=has_items))
+    await message.answer(text, reply_markup=history_keyboard(t, has_items=has_items), link_preview_options=_NO_PREVIEW)
 
 
 @router.callback_query(F.data == "menu:history")
-async def cb_history(callback: CallbackQuery, repos: DatabaseRepositories, premium: PremiumService, t: Translator) -> None:
-    tier = await premium.get_user_tier_info(callback.from_user.id)
-    items = await repos.get_user_history(callback.from_user.id, limit=int(tier["history_limit"]))
+async def cb_history(
+    callback: CallbackQuery,
+    repos: DatabaseRepositories,
+    premium: PremiumService,
+    t: Translator,
+    is_admin: bool = False,
+) -> None:
+    allowed, tier_info = await premium.check_search_allowed(
+        callback.from_user.id,
+        is_admin=is_admin,
+        handler="cb_history",
+    )
+    if not allowed:
+        if tier_info.get("error"):
+            await safe_edit_or_send(callback, QUOTA_ERROR_TEXT)
+            await callback.answer("Please try again shortly.", show_alert=True)
+            return
+        await safe_edit_or_send(
+            callback,
+            format_quota_exceeded_text(tier_info["daily_limit"]),
+            reply_markup=quota_exceeded_keyboard(is_group=False),
+        )
+        await callback.answer("Free quota expired.", show_alert=True)
+        return
+    items = await repos.get_user_history(callback.from_user.id, limit=int(tier_info["history_limit"]))
     text, has_items = _format_history(items, t)
     await safe_edit_or_send(callback, text, reply_markup=history_keyboard(t, has_items=has_items))
     await callback.answer()
@@ -104,7 +214,7 @@ def _format_history(items: list[dict], t: Translator) -> tuple[str, bool]:
 
 @router.message(Command("language"))
 async def cmd_language(message: Message, user_lang: str, t: Translator) -> None:
-    await message.answer(t("language_prompt"), reply_markup=language_keyboard(user_lang, t))
+    await message.answer(t("language_prompt"), reply_markup=language_keyboard(user_lang, t), link_preview_options=_NO_PREVIEW)
 
 
 @router.callback_query(F.data == "menu:language")
@@ -137,7 +247,7 @@ async def cmd_settings(message: Message, user_lang: str, t: Translator) -> None:
         f"• Current Language: <b>{SUPPORTED_LANGUAGES.get(user_lang, 'English')}</b>\n"
         "• Select a language below to update menus and alerts."
     )
-    await message.answer(text, reply_markup=language_keyboard(user_lang, t))
+    await message.answer(text, reply_markup=language_keyboard(user_lang, t), link_preview_options=_NO_PREVIEW)
 
 # ---------------------------------------------------------------------------
 # End of file — Original Creator & Author : Raj Dev (@raj_dev_01)

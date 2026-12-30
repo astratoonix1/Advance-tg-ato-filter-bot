@@ -4,7 +4,7 @@
 #                             Keep original copyright & creator credit intact.
 # ---------------------------------------------------------------------------
 
-"""Shared movie/file delivery helper with delivery buttons and persistent auto-delete."""
+"""Shared Private-Chat movie/file delivery helper with delivery buttons and persistent auto-delete."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import logging
 from typing import Any, Callable
 
 from aiogram import Bot
-from aiogram.exceptions import TelegramAPIError
+from aiogram.exceptions import TelegramAPIError, TelegramForbiddenError
 from aiogram.types import Message
 
 from config import Settings
@@ -43,6 +43,84 @@ def build_file_caption(doc: dict[str, Any], *, auto_delete_minutes: int = 0) -> 
 
 # --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
+async def send_file_to_pm(
+    bot: Bot,
+    *,
+    user_id: int,
+    doc: dict[str, Any],
+    settings: Settings,
+    repos: DatabaseRepositories,
+) -> dict[str, Any]:
+    """Deliver an indexed movie/file strictly to a user's Private Chat (PM).
+
+    Returns {"ok": bool, "reason": "sent" | "forbidden" | "failed", "message_id": int}.
+    Never dumps movie files into groups or leaks raw API errors.
+    """
+    profile = await repos.get_setting("bot_profile", {}) or {}
+    ident = resolve_operator_identity(settings, profile)
+    delivery_kb = file_delivery_keyboard(
+        movie_group=ident["movie_group"],
+        update_channel=ident["update_channel"],
+    )
+    caption = build_file_caption(doc, auto_delete_minutes=settings.auto_delete_minutes)
+
+    sent_msg: Any = None
+    target_uid = int(user_id)
+    try:
+        sent_msg = await bot.copy_message(
+            chat_id=target_uid,
+            from_chat_id=int(doc["channel_id"]),
+            message_id=int(doc["message_id"]),
+            caption=caption,
+            reply_markup=delivery_kb,
+        )
+    except TelegramForbiddenError:
+        logger.info("PM delivery blocked (user=%s has not started bot in PM).", target_uid)
+        return {"ok": False, "reason": "forbidden", "message_id": 0}
+    except TelegramAPIError:
+        try:
+            if doc.get("media_type") == "video":
+                sent_msg = await bot.send_video(
+                    target_uid,
+                    str(doc["file_id"]),
+                    caption=caption,
+                    reply_markup=delivery_kb,
+                )
+            else:
+                sent_msg = await bot.send_document(
+                    target_uid,
+                    str(doc["file_id"]),
+                    caption=caption,
+                    reply_markup=delivery_kb,
+                )
+        except TelegramForbiddenError:
+            logger.info("PM fallback delivery blocked (user=%s has not started bot in PM).", target_uid)
+            return {"ok": False, "reason": "forbidden", "message_id": 0}
+        except TelegramAPIError as exc:
+            logger.warning("PM file delivery failed for fp=%s: %s", doc.get("fingerprint"), type(exc).__name__)
+            return {"ok": False, "reason": "failed", "message_id": 0}
+
+    await repos.increment_file_access(str(doc["fingerprint"]))
+
+    msg_id = int(getattr(sent_msg, "message_id", 0) or 0)
+    if msg_id > 0 and settings.auto_delete_minutes > 0:
+        try:
+            await schedule_message_deletion(
+                repos,
+                chat_id=target_uid,
+                message_id=msg_id,
+                minutes=settings.auto_delete_minutes,
+            )
+        except Exception as exc:
+            logger.warning(
+                "Failed to persist auto-delete record (chat=%s msg=%s): %s",
+                target_uid,
+                msg_id,
+                type(exc).__name__,
+            )
+    return {"ok": True, "reason": "sent", "message_id": msg_id}
+
+
 async def deliver_indexed_file(
     bot: Bot,
     *,
@@ -53,65 +131,20 @@ async def deliver_indexed_file(
     t: Translator,
     fallback_message: Message | None = None,
 ) -> bool:
-    """Send an indexed movie/file with Operator buttons and schedule persistent auto-delete."""
-    profile = await repos.get_setting("bot_profile", {}) or {}
-    ident = resolve_operator_identity(settings, profile)
-    delivery_kb = file_delivery_keyboard(
-        movie_group=ident["movie_group"],
-        update_channel=ident["update_channel"],
+    """Backward-compatible wrapper delivering strictly to PM (chat_id should be user_id)."""
+    res = await send_file_to_pm(
+        bot,
+        user_id=chat_id,
+        doc=doc,
+        settings=settings,
+        repos=repos,
     )
-    caption = build_file_caption(doc, auto_delete_minutes=settings.auto_delete_minutes)
-
-    sent_msg: Any = None
-    try:
-        sent_msg = await bot.copy_message(
-            chat_id=chat_id,
-            from_chat_id=int(doc["channel_id"]),
-            message_id=int(doc["message_id"]),
-            caption=caption,
-            reply_markup=delivery_kb,
-        )
-    except TelegramAPIError:
+    if not res["ok"] and res["reason"] == "failed" and fallback_message is not None:
         try:
-            if doc.get("media_type") == "video":
-                sent_msg = await bot.send_video(
-                    chat_id,
-                    str(doc["file_id"]),
-                    caption=caption,
-                    reply_markup=delivery_kb,
-                )
-            else:
-                sent_msg = await bot.send_document(
-                    chat_id,
-                    str(doc["file_id"]),
-                    caption=caption,
-                    reply_markup=delivery_kb,
-                )
-        except TelegramAPIError as exc:
-            logger.warning("File delivery failed for fp=%s: %s", doc.get("fingerprint"), exc)
-            if fallback_message is not None:
-                await fallback_message.answer(t("file_not_found"))
-            return False
-
-    await repos.increment_file_access(str(doc["fingerprint"]))
-
-    msg_id = int(getattr(sent_msg, "message_id", 0) or 0)
-    if msg_id > 0 and settings.auto_delete_minutes > 0:
-        try:
-            await schedule_message_deletion(
-                repos,
-                chat_id=chat_id,
-                message_id=msg_id,
-                minutes=settings.auto_delete_minutes,
-            )
-        except Exception as exc:
-            logger.warning(
-                "Failed to persist auto-delete record (chat=%s msg=%s): %s",
-                chat_id,
-                msg_id,
-                exc,
-            )
-    return True
+            await fallback_message.answer(t("file_not_found"))
+        except TelegramAPIError:
+            pass
+    return bool(res["ok"])
 
 # ---------------------------------------------------------------------------
 # End of file — Original Creator & Author : Raj Dev (@raj_dev_01)

@@ -9,6 +9,14 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
+IST_TZ = ZoneInfo("Asia/Kolkata")
+
+
+def ist_now() -> datetime:
+    """Return timezone-aware current Asia/Kolkata (IST) datetime."""
+    return datetime.now(IST_TZ)
 
 
 def utc_now() -> datetime:
@@ -61,8 +69,9 @@ def format_duration(total_seconds: int) -> str:
 
 
 def today_key(now: datetime | None = None) -> str:
-    """Return YYYY-MM-DD key for daily quotas and statistics."""
-    return (ensure_utc(now) or utc_now()).strftime("%Y-%m-%d")
+    """Return YYYY-MM-DD key in Asia/Kolkata (IST) for daily quotas (resets 12:00 AM IST)."""
+    current = ensure_utc(now) or utc_now()
+    return current.astimezone(IST_TZ).strftime("%Y-%m-%d")
 
 
 def month_key(now: datetime | None = None) -> str:

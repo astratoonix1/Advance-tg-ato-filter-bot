@@ -33,7 +33,7 @@ async def _render_settings(repos: DatabaseRepositories) -> tuple[str, object]:
         f"• Fuzzy Search: <b>{'ON' if flags.get('fuzzy_search_enabled', True) else 'OFF'}</b>\n"
         f"• TMDB Search Banner: <b>{'ON' if tmdb_banner_on else 'OFF'}</b>\n"
         f"• Update Channel Autopost: <b>{'ON' if autopost_on else 'OFF'}</b>\n"
-        f"• Free Daily Limit: <b>{flags.get('free_daily_search_limit', 20)}</b>\n"
+        f"• Free Daily Limit: <b>{flags.get('free_daily_search_limit', 3)}</b>\n"
         f"• Premium Daily Limit: <b>{flags.get('premium_daily_search_limit', 250)}</b>\n"
         f"• Results Per Page: <b>{flags.get('results_per_page', 8)}</b>\n\n"
         "Commands: <code>/maintenance on|off</code>, <code>/setowner name|username</code>, "
@@ -189,14 +189,24 @@ async def cmd_set_price(message: Message, repos: DatabaseRepositories) -> None:
 
 
 @router.message(Command("setlimit"))
-async def cmd_set_limit(message: Message, repos: DatabaseRepositories) -> None:
+async def cmd_set_limit(
+    message: Message,
+    repos: DatabaseRepositories,
+    cache=None,
+) -> None:
     parts = (message.text or "").split()
     if len(parts) < 3 or parts[1].lower() not in ("free", "premium") or not parts[2].isdigit():
         await message.answer("Usage: <code>/setlimit free|premium &lt;limit&gt;</code>")
         return
     field = "free_daily_search_limit" if parts[1].lower() == "free" else "premium_daily_search_limit"
-    await repos.update_setting_field("runtime_flags", field, max(1, int(parts[2])))
-    await message.answer(f"✅ Updated {parts[1].lower()} daily limit to <b>{int(parts[2])}</b>.")
+    new_limit = max(1, int(parts[2]))
+    await repos.update_setting_field("runtime_flags", field, new_limit)
+    if cache is not None:
+        try:
+            await cache.delete("runtime_flags")
+        except Exception:
+            pass
+    await message.answer(f"✅ Updated {parts[1].lower()} daily limit to <b>{new_limit}</b>.")
 
 # ---------------------------------------------------------------------------
 # End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
