@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+import re
+
 from aiogram import F, Router
 from aiogram.types import CallbackQuery
 
@@ -73,6 +75,8 @@ async def cb_stream_online(
         return
 
     doc = await repos.get_file_by_fingerprint(fp) if fp else None
+    if not doc and fp and hasattr(repos, "db"):
+        doc = await repos.db["files"].find_one({"fingerprint": {"$regex": f"^{re.escape(fp)}"}})
     if not doc:
         await callback.answer("File not found. Please request the file again.", show_alert=True)
         return

@@ -63,7 +63,7 @@ async def send_file_to_pm(
     target_uid = int(user_id)
     stream_url = ""
     stream_callback = ""
-    fp = str(doc.get("fingerprint") or "")[:24]
+    fp = str(doc.get("fingerprint") or "").strip()[:56]
     if await is_stream_eligible(repos, settings, target_uid):
         stream_url = build_watch_url(settings, doc=doc, user_id=target_uid)
     if not stream_url and fp:

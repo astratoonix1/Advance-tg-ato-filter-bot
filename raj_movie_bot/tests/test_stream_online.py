@@ -254,6 +254,51 @@ class TestStreamOnlineIntegration(unittest.TestCase):
         self.assertEqual(prem_kb.inline_keyboard[0][0].text, "📺 Open Stream Player")
         self.assertTrue(prem_kb.inline_keyboard[0][0].url.startswith("https://stream.example.com/watch/"))
 
+    def test_stream_online_resolves_full_and_truncated_sha256_fingerprints(self) -> None:
+        settings = _make_settings()
+        full_fp = "a1b2c3d4e5f60718293a4b5c6d7e8f90"  # exact 32-char indexing/dedup.py length
+        doc = _make_doc(fingerprint=full_fp)
+
+        # send_file_to_pm preserves the full 32-char fingerprint (not truncated to 24)
+        bot_free = SimpleNamespace(copy_message=AsyncMock(return_value=SimpleNamespace(message_id=10)))
+        asyncio.run(
+            send_file_to_pm(
+                bot_free,
+                user_id=500,
+                doc=doc,
+                settings=settings,
+                repos=_make_repos(premium=None, extra_searches=0),
+            )
+        )
+        kb_free = bot_free.copy_message.call_args.kwargs["reply_markup"]
+        self.assertEqual(kb_free.inline_keyboard[0][0].callback_data, f"stream:{full_fp}")
+
+        # Old already-delivered messages with 24-char truncated prefix MUST still resolve via prefix lookup
+        truncated_fp = full_fp[:24]
+        captured_queries: list[dict] = []
+
+        async def _fake_find_one(query):
+            captured_queries.append(query)
+            prefix = query["fingerprint"]["$regex"].lstrip("^")
+            return doc if full_fp.startswith(prefix) else None
+
+        repos = _make_repos(premium={"plan_id": "monthly"}, file_doc=None)
+        repos.db = {"files": SimpleNamespace(find_one=_fake_find_one)}
+
+        cb_old = SimpleNamespace(
+            from_user=SimpleNamespace(id=777),
+            data=f"stream:{truncated_fp}",
+            answer=AsyncMock(),
+            message=SimpleNamespace(answer=AsyncMock()),
+        )
+        asyncio.run(cb_stream_online(cb_old, repos, settings))
+        self.assertEqual(len(captured_queries), 1)
+        self.assertEqual(captured_queries[0], {"fingerprint": {"$regex": f"^{truncated_fp}"}})
+        cb_old.message.answer.assert_awaited_once()
+        old_kb = cb_old.message.answer.call_args.kwargs["reply_markup"]
+        self.assertEqual(old_kb.inline_keyboard[0][0].text, "📺 Open Stream Player")
+        self.assertTrue(old_kb.inline_keyboard[0][0].url.startswith("https://stream.example.com/watch/"))
+
     def test_go_stream_server_files_preserve_engine_without_password_gate(self) -> None:
         stream_dir = ROOT / "stream_server"
         main_go = (stream_dir / "main.go").read_text(encoding="utf-8")
