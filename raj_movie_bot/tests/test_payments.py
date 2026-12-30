@@ -367,31 +367,48 @@ class TestPaymentsWorkflow(unittest.TestCase):
                 return 0
 
         async def _run_audio() -> None:
+            from handlers.user.payments import _VOICE_LAST_SENT_AT
+
             _VOICE_FILE_ID_CACHE.clear()
+            _VOICE_LAST_SENT_AT.clear()
             sent_prem = types.SimpleNamespace(audio=types.SimpleNamespace(file_id="FID_RAJ"))
             sent_top = types.SimpleNamespace(audio=types.SimpleNamespace(file_id="FID_DEV"))
 
             msg_prem = MagicMock(answer_audio=AsyncMock(return_value=sent_prem))
             cb_prem = MagicMock(from_user=types.SimpleNamespace(id=1), message=msg_prem, answer=AsyncMock())
-            with patch("handlers.user.payments.safe_edit_or_send", new=AsyncMock()):
-                await cb_premium_menu(cb_prem, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
-                await cb_premium_menu(cb_prem, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
-            self.assertEqual(msg_prem.answer_audio.await_count, 2)
-            first_audio = msg_prem.answer_audio.call_args_list[0].kwargs["audio"]
-            second_audio = msg_prem.answer_audio.call_args_list[1].kwargs["audio"]
-            self.assertTrue(hasattr(first_audio, "path") and str(first_audio.path).endswith("raj.mp3"))
-            self.assertEqual(second_audio, "FID_RAJ")
-
             msg_top = MagicMock(answer_audio=AsyncMock(return_value=sent_top))
             cb_top = MagicMock(from_user=types.SimpleNamespace(id=1), message=msg_top, answer=AsyncMock())
-            with patch("handlers.user.payments.render_screen", new=AsyncMock()):
+
+            with patch("handlers.user.payments.safe_edit_or_send", new=AsyncMock()), patch(
+                "handlers.user.payments.render_screen", new=AsyncMock()
+            ):
+                # First click sends raj.mp3 and starts 180s cooldown
+                await cb_premium_menu(cb_prem, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
+                # Immediate repeat click and back-and-forth Top-Up click are both blocked by cooldown
+                await cb_premium_menu(cb_prem, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
                 await cb_topup_menu(cb_top, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
-                await cb_topup_menu(cb_top, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
-            self.assertEqual(msg_top.answer_audio.await_count, 2)
-            first_top = msg_top.answer_audio.call_args_list[0].kwargs["audio"]
-            second_top = msg_top.answer_audio.call_args_list[1].kwargs["audio"]
-            self.assertTrue(hasattr(first_top, "path") and str(first_top.path).endswith("dev.mp3"))
-            self.assertEqual(second_top, "FID_DEV")
+                self.assertEqual(msg_prem.answer_audio.await_count, 1)
+                self.assertEqual(msg_top.answer_audio.await_count, 0)
+
+                # Once 180s cooldown expires, Premium reuses cached file_id FID_RAJ
+                _VOICE_LAST_SENT_AT[1] -= 181.0
+                await cb_premium_menu(cb_prem, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
+                self.assertEqual(msg_prem.answer_audio.await_count, 2)
+                first_audio = msg_prem.answer_audio.call_args_list[0].kwargs["audio"]
+                second_audio = msg_prem.answer_audio.call_args_list[1].kwargs["audio"]
+                self.assertTrue(hasattr(first_audio, "path") and str(first_audio.path).endswith("raj.mp3"))
+                self.assertEqual(second_audio, "FID_RAJ")
+
+                # Different user (id=2) is unaffected by user 1's cooldown and gets dev.mp3, then cached FID_DEV
+                cb_top_u2 = MagicMock(from_user=types.SimpleNamespace(id=2), message=msg_top, answer=AsyncMock())
+                await cb_topup_menu(cb_top_u2, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
+                _VOICE_LAST_SENT_AT[2] -= 181.0
+                await cb_topup_menu(cb_top_u2, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
+                self.assertEqual(msg_top.answer_audio.await_count, 2)
+                first_top = msg_top.answer_audio.call_args_list[0].kwargs["audio"]
+                second_top = msg_top.answer_audio.call_args_list[1].kwargs["audio"]
+                self.assertTrue(hasattr(first_top, "path") and str(first_top.path).endswith("dev.mp3"))
+                self.assertEqual(second_top, "FID_DEV")
 
             # Make sure _send_promo_audio handles missing message cleanly
             await _send_promo_audio(
@@ -402,6 +419,7 @@ class TestPaymentsWorkflow(unittest.TestCase):
                 caption="Test",
             )
             _VOICE_FILE_ID_CACHE.clear()
+            _VOICE_LAST_SENT_AT.clear()
 
         asyncio.run(_run_audio())
 

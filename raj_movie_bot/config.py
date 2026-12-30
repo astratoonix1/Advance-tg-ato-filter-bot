@@ -168,6 +168,12 @@ class Settings:
     )
     payment_currency: str = "INR"
 
+    # Growth & Voice Guide Settings
+    voice_guide_cooldown_seconds: int = 180
+    referral_reward_searches: int = 2
+    streak_reward_searches: int = 2
+    streak_target_days: int = 7
+
     # Runtime & Health
     port: int = 8000
     health_bind_host: str = "0.0.0.0"
@@ -307,6 +313,18 @@ def load_settings(env_file: Path | None = None, *, validate: bool = True) -> Set
             "Send payment via the authorized method and submit your transaction reference for manual admin review.",
         ).strip(),
         payment_currency=os.getenv("PAYMENT_CURRENCY", "INR").strip().upper() or "INR",
+        voice_guide_cooldown_seconds=_parse_int(
+            os.getenv("VOICE_GUIDE_COOLDOWN_SECONDS"), 180, min_value=0, name="VOICE_GUIDE_COOLDOWN_SECONDS"
+        ),
+        referral_reward_searches=_parse_int(
+            os.getenv("REFERRAL_REWARD_SEARCHES"), 2, min_value=1, name="REFERRAL_REWARD_SEARCHES"
+        ),
+        streak_reward_searches=_parse_int(
+            os.getenv("STREAK_REWARD_SEARCHES"), 2, min_value=1, name="STREAK_REWARD_SEARCHES"
+        ),
+        streak_target_days=_parse_int(
+            os.getenv("STREAK_TARGET_DAYS"), 7, min_value=1, name="STREAK_TARGET_DAYS"
+        ),
         port=_parse_int(os.getenv("PORT"), 8000, min_value=1, name="PORT"),
         health_bind_host=os.getenv("HEALTH_BIND_HOST", "0.0.0.0").strip() or "0.0.0.0",
         log_level=os.getenv("LOG_LEVEL", "INFO").strip().upper() or "INFO",

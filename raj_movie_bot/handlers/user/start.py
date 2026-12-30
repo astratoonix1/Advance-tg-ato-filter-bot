@@ -217,6 +217,15 @@ async def cmd_start(
     uid = message.from_user.id if message.from_user else 0
     if len(parts) == 2:
         payload = parts[1].strip()
+        if payload.startswith("ref_"):
+            raw_ref = payload[4:].strip()
+            if raw_ref.isdigit() and uid > 0:
+                ref_id = int(raw_ref)
+                if ref_id > 0 and ref_id != uid and hasattr(repos, "set_referred_by"):
+                    try:
+                        await repos.set_referred_by(uid, ref_id)
+                    except Exception as exc:
+                        logger.debug("Referral attribution skipped for user=%s: %s", uid, type(exc).__name__)
         if payload.startswith("done_"):
             done_token = payload[5:].strip()
             if cache and done_token:

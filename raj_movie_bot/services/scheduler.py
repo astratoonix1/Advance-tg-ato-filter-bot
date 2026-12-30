@@ -130,6 +130,15 @@ class BotScheduler:
             logger.error("Premium expiry job failed: %s", exc)
 
     async def _send_renewal_reminders_job(self) -> None:
+        from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
+        from keyboards.styles import STYLE_GREEN
+
+        renew_kb = InlineKeyboardMarkup(
+            inline_keyboard=[
+                [InlineKeyboardButton(text="💎 View Premium Plans", callback_data="menu:premium", style=STYLE_GREEN)]
+            ]
+        )
         try:
             expiring = await self._repos.find_expiring_soon(within_hours=48)
             for doc in expiring:
@@ -138,12 +147,15 @@ class BotScheduler:
                 try:
                     await self._bot.send_message(
                         uid,
-                        f"⏰ <b>Renewal Reminder</b>\n\n"
-                        f"Your Premium subscription expires on <b>{expiry_text}</b>.\n"
-                        f"Use /myplan to renew early and keep priority search active.",
+                        "⏰ <b>Premium Expiry Reminder</b>\n\n"
+                        f"Your Premium subscription expires on <b>{expiry_text}</b> (within 48 hours).\n"
+                        "Renew early to keep your higher daily quota, <b>Stream Online</b>, "
+                        "and <b>220-minute</b> file retention active without interruption!",
+                        reply_markup=renew_kb,
                     )
-                    await self._repos.mark_reminder_sent(uid)
                 except TelegramAPIError:
+                    pass
+                finally:
                     await self._repos.mark_reminder_sent(uid)
         except Exception as exc:
             logger.error("Renewal reminder job failed: %s", exc)

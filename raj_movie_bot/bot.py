@@ -80,6 +80,9 @@ def build_user_commands() -> list[BotCommand]:
         BotCommand(command="account", description="View account & daily quota"),
         BotCommand(command="history", description="View search history"),
         BotCommand(command="plans", description="Premium plans & status"),
+        BotCommand(command="claim", description="Daily check-in streak bonus"),
+        BotCommand(command="redeem", description="Redeem promo code"),
+        BotCommand(command="invite", description="Invite friends & earn searches"),
         BotCommand(command="about", description="Bot & operator info"),
     ]
 
@@ -98,6 +101,7 @@ def build_admin_commands(*, is_owner: bool = False) -> list[BotCommand]:
         BotCommand(command="deleteuser", description="Delete user & data"),
         BotCommand(command="channels", description="View/manage DB channels"),
         BotCommand(command="broadcast", description="Broadcast announcement"),
+        BotCommand(command="genpromo", description="Generate promo/redeem code"),
         BotCommand(command="logs", description="Inspect recent logs"),
     ]
     if is_owner:

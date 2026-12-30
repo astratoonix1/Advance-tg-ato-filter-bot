@@ -206,16 +206,23 @@ def top_searches_keyboard(t: Translator) -> InlineKeyboardMarkup:
 
 
 def account_menu_keyboard(t: Translator) -> InlineKeyboardMarkup:
-    """Account card footer tucking Language Settings & Search History neatly inside."""
+    """Account card footer with earning tools, language, history & Premium."""
     del t
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text="🌐 Language Settings", callback_data="menu:language", style=STYLE_BLUE),
+                InlineKeyboardButton(text="🎁 Invite & Earn", callback_data="menu:referral", style=STYLE_GREEN),
+                InlineKeyboardButton(text="📅 Daily Bonus", callback_data="menu:claim", style=STYLE_GREEN),
+            ],
+            [
+                InlineKeyboardButton(text="🎟 Redeem Code", callback_data="menu:redeem", style=STYLE_BLUE),
                 InlineKeyboardButton(text="🕒 Search History", callback_data="menu:history", style=STYLE_BLUE),
             ],
             [
+                InlineKeyboardButton(text="🌐 Language Settings", callback_data="menu:language", style=STYLE_BLUE),
                 InlineKeyboardButton(text="💎 Premium Plans", callback_data="menu:premium", style=STYLE_GREEN),
+            ],
+            [
                 InlineKeyboardButton(text="⬅️ Back", callback_data="menu:more", style=STYLE_BLUE),
             ],
         ]

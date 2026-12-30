@@ -12,7 +12,7 @@ from typing import Any, Tuple
 
 
 class Collections:
-    """Canonical names for all 17 MongoDB collections."""
+    """Canonical names for all 18 MongoDB collections."""
 
     USERS = "users"
     ADMINS = "admins"
@@ -31,6 +31,7 @@ class Collections:
     MOVIE_REQUESTS = "movie_requests"
     UPDATE_CHANNEL_POSTS = "update_channel_posts"
     DAILY_USAGE = "daily_usage"
+    PROMO_CODES = "promo_codes"
 
 
 ALL_COLLECTIONS: Tuple[str, ...] = (
@@ -51,6 +52,7 @@ ALL_COLLECTIONS: Tuple[str, ...] = (
     Collections.MOVIE_REQUESTS,
     Collections.UPDATE_CHANNEL_POSTS,
     Collections.DAILY_USAGE,
+    Collections.PROMO_CODES,
 )
 
 # --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---

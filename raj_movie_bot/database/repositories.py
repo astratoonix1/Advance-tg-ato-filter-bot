@@ -1131,6 +1131,329 @@ class DatabaseRepositories:
             "monthly_searches": monthly_searches,
         }
 
+    # ---------- REFERRAL SYSTEM (INVITE & EARN) ----------
+
+    async def set_referred_by(self, user_id: int, referrer_id: int) -> bool:
+        """Attach referrer_id strictly once to a brand-new user (blocks self/existing referrals)."""
+        uid = int(user_id or 0)
+        ref = int(referrer_id or 0)
+        if uid <= 0 or ref <= 0 or uid == ref:
+            return False
+        now = utc_now()
+        result = await self.db[Collections.USERS].update_one(
+            {
+                "user_id": uid,
+                "referred_by": {"$in": [None, 0]},
+                "referral_rewarded": {"$ne": True},
+                "total_searches": {"$in": [None, 0]},
+            },
+            {"$set": {"referred_by": ref, "referred_at": now}},
+        )
+        return bool(getattr(result, "modified_count", 0))
+
+    async def claim_referral_reward(
+        self,
+        referred_user_id: int,
+        *,
+        reward_searches: int = 2,
+    ) -> dict[str, Any] | None:
+        """Atomically award the referrer once when the invited user finishes their first search."""
+        uid = int(referred_user_id or 0)
+        reward = max(1, int(reward_searches or 2))
+        if uid <= 0:
+            return None
+        now = utc_now()
+        claimed = await self.db[Collections.USERS].find_one_and_update(
+            {
+                "user_id": uid,
+                "referred_by": {"$gt": 0},
+                "referral_rewarded": {"$ne": True},
+            },
+            {"$set": {"referral_rewarded": True, "referral_rewarded_at": now}},
+            return_document=ReturnDocument.BEFORE,
+        )
+        if not claimed:
+            return None
+        referrer_id = int(claimed.get("referred_by") or 0)
+        if referrer_id <= 0 or referrer_id == uid:
+            return None
+        updated_ref = await self.db[Collections.USERS].find_one_and_update(
+            {"user_id": referrer_id},
+            {
+                "$inc": {
+                    "extra_searches": reward,
+                    "referral_count": 1,
+                    "referral_earned_searches": reward,
+                },
+                "$set": {"last_active_at": now},
+                "$setOnInsert": {
+                    "user_id": referrer_id,
+                    "first_name": "User",
+                    "last_name": "",
+                    "username": "",
+                    "language": "en",
+                    "is_banned": False,
+                    "ban_reason": "",
+                    "daily_searches": 0,
+                    "daily_search_date": today_key(now),
+                    "total_searches": 0,
+                    "joined_at": now,
+                },
+            },
+            upsert=True,
+            return_document=ReturnDocument.AFTER,
+        )
+        return {
+            "referrer_id": referrer_id,
+            "referred_user_id": uid,
+            "reward_searches": reward,
+            "extra_searches": int((updated_ref or {}).get("extra_searches", 0) or 0),
+            "referral_count": int((updated_ref or {}).get("referral_count", 0) or 0),
+            "referral_earned_searches": int((updated_ref or {}).get("referral_earned_searches", 0) or 0),
+        }
+
+    async def get_referral_stats(self, user_id: int) -> dict[str, int]:
+        doc = await self.db[Collections.USERS].find_one(
+            {"user_id": int(user_id)},
+            {"referral_count": 1, "referral_earned_searches": 1, "extra_searches": 1},
+        )
+        return {
+            "referral_count": int((doc or {}).get("referral_count", 0) or 0),
+            "referral_earned_searches": int((doc or {}).get("referral_earned_searches", 0) or 0),
+            "extra_searches": int((doc or {}).get("extra_searches", 0) or 0),
+        }
+
+    # ---------- DAILY STREAK / CHECK-IN REWARD ----------
+
+    async def get_streak_info(self, user_id: int, *, now: datetime | None = None) -> dict[str, Any]:
+        current = ensure_utc(now) or utc_now()
+        today = today_key(current)
+        doc = await self.db[Collections.USERS].find_one(
+            {"user_id": int(user_id)},
+            {"streak_count": 1, "last_claim_date": 1, "extra_searches": 1},
+        )
+        last_date = str((doc or {}).get("last_claim_date") or "")
+        return {
+            "streak_count": int((doc or {}).get("streak_count", 0) or 0),
+            "last_claim_date": last_date,
+            "claimed_today": last_date == today,
+            "extra_searches": int((doc or {}).get("extra_searches", 0) or 0),
+        }
+
+    async def claim_daily_streak(
+        self,
+        user_id: int,
+        *,
+        target_days: int = 7,
+        reward_searches: int = 2,
+        now: datetime | None = None,
+    ) -> dict[str, Any]:
+        """Atomically record a daily IST check-in; reward bonus searches on a full streak."""
+        uid = int(user_id)
+        target = max(1, int(target_days or 7))
+        reward = max(1, int(reward_searches or 2))
+        current = ensure_utc(now) or utc_now()
+        today = today_key(current)
+        yesterday = today_key(current - timedelta(days=1))
+
+        existing = await self.db[Collections.USERS].find_one(
+            {"user_id": uid},
+            {"streak_count": 1, "last_claim_date": 1, "extra_searches": 1},
+        )
+        last_date = str((existing or {}).get("last_claim_date") or "")
+        prev_streak = int((existing or {}).get("streak_count", 0) or 0)
+
+        if last_date == today:
+            return {
+                "claimed": False,
+                "already_claimed": True,
+                "streak_count": prev_streak,
+                "display_streak": prev_streak or target,
+                "target_days": target,
+                "completed_streak": False,
+                "reward_searches": 0,
+                "extra_searches": int((existing or {}).get("extra_searches", 0) or 0),
+            }
+
+        new_streak = (prev_streak + 1) if last_date == yesterday else 1
+        completed = new_streak >= target
+        stored_streak = 0 if completed else new_streak
+        update_doc: dict[str, Any] = {
+            "$set": {
+                "last_claim_date": today,
+                "streak_count": stored_streak,
+                "last_active_at": current,
+            },
+            "$setOnInsert": {
+                "user_id": uid,
+                "first_name": "User",
+                "last_name": "",
+                "username": "",
+                "language": "en",
+                "is_banned": False,
+                "ban_reason": "",
+                "daily_searches": 0,
+                "daily_search_date": today,
+                "total_searches": 0,
+                "joined_at": current,
+            },
+        }
+        if completed:
+            update_doc["$inc"] = {"extra_searches": reward}
+
+        updated = await self.db[Collections.USERS].find_one_and_update(
+            {"user_id": uid, "last_claim_date": {"$ne": today}},
+            update_doc,
+            upsert=True,
+            return_document=ReturnDocument.AFTER,
+        )
+        if not updated:
+            return {
+                "claimed": False,
+                "already_claimed": True,
+                "streak_count": prev_streak,
+                "display_streak": prev_streak,
+                "target_days": target,
+                "completed_streak": False,
+                "reward_searches": 0,
+                "extra_searches": int((existing or {}).get("extra_searches", 0) or 0),
+            }
+
+        return {
+            "claimed": True,
+            "already_claimed": False,
+            "streak_count": stored_streak,
+            "display_streak": new_streak,
+            "target_days": target,
+            "completed_streak": completed,
+            "reward_searches": reward if completed else 0,
+            "extra_searches": int(updated.get("extra_searches", 0) or 0),
+        }
+
+    # ---------- PROMO / REDEEM CODES ----------
+
+    async def create_promo_code(
+        self,
+        *,
+        code: str,
+        reward_type: str,
+        reward_value: int,
+        max_uses: int,
+        expiry_days: int,
+        created_by: int,
+    ) -> dict[str, Any]:
+        norm_code = (code or "").strip().upper()
+        rtype = (reward_type or "").strip().lower()
+        if rtype in ("topup", "search", "searches", "extra"):
+            canonical_type = "searches"
+        elif rtype in ("premium", "day", "days", "plan"):
+            canonical_type = "premium"
+        else:
+            raise ValueError("TYPE must be 'searches' or 'premium'.")
+        if (
+            not norm_code
+            or len(norm_code) < 3
+            or len(norm_code) > 32
+            or not norm_code.replace("_", "").replace("-", "").isalnum()
+        ):
+            raise ValueError("CODE must be 3-32 letters/numbers (optional - or _).")
+        val = int(reward_value)
+        muses = int(max_uses)
+        exp_days = int(expiry_days)
+        if val <= 0 or muses <= 0 or exp_days <= 0:
+            raise ValueError("VALUE, MAX_USES, and EXPIRY_DAYS must all be positive integers.")
+
+        now = utc_now()
+        doc = {
+            "code": norm_code,
+            "reward_type": canonical_type,
+            "reward_value": val,
+            "max_uses": muses,
+            "uses_count": 0,
+            "redeemed_by": [],
+            "expires_at": now + timedelta(days=exp_days),
+            "active": True,
+            "created_by": int(created_by),
+            "created_at": now,
+        }
+        await self.db[Collections.PROMO_CODES].insert_one(doc)
+        return doc
+
+    async def get_promo_code(self, code: str) -> dict[str, Any] | None:
+        norm_code = (code or "").strip().upper()
+        if not norm_code:
+            return None
+        return await self.db[Collections.PROMO_CODES].find_one({"code": norm_code})
+
+    async def redeem_promo_code(
+        self,
+        *,
+        user_id: int,
+        code: str,
+        default_premium_limit: int = 250,
+        now: datetime | None = None,
+    ) -> dict[str, Any]:
+        """Atomically validate and redeem a promo code once per user within max_uses & expiry."""
+        uid = int(user_id)
+        norm_code = (code or "").strip().upper()
+        current = ensure_utc(now) or utc_now()
+
+        existing = await self.get_promo_code(norm_code)
+        if not existing or not existing.get("active", True):
+            return {"ok": False, "reason": "invalid"}
+        exp = ensure_utc(existing.get("expires_at"))
+        if exp is None or exp <= current:
+            return {"ok": False, "reason": "expired"}
+        redeemed_list = [int(x) for x in (existing.get("redeemed_by") or [])]
+        if uid in redeemed_list:
+            return {"ok": False, "reason": "already_redeemed"}
+        if int(existing.get("uses_count", 0) or 0) >= int(existing.get("max_uses", 0) or 0):
+            return {"ok": False, "reason": "max_uses"}
+
+        updated = await self.db[Collections.PROMO_CODES].find_one_and_update(
+            {
+                "code": norm_code,
+                "active": True,
+                "expires_at": {"$gt": current},
+                "redeemed_by": {"$ne": uid},
+                "$expr": {"$lt": ["$uses_count", "$max_uses"]},
+            },
+            {
+                "$inc": {"uses_count": 1},
+                "$addToSet": {"redeemed_by": uid},
+            },
+            return_document=ReturnDocument.AFTER,
+        )
+        if not updated:
+            return {"ok": False, "reason": "unavailable"}
+
+        rtype = str(updated.get("reward_type") or "searches")
+        rval = int(updated.get("reward_value") or 0)
+        if rtype == "premium":
+            prem_doc = await self.grant_premium(
+                user_id=uid,
+                duration_days=rval,
+                plan_id=f"promo_{norm_code}",
+                daily_search_limit=max(1, int(default_premium_limit or 250)),
+                granted_by=0,
+            )
+            return {
+                "ok": True,
+                "code": norm_code,
+                "reward_type": "premium",
+                "reward_value": rval,
+                "expires_at": prem_doc.get("expires_at"),
+            }
+
+        new_balance = await self.add_extra_searches(uid, rval)
+        return {
+            "ok": True,
+            "code": norm_code,
+            "reward_type": "searches",
+            "reward_value": rval,
+            "extra_searches": int(new_balance),
+        }
+
 # ---------------------------------------------------------------------------
 # End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
 # [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.

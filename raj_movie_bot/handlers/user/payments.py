@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from pathlib import Path
 from typing import Callable
 
@@ -50,6 +51,19 @@ _DEFAULT_QR_PATH = "assets/upi_qr.png"
 _PREMIUM_VOICE_PATH = _BOT_ROOT / "assets" / "raj.mp3"
 _TOPUP_VOICE_PATH = _BOT_ROOT / "assets" / "dev.mp3"
 _VOICE_FILE_ID_CACHE: dict[str, str] = {}
+_VOICE_COOLDOWN_SECONDS = 180
+_VOICE_LAST_SENT_AT: dict[int, float] = {}
+
+
+def _is_voice_on_cooldown(user_id: int, cooldown_seconds: int = _VOICE_COOLDOWN_SECONDS) -> bool:
+    """Return True if user_id received any AI voice guide within cooldown_seconds."""
+    uid = int(user_id or 0)
+    if uid <= 0 or cooldown_seconds <= 0:
+        return False
+    last_ts = _VOICE_LAST_SENT_AT.get(uid)
+    if last_ts is None:
+        return False
+    return (time.monotonic() - last_ts) < float(cooldown_seconds)
 
 
 async def _send_promo_audio(
@@ -59,13 +73,21 @@ async def _send_promo_audio(
     title: str,
     performer: str,
     caption: str,
+    user_id: int = 0,
+    cooldown_seconds: int = _VOICE_COOLDOWN_SECONDS,
 ) -> None:
-    """Send a bundled MP3 voice guide and cache its Telegram file_id for instant replay."""
+    """Send a bundled MP3 voice guide with shared per-user cooldown and file_id caching."""
     msg = target if isinstance(target, Message) else getattr(target, "message", target)
     if msg is None or not hasattr(msg, "answer_audio"):
         return
     if not path.is_file() or path.stat().st_size <= 0:
         logger.warning("Promo audio missing at %s; skipping voice send.", path)
+        return
+
+    from_user = getattr(target, "from_user", None)
+    uid = int(user_id or getattr(from_user, "id", 0) or 0)
+    if _is_voice_on_cooldown(uid, cooldown_seconds):
+        logger.debug("Skipping promo audio %s for user=%s (cooldown active).", path.name, uid)
         return
 
     cache_key = str(path.resolve())
@@ -82,6 +104,8 @@ async def _send_promo_audio(
         sent_file_id = getattr(sent_audio, "file_id", None)
         if not cached_id and isinstance(sent_file_id, str) and sent_file_id:
             _VOICE_FILE_ID_CACHE[cache_key] = sent_file_id
+        if uid > 0 and cooldown_seconds > 0:
+            _VOICE_LAST_SENT_AT[uid] = time.monotonic()
     except (TelegramAPIError, OSError) as exc:
         if cached_id:
             _VOICE_FILE_ID_CACHE.pop(cache_key, None)
@@ -271,6 +295,7 @@ async def cmd_myplan(
         title="Premium Plans & Stream Online Guide",
         performer="Raj Dev",
         caption="🎧 <b>Premium Plans Voice Guide</b> — suniye kaise milega Stream Online aur Daily Quota!",
+        cooldown_seconds=int(getattr(settings, "voice_guide_cooldown_seconds", _VOICE_COOLDOWN_SECONDS)),
     )
 
 
@@ -290,6 +315,7 @@ async def cb_premium_menu(
         title="Premium Plans & Stream Online Guide",
         performer="Raj Dev",
         caption="🎧 <b>Premium Plans Voice Guide</b> — suniye kaise milega Stream Online aur Daily Quota!",
+        cooldown_seconds=int(getattr(settings, "voice_guide_cooldown_seconds", _VOICE_COOLDOWN_SECONDS)),
     )
 
 
@@ -329,6 +355,7 @@ async def cb_topup_menu(
         title="Search Top-Up Wallet Guide",
         performer="Raj Dev",
         caption="🎧 <b>Top-Up Wallet Voice Guide</b> — extra searches kabhi expire nahi hote, Stream Online ke sath!",
+        cooldown_seconds=int(getattr(settings, "voice_guide_cooldown_seconds", _VOICE_COOLDOWN_SECONDS)),
     )
 
 

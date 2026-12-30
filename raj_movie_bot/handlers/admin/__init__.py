@@ -18,6 +18,7 @@ from handlers.admin import (
     indexing,
     maintenance,
     payments,
+    promos,
     settings,
     users,
 )
@@ -35,6 +36,7 @@ protected_router.include_router(channels.router)
 protected_router.include_router(indexing.router)
 protected_router.include_router(users.router)
 protected_router.include_router(payments.router)
+protected_router.include_router(promos.router)
 protected_router.include_router(broadcast.router)
 protected_router.include_router(settings.router)
 protected_router.include_router(maintenance.router)

@@ -252,6 +252,39 @@ async def _fetch_search_tmdb_poster(
         return None
 
 
+async def _maybe_reward_referrer(
+    *,
+    repos: DatabaseRepositories,
+    settings: Settings,
+    user_id: int,
+    bot: Bot | None = None,
+) -> None:
+    """Credit the referrer once when an invited user completes their first search."""
+    if not hasattr(repos, "claim_referral_reward"):
+        return
+    try:
+        reward_amt = max(1, int(getattr(settings, "referral_reward_searches", 2) or 2))
+        claimed = await repos.claim_referral_reward(user_id, reward_searches=reward_amt)
+        if not claimed:
+            return
+        referrer_id = int(claimed.get("referrer_id") or 0)
+        if bot is not None and referrer_id > 0:
+            try:
+                await bot.send_message(
+                    referrer_id,
+                    "🎉 <b>Referral Reward Credited!</b>\n\n"
+                    "A friend you invited completed their first search!\n"
+                    f"• Added: <b>+{claimed['reward_searches']} Extra Top-Up Searches</b>\n"
+                    f"• Total Invites: <b>{claimed['referral_count']}</b>\n"
+                    f"• Extra Top-Up Balance: <b>{claimed['extra_searches']}</b> searches",
+                    link_preview_options=_NO_PREVIEW,
+                )
+            except TelegramAPIError:
+                pass
+    except Exception as exc:
+        logger.debug("Referral reward check skipped for user=%s: %s", user_id, type(exc).__name__)
+
+
 async def execute_search_screen(
     *,
     user_id: int,
@@ -270,6 +303,7 @@ async def execute_search_screen(
     handler_name: str = "search",
     is_group: bool = False,
     session_token: str = "",
+    bot: Bot | None = None,
 ) -> tuple[str, Any | None, str | None]:
     """Run auto-filter search returning (text, reply_markup, optional_tmdb_poster_url)."""
     flags = await repos.get_setting("runtime_flags", {}) or {}
@@ -342,6 +376,7 @@ async def execute_search_screen(
 
     if count_quota:
         await repos.record_search(user_id, query, len(items))
+        await _maybe_reward_referrer(repos=repos, settings=settings, user_id=user_id, bot=bot)
 
     per_page = int(flags.get("results_per_page", settings.results_per_page))
     paged = paginate_items(items, page=page, per_page=per_page)
@@ -579,6 +614,7 @@ async def cmd_search(
         is_admin=is_admin,
         handler_name="cmd_search",
         is_group=is_group,
+        bot=bot,
     )
     await _send_search_output(
         message,
@@ -1036,6 +1072,7 @@ async def handle_plain_text_search(
         is_admin=is_admin,
         handler_name="group_text_search" if is_group else "pm_text_search",
         is_group=is_group,
+        bot=bot,
     )
     await _send_search_output(
         message,

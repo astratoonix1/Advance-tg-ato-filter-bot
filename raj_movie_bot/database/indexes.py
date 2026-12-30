@@ -124,6 +124,10 @@ async def ensure_indexes(db: AsyncIOMotorDatabase) -> None:
             IndexModel([("user_id", ASCENDING), ("date_key", ASCENDING)], unique=True, name="uniq_daily_usage_user_date"),
             IndexModel([("date_key", ASCENDING)], name="idx_daily_usage_date"),
         ],
+        Collections.PROMO_CODES: [
+            IndexModel([("code", ASCENDING)], unique=True, name="uniq_promo_code"),
+            IndexModel([("active", ASCENDING), ("expires_at", ASCENDING)], name="idx_promo_active_exp"),
+        ],
     }
 
     for collection_name, models in index_map.items():
