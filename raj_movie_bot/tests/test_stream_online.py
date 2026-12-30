@@ -397,6 +397,14 @@ class TestStreamOnlineIntegration(unittest.TestCase):
         self.assertIn("FROM golang:1.24-alpine AS go-builder", root_dockerfile)
         self.assertIn("/app/stream_server/raj", root_dockerfile)
 
+        # Repo-root Dockerfile (used by Render/Koyeb root render.yaml/koyeb.yaml) also compiles Go binary
+        repo_root_dockerfile = ROOT.parent / "Dockerfile"
+        if repo_root_dockerfile.is_file():
+            repo_df = repo_root_dockerfile.read_text(encoding="utf-8")
+            self.assertIn("FROM golang:1.24-alpine AS go-builder", repo_df)
+            self.assertIn("raj_movie_bot/stream_server/main.go", repo_df)
+            self.assertIn("/app/stream_server/raj", repo_df)
+
         # HealthServer wires loopback proxy routes with strict token validation
         health_py = (ROOT / "utils" / "health.py").read_text(encoding="utf-8")
         self.assertIn("stream_proxy_url", health_py)
