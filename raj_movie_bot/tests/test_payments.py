@@ -366,6 +366,8 @@ class TestPaymentsWorkflow(unittest.TestCase):
             async def get_extra_searches(self, user_id: int) -> int:
                 return 0
 
+        self.assertEqual(cfg.voice_guide_cooldown_seconds, 600)
+
         async def _run_audio() -> None:
             from handlers.user.payments import _VOICE_LAST_SENT_AT
 
@@ -382,33 +384,56 @@ class TestPaymentsWorkflow(unittest.TestCase):
             with patch("handlers.user.payments.safe_edit_or_send", new=AsyncMock()), patch(
                 "handlers.user.payments.render_screen", new=AsyncMock()
             ):
-                # First click sends raj.mp3 and starts 180s cooldown
+                # First click sends raj.mp3 and starts 600s cooldown for (1, "raj.mp3")
                 await cb_premium_menu(cb_prem, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
-                # Immediate repeat click and back-and-forth Top-Up click are both blocked by cooldown
+                # Immediate repeat click on Premium is blocked
+                await cb_premium_menu(cb_prem, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
+                # Immediately opening Top-Up is NOT blocked and sends dev.mp3
+                await cb_topup_menu(cb_top, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
+                # Immediate repeat click on Top-Up is blocked
+                await cb_topup_menu(cb_top, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
+                self.assertEqual(msg_prem.answer_audio.await_count, 1)
+                self.assertEqual(msg_top.answer_audio.await_count, 1)
+                self.assertIn((1, "raj.mp3"), _VOICE_LAST_SENT_AT)
+                self.assertIn((1, "dev.mp3"), _VOICE_LAST_SENT_AT)
+
+                # Before 600s elapses, both remain blocked
+                _VOICE_LAST_SENT_AT[(1, "raj.mp3")] -= 590.0
+                _VOICE_LAST_SENT_AT[(1, "dev.mp3")] -= 590.0
                 await cb_premium_menu(cb_prem, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
                 await cb_topup_menu(cb_top, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
                 self.assertEqual(msg_prem.answer_audio.await_count, 1)
-                self.assertEqual(msg_top.answer_audio.await_count, 0)
+                self.assertEqual(msg_top.answer_audio.await_count, 1)
 
-                # Once 180s cooldown expires, Premium reuses cached file_id FID_RAJ
-                _VOICE_LAST_SENT_AT[1] -= 181.0
+                # Once raj.mp3 600s cooldown expires, Premium reuses cached FID_RAJ while Top-Up stays blocked
+                _VOICE_LAST_SENT_AT[(1, "raj.mp3")] -= 11.0
                 await cb_premium_menu(cb_prem, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
+                await cb_topup_menu(cb_top, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
                 self.assertEqual(msg_prem.answer_audio.await_count, 2)
+                self.assertEqual(msg_top.answer_audio.await_count, 1)
                 first_audio = msg_prem.answer_audio.call_args_list[0].kwargs["audio"]
                 second_audio = msg_prem.answer_audio.call_args_list[1].kwargs["audio"]
                 self.assertTrue(hasattr(first_audio, "path") and str(first_audio.path).endswith("raj.mp3"))
                 self.assertEqual(second_audio, "FID_RAJ")
 
-                # Different user (id=2) is unaffected by user 1's cooldown and gets dev.mp3, then cached FID_DEV
-                cb_top_u2 = MagicMock(from_user=types.SimpleNamespace(id=2), message=msg_top, answer=AsyncMock())
-                await cb_topup_menu(cb_top_u2, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
-                _VOICE_LAST_SENT_AT[2] -= 181.0
-                await cb_topup_menu(cb_top_u2, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
+                # Once dev.mp3 600s cooldown expires, Top-Up reuses cached FID_DEV
+                _VOICE_LAST_SENT_AT[(1, "dev.mp3")] -= 11.0
+                await cb_topup_menu(cb_top, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
                 self.assertEqual(msg_top.answer_audio.await_count, 2)
                 first_top = msg_top.answer_audio.call_args_list[0].kwargs["audio"]
                 second_top = msg_top.answer_audio.call_args_list[1].kwargs["audio"]
                 self.assertTrue(hasattr(first_top, "path") and str(first_top.path).endswith("dev.mp3"))
                 self.assertEqual(second_top, "FID_DEV")
+
+                # Different user (id=2) is unaffected by user 1's cooldowns and immediately gets cached FID_RAJ/FID_DEV
+                cb_prem_u2 = MagicMock(from_user=types.SimpleNamespace(id=2), message=msg_prem, answer=AsyncMock())
+                cb_top_u2 = MagicMock(from_user=types.SimpleNamespace(id=2), message=msg_top, answer=AsyncMock())
+                await cb_premium_menu(cb_prem_u2, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
+                await cb_topup_menu(cb_top_u2, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
+                self.assertEqual(msg_prem.answer_audio.await_count, 3)
+                self.assertEqual(msg_top.answer_audio.await_count, 3)
+                self.assertEqual(msg_prem.answer_audio.call_args_list[2].kwargs["audio"], "FID_RAJ")
+                self.assertEqual(msg_top.answer_audio.call_args_list[2].kwargs["audio"], "FID_DEV")
 
             # Make sure _send_promo_audio handles missing message cleanly
             await _send_promo_audio(

@@ -51,16 +51,20 @@ _DEFAULT_QR_PATH = "assets/upi_qr.png"
 _PREMIUM_VOICE_PATH = _BOT_ROOT / "assets" / "raj.mp3"
 _TOPUP_VOICE_PATH = _BOT_ROOT / "assets" / "dev.mp3"
 _VOICE_FILE_ID_CACHE: dict[str, str] = {}
-_VOICE_COOLDOWN_SECONDS = 180
-_VOICE_LAST_SENT_AT: dict[int, float] = {}
+_VOICE_COOLDOWN_SECONDS = 600
+_VOICE_LAST_SENT_AT: dict[tuple[int, str], float] = {}
 
 
-def _is_voice_on_cooldown(user_id: int, cooldown_seconds: int = _VOICE_COOLDOWN_SECONDS) -> bool:
-    """Return True if user_id received any AI voice guide within cooldown_seconds."""
+def _is_voice_on_cooldown(
+    user_id: int,
+    audio_name: str,
+    cooldown_seconds: int = _VOICE_COOLDOWN_SECONDS,
+) -> bool:
+    """Return True if user_id received audio_name within cooldown_seconds."""
     uid = int(user_id or 0)
-    if uid <= 0 or cooldown_seconds <= 0:
+    if uid <= 0 or not audio_name or cooldown_seconds <= 0:
         return False
-    last_ts = _VOICE_LAST_SENT_AT.get(uid)
+    last_ts = _VOICE_LAST_SENT_AT.get((uid, audio_name))
     if last_ts is None:
         return False
     return (time.monotonic() - last_ts) < float(cooldown_seconds)
@@ -76,7 +80,7 @@ async def _send_promo_audio(
     user_id: int = 0,
     cooldown_seconds: int = _VOICE_COOLDOWN_SECONDS,
 ) -> None:
-    """Send a bundled MP3 voice guide with shared per-user cooldown and file_id caching."""
+    """Send a bundled MP3 voice guide with per-(user_id, audio_name) cooldown and file_id caching."""
     msg = target if isinstance(target, Message) else getattr(target, "message", target)
     if msg is None or not hasattr(msg, "answer_audio"):
         return
@@ -86,8 +90,9 @@ async def _send_promo_audio(
 
     from_user = getattr(target, "from_user", None)
     uid = int(user_id or getattr(from_user, "id", 0) or 0)
-    if _is_voice_on_cooldown(uid, cooldown_seconds):
-        logger.debug("Skipping promo audio %s for user=%s (cooldown active).", path.name, uid)
+    audio_name = path.name
+    if _is_voice_on_cooldown(uid, audio_name, cooldown_seconds):
+        logger.debug("Skipping promo audio %s for user=%s (cooldown active).", audio_name, uid)
         return
 
     cache_key = str(path.resolve())
@@ -105,11 +110,11 @@ async def _send_promo_audio(
         if not cached_id and isinstance(sent_file_id, str) and sent_file_id:
             _VOICE_FILE_ID_CACHE[cache_key] = sent_file_id
         if uid > 0 and cooldown_seconds > 0:
-            _VOICE_LAST_SENT_AT[uid] = time.monotonic()
+            _VOICE_LAST_SENT_AT[(uid, audio_name)] = time.monotonic()
     except (TelegramAPIError, OSError) as exc:
         if cached_id:
             _VOICE_FILE_ID_CACHE.pop(cache_key, None)
-        logger.warning("Failed to send promo audio %s (%s: %s)", path.name, type(exc).__name__, exc)
+        logger.warning("Failed to send promo audio %s (%s: %s)", audio_name, type(exc).__name__, exc)
 
 
 class PaymentForm(StatesGroup):

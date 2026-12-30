@@ -169,7 +169,7 @@ class Settings:
     payment_currency: str = "INR"
 
     # Growth & Voice Guide Settings
-    voice_guide_cooldown_seconds: int = 180
+    voice_guide_cooldown_seconds: int = 600
     referral_reward_searches: int = 2
     streak_reward_searches: int = 2
     streak_target_days: int = 7
@@ -314,7 +314,7 @@ def load_settings(env_file: Path | None = None, *, validate: bool = True) -> Set
         ).strip(),
         payment_currency=os.getenv("PAYMENT_CURRENCY", "INR").strip().upper() or "INR",
         voice_guide_cooldown_seconds=_parse_int(
-            os.getenv("VOICE_GUIDE_COOLDOWN_SECONDS"), 180, min_value=0, name="VOICE_GUIDE_COOLDOWN_SECONDS"
+            os.getenv("VOICE_GUIDE_COOLDOWN_SECONDS"), 600, min_value=0, name="VOICE_GUIDE_COOLDOWN_SECONDS"
         ),
         referral_reward_searches=_parse_int(
             os.getenv("REFERRAL_REWARD_SEARCHES"), 2, min_value=1, name="REFERRAL_REWARD_SEARCHES"

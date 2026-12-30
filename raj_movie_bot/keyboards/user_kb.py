@@ -134,6 +134,7 @@ def file_delivery_keyboard(
         ch_row.append(InlineKeyboardButton(text="📢 Update Channel", url=update_url, style=STYLE_BLUE))
     if ch_row:
         rows.append(ch_row)
+    rows.append([InlineKeyboardButton(text="🎁 Free Credits", callback_data="menu:free_credits", style=STYLE_GREEN)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -206,16 +207,12 @@ def top_searches_keyboard(t: Translator) -> InlineKeyboardMarkup:
 
 
 def account_menu_keyboard(t: Translator) -> InlineKeyboardMarkup:
-    """Account card footer with earning tools, language, history & Premium."""
+    """Clean Account card footer with compact Free Credits hub, History, Language & Premium."""
     del t
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text="🎁 Invite & Earn", callback_data="menu:referral", style=STYLE_GREEN),
-                InlineKeyboardButton(text="📅 Daily Bonus", callback_data="menu:claim", style=STYLE_GREEN),
-            ],
-            [
-                InlineKeyboardButton(text="🎟 Redeem Code", callback_data="menu:redeem", style=STYLE_BLUE),
+                InlineKeyboardButton(text="🎁 Free Credits", callback_data="menu:free_credits", style=STYLE_GREEN),
                 InlineKeyboardButton(text="🕒 Search History", callback_data="menu:history", style=STYLE_BLUE),
             ],
             [
@@ -225,6 +222,28 @@ def account_menu_keyboard(t: Translator) -> InlineKeyboardMarkup:
             [
                 InlineKeyboardButton(text="⬅️ Back", callback_data="menu:more", style=STYLE_BLUE),
             ],
+        ]
+    )
+
+
+def free_credits_keyboard(*, from_file: bool = False) -> InlineKeyboardMarkup:
+    """Compact 1-row earning hub keyboard: [Invite] [Bonus] [Redeem] + Info & Rules + Back/Close."""
+    footer_btn = (
+        InlineKeyboardButton(text="✖️ Close", callback_data="msg:close", style=STYLE_RED)
+        if from_file
+        else InlineKeyboardButton(text="⬅️ Back to Account", callback_data="menu:account", style=STYLE_BLUE)
+    )
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="🎁 Invite", callback_data="menu:referral", style=STYLE_GREEN),
+                InlineKeyboardButton(text="📅 Bonus", callback_data="menu:claim", style=STYLE_GREEN),
+                InlineKeyboardButton(text="🎟 Redeem", callback_data="menu:redeem", style=STYLE_BLUE),
+            ],
+            [
+                InlineKeyboardButton(text="ℹ️ Info & Rules", callback_data="menu:free_credits_info", style=STYLE_BLUE),
+            ],
+            [footer_btn],
         ]
     )
 
@@ -558,6 +577,7 @@ def plans_keyboard(plans: Sequence[dict[str, Any]], t: Translator) -> InlineKeyb
             ]
         )
     rows.append([InlineKeyboardButton(text="⚡ Search Top-Up", callback_data="menu:topup", style=STYLE_BLUE)])
+    rows.append([InlineKeyboardButton(text="🎁 Free Credits", callback_data="menu:free_credits", style=STYLE_GREEN)])
     rows.append([InlineKeyboardButton(text="⬅️ Back to Menu", callback_data="menu:home", style=STYLE_BLUE)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 

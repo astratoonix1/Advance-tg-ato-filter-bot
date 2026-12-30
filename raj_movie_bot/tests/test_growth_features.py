@@ -167,18 +167,79 @@ def _make_settings():
 
 class TestGrowthFeatures(unittest.TestCase):
     def test_promo_collection_and_account_buttons(self) -> None:
-        self.assertIn(Collections.PROMO_CODES, ALL_COLLECTIONS)
-        kb = account_menu_keyboard(lambda k, **kw: k)
-        cbs = [btn.callback_data for row in kb.inline_keyboard for btn in row]
-        self.assertIn("menu:referral", cbs)
-        self.assertIn("menu:claim", cbs)
-        self.assertIn("menu:redeem", cbs)
+        from handlers.user.growth import cb_free_credits_info, cb_free_credits_menu
+        from keyboards.user_kb import file_delivery_keyboard, free_credits_keyboard, plans_keyboard
 
+        self.assertIn(Collections.PROMO_CODES, ALL_COLLECTIONS)
         cfg = _make_settings()
-        self.assertEqual(cfg.voice_guide_cooldown_seconds, 180)
+        self.assertEqual(cfg.voice_guide_cooldown_seconds, 600)
         self.assertEqual(cfg.referral_reward_searches, 2)
         self.assertEqual(cfg.streak_reward_searches, 2)
         self.assertEqual(cfg.streak_target_days, 7)
+
+        # Free Credits entry button appears on My Account, Premium Plans, and delivered movie file
+        acc_kb = account_menu_keyboard(lambda k, **kw: k)
+        acc_cbs = [btn.callback_data for row in acc_kb.inline_keyboard for btn in row]
+        self.assertIn("menu:free_credits", acc_cbs)
+
+        plans_kb = plans_keyboard([], lambda k, **kw: k)
+        plans_cbs = [btn.callback_data for row in plans_kb.inline_keyboard for btn in row]
+        self.assertIn("menu:free_credits", plans_cbs)
+
+        deliv_kb = file_delivery_keyboard(
+            movie_group="https://t.me/g",
+            update_channel="https://t.me/u",
+            stream_callback="stream:fp_1",
+        )
+        self.assertEqual(deliv_kb.inline_keyboard[-1][0].text, "🎁 Free Credits")
+        self.assertEqual(deliv_kb.inline_keyboard[-1][0].callback_data, "menu:free_credits")
+
+        # Compact Free Credits hub layout: Row 1 has [Invite][Bonus][Redeem], Row 2 has [Info & Rules]
+        fc_kb = free_credits_keyboard(from_file=False)
+        self.assertEqual(
+            [b.callback_data for b in fc_kb.inline_keyboard[0]],
+            ["menu:referral", "menu:claim", "menu:redeem"],
+        )
+        self.assertEqual(
+            [b.callback_data for b in fc_kb.inline_keyboard[1]],
+            ["menu:free_credits_info"],
+        )
+        self.assertEqual(fc_kb.inline_keyboard[2][0].callback_data, "menu:account")
+
+        fc_file_kb = free_credits_keyboard(from_file=True)
+        self.assertEqual(fc_file_kb.inline_keyboard[2][0].callback_data, "msg:close")
+
+        async def _run_ui() -> None:
+            # Tapped from a video/document message -> answers below without deleting movie file
+            vid_msg = MagicMock(video=object(), document=None, photo=None, answer=AsyncMock())
+            cb_vid = MagicMock(message=vid_msg, answer=AsyncMock())
+            with patch("handlers.user.growth.safe_edit_or_send", new=AsyncMock()) as mock_edit:
+                await cb_free_credits_menu(cb_vid, cfg)
+            vid_msg.answer.assert_awaited_once()
+            mock_edit.assert_not_awaited()
+            self.assertEqual(
+                vid_msg.answer.call_args.kwargs["reply_markup"].inline_keyboard[-1][0].callback_data,
+                "msg:close",
+            )
+
+            # Tapped from text menu (Account/Premium) -> edits in place cleanly
+            txt_msg = MagicMock(video=None, document=None, photo=None, animation=None, audio=None)
+            cb_txt = MagicMock(message=txt_msg, answer=AsyncMock())
+            with patch("handlers.user.growth.safe_edit_or_send", new=AsyncMock()) as mock_edit:
+                await cb_free_credits_menu(cb_txt, cfg)
+            mock_edit.assert_awaited_once()
+
+            # Info & Rules screen covers all 4 sections
+            cb_info = MagicMock(message=txt_msg, answer=AsyncMock())
+            with patch("handlers.user.growth.safe_edit_or_send", new=AsyncMock()) as mock_edit:
+                await cb_free_credits_info(cb_info, cfg)
+            info_text = mock_edit.call_args.args[1]
+            self.assertIn("Invite &amp; Earn", info_text)
+            self.assertIn("Daily Bonus", info_text)
+            self.assertIn("Promo / Redeem Code", info_text)
+            self.assertIn("Free vs Premium / Top-Up", info_text)
+
+        asyncio.run(_run_ui())
 
     def test_referral_system_anti_spam_and_first_search_reward(self) -> None:
         from handlers.user.growth import _build_referral_screen

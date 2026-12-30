@@ -20,8 +20,9 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 from config import Settings
 from database.repositories import DatabaseRepositories
 from keyboards.styles import STYLE_BLUE, STYLE_GREEN
+from keyboards.user_kb import free_credits_keyboard
 from utils.security import escape_html
-from utils.telegram_ui import safe_edit_or_send
+from utils.telegram_ui import is_media_message, safe_edit_or_send
 from utils.time_utils import format_datetime
 
 logger = logging.getLogger(__name__)
@@ -39,7 +40,7 @@ def _referral_keyboard(ref_link: str) -> InlineKeyboardMarkup:
         share_text = quote("Check out this fast Movie Bot! Search & stream HD movies:")
         share_url = f"https://t.me/share/url?url={quote(ref_link, safe='')}&text={share_text}"
         rows.append([InlineKeyboardButton(text="📤 Share Invite Link", url=share_url, style=STYLE_GREEN)])
-    rows.append([InlineKeyboardButton(text="⬅️ Back to Account", callback_data="menu:account", style=STYLE_BLUE)])
+    rows.append([InlineKeyboardButton(text="⬅️ Back to Free Credits", callback_data="menu:free_credits", style=STYLE_BLUE)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -47,11 +48,11 @@ def _streak_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text="🎁 Invite & Earn", callback_data="menu:referral", style=STYLE_GREEN),
-                InlineKeyboardButton(text="🎟 Redeem Code", callback_data="menu:redeem", style=STYLE_BLUE),
+                InlineKeyboardButton(text="🎁 Invite", callback_data="menu:referral", style=STYLE_GREEN),
+                InlineKeyboardButton(text="🎟 Redeem", callback_data="menu:redeem", style=STYLE_BLUE),
             ],
             [
-                InlineKeyboardButton(text="⬅️ Back to Account", callback_data="menu:account", style=STYLE_BLUE),
+                InlineKeyboardButton(text="⬅️ Back to Free Credits", callback_data="menu:free_credits", style=STYLE_BLUE),
             ],
         ]
     )
@@ -60,8 +61,62 @@ def _streak_keyboard() -> InlineKeyboardMarkup:
 def _redeem_back_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text="⬅️ Back to Account", callback_data="menu:account", style=STYLE_BLUE)]
+            [InlineKeyboardButton(text="⬅️ Back to Free Credits", callback_data="menu:free_credits", style=STYLE_BLUE)]
         ]
+    )
+
+
+def _free_credits_info_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="🎁 Invite", callback_data="menu:referral", style=STYLE_GREEN),
+                InlineKeyboardButton(text="📅 Bonus", callback_data="menu:claim", style=STYLE_GREEN),
+                InlineKeyboardButton(text="🎟 Redeem", callback_data="menu:redeem", style=STYLE_BLUE),
+            ],
+            [
+                InlineKeyboardButton(text="⬅️ Back to Free Credits", callback_data="menu:free_credits", style=STYLE_BLUE),
+            ],
+        ]
+    )
+
+
+def _build_free_credits_text(settings: Settings) -> str:
+    ref_reward = max(1, int(getattr(settings, "referral_reward_searches", 2) or 2))
+    streak_days = max(1, int(getattr(settings, "streak_target_days", 7) or 7))
+    streak_reward = max(1, int(getattr(settings, "streak_reward_searches", 2) or 2))
+    return (
+        "🎁 <b>Free Credits Hub</b>\n\n"
+        "Earn extra searches &amp; bonus balance — usable for both <b>Search</b> and <b>Stream Online</b>:\n"
+        f"• <b>Invite:</b> +{ref_reward} searches per friend's first search\n"
+        f"• <b>Bonus:</b> {streak_days}-day check-in streak = +{streak_reward} bonus searches\n"
+        "• <b>Redeem:</b> Apply promo codes for searches or Premium days\n\n"
+        "Pick an option below:"
+    )
+
+
+def _build_free_credits_info_text(settings: Settings) -> str:
+    ref_reward = max(1, int(getattr(settings, "referral_reward_searches", 2) or 2))
+    streak_days = max(1, int(getattr(settings, "streak_target_days", 7) or 7))
+    streak_reward = max(1, int(getattr(settings, "streak_reward_searches", 2) or 2))
+    free_limit = int(getattr(settings, "free_daily_search_limit", 3) or 3)
+    free_del = int(getattr(settings, "auto_delete_minutes", 10) or 10)
+    prem_del = int(getattr(settings, "premium_auto_delete_minutes", 220) or 220)
+    return (
+        "ℹ️ <b>Free Credits — Info &amp; Rules</b>\n\n"
+        "<b>1. 🎁 Invite &amp; Earn</b>\n"
+        f"Share your unique link (<code>/invite</code>). When a new user joins and finishes their "
+        f"first search, you get <b>+{ref_reward} Extra Top-Up Searches</b>. Self-referrals &amp; duplicates are blocked.\n\n"
+        "<b>2. 📅 Daily Bonus (7-Day Streak)</b>\n"
+        f"Claim once per IST day (<code>/claim</code>). Check in <b>{streak_days} consecutive days</b> "
+        f"to unlock <b>+{streak_reward} Bonus Top-Up Searches</b>. Missing a day resets the streak to Day 1.\n\n"
+        "<b>3. 🎟 Promo / Redeem Code</b>\n"
+        "Use <code>/redeem CODE</code> or tap <b>Redeem</b>. Codes respect expiry date, max global uses, "
+        "and can be redeemed <b>once per user</b>.\n\n"
+        "<b>4. 💎 Free vs Premium / Top-Up</b>\n"
+        f"• <b>Free:</b> {free_limit} searches/day · No Stream Online · {free_del} min file delete\n"
+        f"• <b>Premium:</b> 15–100/day · Stream Online (1 stream = 1 quota) · {prem_del} min file delete\n"
+        "• <b>Top-Up:</b> Never expires at midnight · Unlocks Stream Online (1 stream = 1 balance)"
     )
 
 
@@ -166,6 +221,45 @@ def _format_redeem_result(result: dict) -> str:
 
 
 # --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
+
+@router.message(Command("freecredits"))
+async def cmd_free_credits(message: Message, settings: Settings) -> None:
+    await message.answer(
+        _build_free_credits_text(settings),
+        reply_markup=free_credits_keyboard(from_file=False),
+        link_preview_options=_NO_PREVIEW,
+    )
+
+
+@router.callback_query(F.data == "menu:free_credits")
+async def cb_free_credits_menu(callback: CallbackQuery, settings: Settings) -> None:
+    text = _build_free_credits_text(settings)
+    msg = callback.message
+    # When opened from a delivered movie/video/document, reply below so the movie file is never deleted.
+    if msg is not None and is_media_message(msg) and not getattr(msg, "photo", None):
+        await msg.answer(
+            text,
+            reply_markup=free_credits_keyboard(from_file=True),
+            link_preview_options=_NO_PREVIEW,
+        )
+    else:
+        await safe_edit_or_send(
+            callback,
+            text,
+            reply_markup=free_credits_keyboard(from_file=False),
+        )
+    await callback.answer()
+
+
+@router.callback_query(F.data == "menu:free_credits_info")
+async def cb_free_credits_info(callback: CallbackQuery, settings: Settings) -> None:
+    await safe_edit_or_send(
+        callback,
+        _build_free_credits_info_text(settings),
+        reply_markup=_free_credits_info_keyboard(),
+    )
+    await callback.answer()
+
 
 @router.message(Command("invite"))
 @router.message(Command("referral"))
