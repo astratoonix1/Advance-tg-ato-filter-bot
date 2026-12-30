@@ -223,6 +223,92 @@ class TestFeaturesV3(unittest.TestCase):
         self.assertIn("log_channel.log_event(", pay_py)
         self.assertIn("payment_qr_keyboard(", pay_py)
 
+    def test_tier_based_auto_delete_minutes(self) -> None:
+        from services.file_delivery import resolve_auto_delete_minutes
+
+        env = {
+            "BOT_TOKEN": "123456:TESTTOKEN",
+            "OWNER_ID": "12345",
+            "MONGO_URI": "mongodb://localhost:27017",
+        }
+        with patch.dict(os.environ, env, clear=True):
+            cfg = load_settings(validate=True)
+        self.assertEqual(cfg.auto_delete_minutes, 10)
+        self.assertEqual(cfg.premium_auto_delete_minutes, 220)
+        self.assertIn("220 minutes (3h 40m)", format_auto_delete_notice(220))
+        self.assertIn("10 minutes", format_auto_delete_notice(10))
+
+        class _FakeRepos:
+            def __init__(self, prem_users: set[int]) -> None:
+                self._prem = prem_users
+
+            async def get_premium(self, user_id: int):
+                return {"plan_id": "monthly"} if user_id in self._prem else None
+
+        async def _run() -> None:
+            repos = _FakeRepos({200})
+            self.assertEqual(await resolve_auto_delete_minutes(repos, cfg, 100), 10)  # type: ignore[arg-type]
+            self.assertEqual(await resolve_auto_delete_minutes(repos, cfg, 200), 220)  # type: ignore[arg-type]
+            self.assertEqual(
+                await resolve_auto_delete_minutes(repos, cfg, 999, is_privileged=True), 220  # type: ignore[arg-type]
+            )
+            with patch.dict(os.environ, {**env, "AUTO_DELETE_MINUTES": "0"}, clear=True):
+                disabled_cfg = load_settings(validate=True)
+            self.assertEqual(await resolve_auto_delete_minutes(repos, disabled_cfg, 200), 0)  # type: ignore[arg-type]
+
+        asyncio.run(_run())
+
+    def test_like_reaction_animation_and_fallback(self) -> None:
+        from unittest.mock import AsyncMock, MagicMock
+        from aiogram.exceptions import TelegramBadRequest
+        from utils.telegram_ui import LIKE_REACTION_EMOJIS, react_with_like
+
+        self.assertEqual(len(LIKE_REACTION_EMOJIS), 10)
+        self.assertEqual(len(set(LIKE_REACTION_EMOJIS)), 10)
+        self.assertIn("👍", LIKE_REACTION_EMOJIS)
+
+        async def _run() -> None:
+            bot_ok = MagicMock(set_message_reaction=AsyncMock())
+            seen: set[str] = set()
+            for idx in range(1, 51):
+                ok = await react_with_like(bot_ok, -1001234, idx)
+                self.assertTrue(ok)
+                kwargs = bot_ok.set_message_reaction.call_args.kwargs
+                self.assertEqual(kwargs["chat_id"], -1001234)
+                self.assertEqual(kwargs["message_id"], idx)
+                self.assertTrue(kwargs["is_big"])
+                reaction_item = kwargs["reaction"][0]
+                emoji = getattr(reaction_item, "emoji", None) or reaction_item.get("emoji")
+                self.assertIn(emoji, LIKE_REACTION_EMOJIS)
+                seen.add(emoji)
+            # Over 50 random picks, multiple distinct emojis should be selected
+            self.assertGreater(len(seen), 3)
+
+            # If a non-thumbs-up emoji is rejected by a group, retries once with 👍 and succeeds
+            bot_retry = MagicMock(
+                set_message_reaction=AsyncMock(side_effect=[TelegramBadRequest("REACTION_INVALID"), None])
+            )
+            self.assertTrue(await react_with_like(bot_retry, -1001234, 42, emoji="🔥"))
+            self.assertEqual(bot_retry.set_message_reaction.await_count, 2)
+            fallback_item = bot_retry.set_message_reaction.call_args_list[1].kwargs["reaction"][0]
+            fallback_emoji = getattr(fallback_item, "emoji", None) or fallback_item.get("emoji")
+            self.assertEqual(fallback_emoji, "👍")
+
+            # Gracefully ignores disabled/rejected reactions in groups
+            bot_err = MagicMock(set_message_reaction=AsyncMock(side_effect=TelegramBadRequest("REACTIONS_TOO_MANY")))
+            self.assertFalse(await react_with_like(bot_err, -1001234, 42))
+
+            # Gracefully handles missing message id / bot method
+            self.assertFalse(await react_with_like(object(), 123, 1))
+            self.assertFalse(await react_with_like(bot_ok, 123, 0))
+
+        asyncio.run(_run())
+
+        search_py = (ROOT / "handlers" / "user" / "search.py").read_text(encoding="utf-8")
+        delivery_py = (ROOT / "services" / "file_delivery.py").read_text(encoding="utf-8")
+        self.assertIn('react_with_like(bot, message.chat.id, getattr(message, "message_id", 0))', search_py)
+        self.assertIn("react_with_like(bot, target_uid, msg_id)", delivery_py)
+
 
 if __name__ == "__main__":
     unittest.main()

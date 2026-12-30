@@ -8,9 +8,11 @@
 
 from __future__ import annotations
 
+import inspect
+import random
 from typing import Any
 
-from aiogram.exceptions import TelegramBadRequest
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.types import CallbackQuery, LinkPreviewOptions
 
 from keyboards.styles import apply_button_style_mode
@@ -104,6 +106,68 @@ async def safe_edit_caption_or_text(
         if "message is not modified" in err:
             return
         await message.answer(text, reply_markup=reply_markup, link_preview_options=_NO_PREVIEW)
+
+
+LIKE_REACTION_EMOJIS: tuple[str, ...] = (
+    "👍",
+    "❤️",
+    "🔥",
+    "👏",
+    "🎉",
+    "🤩",
+    "💯",
+    "⚡",
+    "😍",
+    "🥰",
+)
+
+
+def _build_reaction_payload(emoji: str) -> list[Any]:
+    try:
+        from aiogram.types import ReactionTypeEmoji
+
+        return [ReactionTypeEmoji(emoji=emoji)]
+    except (ImportError, AttributeError):
+        return [{"type": "emoji", "emoji": emoji}]
+
+
+async def react_with_like(
+    bot: Any,
+    chat_id: int,
+    message_id: int,
+    *,
+    emoji: str | None = None,
+    is_big: bool = True,
+) -> bool:
+    """Apply a random Telegram default reaction burst animation safely.
+
+    Picks randomly from ``LIKE_REACTION_EMOJIS`` (10 official Telegram reactions)
+    unless ``emoji`` is explicitly provided. Works in PM, groups, and supergroups.
+    If a group restricts reactions and rejects the chosen emoji, retries once with
+    ``👍`` before silently returning ``False`` so search/delivery is never blocked.
+    """
+    if bot is None or not chat_id or not message_id:
+        return False
+    setter = getattr(bot, "set_message_reaction", None)
+    if setter is None or not callable(setter):
+        return False
+
+    chosen = emoji if emoji else random.choice(LIKE_REACTION_EMOJIS)
+    attempts = [chosen] if chosen == "👍" else [chosen, "👍"]
+    for candidate in attempts:
+        try:
+            res = setter(
+                chat_id=int(chat_id),
+                message_id=int(message_id),
+                reaction=_build_reaction_payload(candidate),
+                is_big=bool(is_big),
+            )
+            if inspect.isawaitable(res):
+                await res
+            return True
+        except TelegramAPIError:
+            continue
+    return False
 
 # ---------------------------------------------------------------------------
 # End of file — Original Creator & Author : Raj Dev (@raj_dev_01)

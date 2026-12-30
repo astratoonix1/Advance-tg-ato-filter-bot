@@ -43,7 +43,7 @@ from tmdb.formatter import poster_url
 from utils.log_channel import LogChannelService
 from utils.pagination import paginate_items, parse_callback_data
 from utils.security import escape_html, sanitize_query
-from utils.telegram_ui import safe_edit_or_send
+from utils.telegram_ui import react_with_like, safe_edit_or_send
 from utils.time_utils import utc_now
 from utils.ui import render_screen
 
@@ -565,6 +565,8 @@ async def cmd_search(
             pass
         return
     raw_query = _strip_bot_mention(parts[1], bot_uname)
+    if raw_query:
+        await react_with_like(bot, message.chat.id, getattr(message, "message_id", 0))
     text, kb, poster = await execute_search_screen(
         user_id=message.from_user.id,
         raw_query=raw_query,
@@ -1019,6 +1021,8 @@ async def handle_plain_text_search(
     query = _strip_bot_mention(message.text or "", bot_uname)
     if not query or query.startswith("/") or len(query) < 2:
         return
+
+    await react_with_like(bot, message.chat.id, getattr(message, "message_id", 0))
 
     text, kb, poster = await execute_search_screen(
         user_id=user.id,

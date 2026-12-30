@@ -24,8 +24,14 @@ def format_auto_delete_notice(minutes: int) -> str:
     if mins <= 0:
         return ""
     unit = "minute" if mins == 1 else "minutes"
+    if mins >= 60:
+        hrs, rem = divmod(mins, 60)
+        hr_text = f"{hrs}h {rem}m" if rem else f"{hrs}h"
+        label = f"{mins} {unit} ({hr_text})"
+    else:
+        label = f"{mins} {unit}"
     return (
-        f"⏳ This file will be automatically deleted in {mins} {unit}. "
+        f"⏳ This file will be automatically deleted in {label}. "
         "Please forward it to your Saved Messages."
     )
 

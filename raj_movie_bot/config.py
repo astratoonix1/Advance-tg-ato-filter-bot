@@ -155,6 +155,7 @@ class Settings:
     rate_limit_messages: int = 8
     rate_limit_window_seconds: int = 10
     auto_delete_minutes: int = 10
+    premium_auto_delete_minutes: int = 220
 
     # Payments (Manual Verification Only)
     payment_qr_url: str = "assets/upi_qr.png"
@@ -209,6 +210,8 @@ class Settings:
             raise ValueError("RESULTS_PER_PAGE must be between 1 and 20.")
         if self.auto_delete_minutes < 0:
             raise ValueError("AUTO_DELETE_MINUTES must be >= 0.")
+        if self.premium_auto_delete_minutes < 0:
+            raise ValueError("PREMIUM_AUTO_DELETE_MINUTES must be >= 0.")
 
     def redacted_summary(self) -> dict[str, str | int | bool]:
         """Return safe non-secret diagnostics for logs and restricted admin views."""
@@ -224,6 +227,7 @@ class Settings:
             "default_language": self.default_language,
             "results_per_page": self.results_per_page,
             "auto_delete_minutes": self.auto_delete_minutes,
+            "premium_auto_delete_minutes": self.premium_auto_delete_minutes,
             "banner_urls_count": len(self.banner_urls),
             "payment_qr_configured": bool(self.payment_qr_url),
             "stream_server_configured": bool(self.stream_base_url and (self.stream_secret or (self.api_id > 0 and self.api_hash))),
@@ -291,6 +295,9 @@ def load_settings(env_file: Path | None = None, *, validate: bool = True) -> Set
         rate_limit_messages=_parse_int(os.getenv("RATE_LIMIT_MESSAGES"), 8, min_value=1, name="RATE_LIMIT_MESSAGES"),
         rate_limit_window_seconds=_parse_int(os.getenv("RATE_LIMIT_WINDOW_SECONDS"), 10, min_value=1, name="RATE_LIMIT_WINDOW_SECONDS"),
         auto_delete_minutes=_parse_int(os.getenv("AUTO_DELETE_MINUTES"), 10, min_value=0, name="AUTO_DELETE_MINUTES"),
+        premium_auto_delete_minutes=_parse_int(
+            os.getenv("PREMIUM_AUTO_DELETE_MINUTES"), 220, min_value=0, name="PREMIUM_AUTO_DELETE_MINUTES"
+        ),
         payment_qr_url=(os.getenv("PAYMENT_QR_URL") or "assets/upi_qr.png").strip(),
         upi_id=resolved_upi,
         payment_note=os.getenv("PAYMENT_NOTE", "").strip(),

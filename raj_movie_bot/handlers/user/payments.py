@@ -243,6 +243,7 @@ async def _render_plans(
         "<b>💎 Premium Subscription Plans (INR ₹)</b>\n",
         "Upgrade for higher daily quota, fast direct delivery, priority movie requests, and <b>Stream Online</b>.\n",
         "<i>📺 Note: Stream Online is for paid members only (not available for Free users) and counts toward your plan's daily quota (1 stream = 1 quota).</i>\n",
+        f"<i>⏳ Delivered files stay in chat for <b>{int(getattr(settings, 'premium_auto_delete_minutes', 220) or 220)} min</b> (Free: {int(getattr(settings, 'auto_delete_minutes', 10) or 10)} min).</i>\n",
     ]
     for plan in plans:
         lines.append(format_plan_line(plan))

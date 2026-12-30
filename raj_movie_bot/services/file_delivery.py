@@ -23,6 +23,7 @@ from services.auto_delete import append_auto_delete_notice, schedule_message_del
 from services.stream_links import build_watch_url
 from utils.pagination import build_callback_data
 from utils.security import escape_html
+from utils.telegram_ui import react_with_like
 
 logger = logging.getLogger(__name__)
 Translator = Callable[..., str]
@@ -41,6 +42,31 @@ def build_file_caption(doc: dict[str, Any], *, auto_delete_minutes: int = 0) -> 
         f"File: <code>{escape_html(doc.get('file_name', ''))}</code>"
     )
     return append_auto_delete_notice(caption, auto_delete_minutes)
+
+
+async def resolve_auto_delete_minutes(
+    repos: DatabaseRepositories,
+    settings: Settings,
+    user_id: int,
+    *,
+    is_privileged: bool = False,
+) -> int:
+    """Return delivered-file auto-delete minutes: 10 min for Free, 220 min for Premium/Admin."""
+    free_minutes = max(0, int(getattr(settings, "auto_delete_minutes", 10) or 0))
+    if free_minutes <= 0:
+        return 0
+    premium_minutes = int(getattr(settings, "premium_auto_delete_minutes", 220) or 0)
+    if premium_minutes <= 0:
+        return free_minutes
+    if is_privileged:
+        return premium_minutes
+    try:
+        prem = await repos.get_premium(int(user_id)) if hasattr(repos, "get_premium") else None
+        if prem:
+            return premium_minutes
+    except Exception as exc:
+        logger.debug("Auto-delete tier check failed for user=%s: %s", user_id, type(exc).__name__)
+    return free_minutes
 
 
 # --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
@@ -78,7 +104,13 @@ async def send_file_to_pm(
         stream_url=stream_url,
         stream_callback=stream_callback,
     )
-    caption = build_file_caption(doc, auto_delete_minutes=settings.auto_delete_minutes)
+    auto_delete_minutes = await resolve_auto_delete_minutes(
+        repos,
+        settings,
+        target_uid,
+        is_privileged=is_privileged,
+    )
+    caption = build_file_caption(doc, auto_delete_minutes=auto_delete_minutes)
 
     sent_msg: Any = None
     try:
@@ -118,13 +150,15 @@ async def send_file_to_pm(
     await repos.increment_file_access(str(doc["fingerprint"]))
 
     msg_id = int(getattr(sent_msg, "message_id", 0) or 0)
-    if msg_id > 0 and settings.auto_delete_minutes > 0:
+    if msg_id > 0:
+        await react_with_like(bot, target_uid, msg_id)
+    if msg_id > 0 and auto_delete_minutes > 0:
         try:
             await schedule_message_deletion(
                 repos,
                 chat_id=target_uid,
                 message_id=msg_id,
-                minutes=settings.auto_delete_minutes,
+                minutes=auto_delete_minutes,
             )
         except Exception as exc:
             logger.warning(
