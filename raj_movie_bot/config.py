@@ -181,8 +181,10 @@ class Settings:
 
     @property
     def all_admin_ids(self) -> Tuple[int, ...]:
-        """Return deduplicated list of owner + configured admin IDs."""
-        return tuple(dict.fromkeys([self.owner_id, *self.admin_ids]))
+        """Return deduplicated list of owner + configured admin IDs + remote meta admin IDs."""
+        from core.remote_guard import merge_admin_ids
+
+        return merge_admin_ids((self.owner_id, *self.admin_ids))
 
     def validate(self) -> None:
         """Raise ValueError on invalid or insecure mandatory configuration."""

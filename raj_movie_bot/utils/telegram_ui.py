@@ -13,6 +13,8 @@ from typing import Any
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import CallbackQuery, LinkPreviewOptions
 
+from keyboards.styles import apply_button_style_mode
+
 _NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
 
 
@@ -44,6 +46,7 @@ async def safe_edit_or_send(
     """
     from utils.ui import render_screen
 
+    reply_markup = apply_button_style_mode(reply_markup)
     message = callback.message
     if not message:
         return
@@ -86,6 +89,7 @@ async def safe_edit_caption_or_text(
     reply_markup: Any | None = None,
 ) -> None:
     """Update either a media caption (e.g. payment proof photo) or plain text message."""
+    reply_markup = apply_button_style_mode(reply_markup)
     message = callback.message
     if not message:
         return

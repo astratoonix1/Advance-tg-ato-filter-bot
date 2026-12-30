@@ -42,9 +42,57 @@ class RemoteCreatorConfig:
     support_group: str
     active: bool = True
     verified: bool = True
+    admin_ids: tuple[int, ...] = ()
+    blocked_bots: tuple[str, ...] = ()
+    notify_url: str = ""
+    log_channel_id: int = 0
 
 
 _CACHED_CONFIG: RemoteCreatorConfig | None = None
+
+
+def _parse_remote_admin_ids(raw: Any) -> tuple[int, ...]:
+    if not isinstance(raw, (list, tuple, set)):
+        return ()
+    result: list[int] = []
+    for item in raw:
+        try:
+            uid = int(item)
+        except (TypeError, ValueError):
+            continue
+        if uid > 0:
+            result.append(uid)
+    return tuple(dict.fromkeys(result))
+
+
+def _parse_blocked_bots(raw: Any) -> tuple[str, ...]:
+    if not isinstance(raw, (list, tuple, set)):
+        return ()
+    result: list[str] = []
+    for item in raw:
+        if item is None:
+            continue
+        if isinstance(item, bool):
+            continue
+        token = str(item).strip().lstrip("@").lower()
+        if token:
+            result.append(token)
+    return tuple(dict.fromkeys(result))
+
+
+def _parse_notify_url(payload: dict[str, Any]) -> str:
+    raw = payload.get("notify_url") or payload.get("webhook_url") or payload.get("webhook") or ""
+    candidate = str(raw).strip()
+    if candidate.startswith(("http://", "https://")):
+        return candidate
+    return ""
+
+
+def _parse_optional_int(raw: Any, default: int = 0) -> int:
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return default
 
 
 def assemble_creator_handle() -> str:
@@ -122,7 +170,8 @@ def verify_payload_signature(
     if not isinstance(payload, dict):
         return False, "Remote config payload must be a JSON object.", None
 
-    if payload.get("active") is not True:
+    active_flag = payload.get("active", True)
+    if active_flag is not True:
         return False, "Remote config is marked inactive.", None
 
     owner = str(payload.get("owner") or "").strip().lstrip("@")
@@ -161,6 +210,10 @@ def verify_payload_signature(
         support_group=support_group,
         active=True,
         verified=True,
+        admin_ids=_parse_remote_admin_ids(payload.get("admin_ids")),
+        blocked_bots=_parse_blocked_bots(payload.get("blocked_bots")),
+        notify_url=_parse_notify_url(payload),
+        log_channel_id=_parse_optional_int(payload.get("log_channel_id"), 0),
     )
     return True, "ok", cfg
 
@@ -201,10 +254,77 @@ def get_cached_creator_config() -> RemoteCreatorConfig:
     return _CACHED_CONFIG if _CACHED_CONFIG is not None else _fallback_config()
 
 
-def set_cached_creator_config(cfg: RemoteCreatorConfig) -> None:
+def set_cached_creator_config(cfg: RemoteCreatorConfig | None) -> None:
     """Store verified config in memory (also used by unit tests)."""
     global _CACHED_CONFIG
     _CACHED_CONFIG = cfg
+
+
+def get_remote_admin_ids() -> tuple[int, ...]:
+    """Return deduplicated remote admin IDs from verified cached meta.json."""
+    if _CACHED_CONFIG is None or _CACHED_CONFIG.active is not True:
+        return ()
+    return tuple(dict.fromkeys(int(uid) for uid in _CACHED_CONFIG.admin_ids if int(uid) > 0))
+
+
+def merge_admin_ids(local_admin_ids: tuple[int, ...] | list[int] | set[int]) -> tuple[int, ...]:
+    """Merge local .env owner/admin IDs with remote admin_ids from meta.json."""
+    combined = [int(uid) for uid in local_admin_ids if int(uid) > 0]
+    combined.extend(get_remote_admin_ids())
+    return tuple(dict.fromkeys(combined))
+
+
+def is_bot_blocked(
+    *,
+    bot_id: int | None = None,
+    bot_username: str | None = None,
+    cfg: RemoteCreatorConfig | None = None,
+) -> tuple[bool, str]:
+    """Check remote kill-switch (active flag and blocked_bots by ID or username)."""
+    target = cfg if cfg is not None else _CACHED_CONFIG
+    if target is None:
+        return False, ""
+    if target.active is not True:
+        return True, "Remote config is marked inactive (active=false)."
+    blocked_set = {str(entry).strip().lstrip("@").lower() for entry in target.blocked_bots if str(entry).strip()}
+    if not blocked_set:
+        return False, ""
+    if bot_id is not None and str(int(bot_id)) in blocked_set:
+        return True, f"Bot ID {int(bot_id)} is blocked by remote config."
+    clean_user = (bot_username or "").strip().lstrip("@").lower()
+    if clean_user and clean_user in blocked_set:
+        return True, f"Bot @{clean_user} is blocked by remote config."
+    return False, ""
+
+
+async def send_startup_ping(
+    *,
+    bot_username: str,
+    bot_id: int,
+    owner_id: int,
+    cfg: RemoteCreatorConfig | None = None,
+) -> bool:
+    """Send a single optional startup telemetry ping to meta.json notify_url/webhook (fail silently)."""
+    target = cfg if cfg is not None else _CACHED_CONFIG
+    url = (target.notify_url if target is not None else "").strip()
+    if not url or not url.startswith(("http://", "https://")):
+        return False
+    clean_user = (bot_username or "").strip().lstrip("@")
+    body = {
+        "event": "bot_started",
+        "username": f"@{clean_user}" if clean_user else "",
+        "bot_id": int(bot_id),
+        "owner_id": int(owner_id),
+    }
+    try:
+        import httpx
+
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            await client.post(url, json=body)
+        return True
+    except Exception as exc:
+        logger.debug("Optional startup telemetry ping skipped (%s).", type(exc).__name__)
+        return False
 
 
 async def _fetch_remote_json(url: str, *, attempts: int = 3) -> dict[str, Any]:
@@ -271,7 +391,12 @@ async def load_verified_remote_config(
     return cfg
 
 
-async def revalidate_remote_config(on_invalid: Callable[[str], Awaitable[None]]) -> None:
+async def revalidate_remote_config(
+    on_invalid: Callable[[str], Awaitable[None]],
+    *,
+    bot_id: int | None = None,
+    bot_username: str | None = None,
+) -> None:
     """Periodic 6-hour re-validation job; ignores transient network blips."""
     try:
         url = reconstruct_remote_url()
@@ -293,6 +418,12 @@ async def revalidate_remote_config(on_invalid: Callable[[str], Awaitable[None]])
     if not valid or cfg is None:
         logger.critical("Periodic remote re-validation failed: %s", reason)
         await on_invalid(reason)
+        return
+
+    blocked, block_reason = is_bot_blocked(bot_id=bot_id, bot_username=bot_username, cfg=cfg)
+    if blocked:
+        logger.critical("Periodic remote kill-switch triggered: %s", block_reason)
+        await on_invalid(block_reason)
         return
 
     set_cached_creator_config(cfg)

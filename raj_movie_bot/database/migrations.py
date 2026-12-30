@@ -94,6 +94,7 @@ async def _migration_001_seed_settings_and_plans(
             "auto_index_enabled": True,
             "tmdb_banner_enabled": True,
             "update_channel_autopost": True,
+            "button_style_mode": "colorful",
         },
         "payment_config": {
             "upi_id": settings.payment_upi_id,
@@ -285,6 +286,16 @@ async def _migration_006_update_plan_tiers_and_quotas(
         )
 
 
+async def _migration_007_button_style_mode_default(
+    db: AsyncIOMotorDatabase, _settings: Settings
+) -> None:
+    """Backfill runtime_flags.button_style_mode='colorful' when missing."""
+    await db[Collections.BOT_SETTINGS].update_one(
+        {"key": "runtime_flags", "value.button_style_mode": {"$exists": False}},
+        {"$set": {"value.button_style_mode": "colorful", "updated_at": utc_now()}},
+    )
+
+
 MIGRATIONS: list[tuple[int, str, MigrationFn]] = [
     (1, "seed_settings_and_plans", _migration_001_seed_settings_and_plans),
     (2, "normalize_file_fields", _migration_002_normalize_file_fields),
@@ -292,6 +303,7 @@ MIGRATIONS: list[tuple[int, str, MigrationFn]] = [
     (4, "requests_and_autopost", _migration_004_requests_and_autopost),
     (5, "daily_quota_ist_and_limit_3", _migration_005_daily_quota_ist_and_limit_3),
     (6, "update_plan_tiers_and_quotas", _migration_006_update_plan_tiers_and_quotas),
+    (7, "button_style_mode_default", _migration_007_button_style_mode_default),
 ]
 
 

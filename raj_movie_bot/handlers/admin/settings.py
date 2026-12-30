@@ -14,6 +14,12 @@ from aiogram.types import CallbackQuery, Message
 
 from database.repositories import DatabaseRepositories
 from keyboards.admin_kb import admin_settings_keyboard
+from keyboards.styles import (
+    BUTTON_STYLE_COLORFUL,
+    BUTTON_STYLE_DEFAULT,
+    normalize_button_style_mode,
+    set_button_style_mode,
+)
 from utils.log_channel import LogChannelService
 from utils.pagination import parse_callback_data
 from utils.security import escape_html, sanitize_text_input
@@ -26,12 +32,16 @@ async def _render_settings(repos: DatabaseRepositories) -> tuple[str, object]:
     flags = await repos.get_setting("runtime_flags", {}) or {}
     tmdb_banner_on = bool(flags.get("tmdb_banner_enabled", True))
     autopost_on = bool(flags.get("update_channel_autopost", True))
+    style_mode = normalize_button_style_mode(flags.get("button_style_mode", BUTTON_STYLE_COLORFUL))
+    set_button_style_mode(style_mode)
+    style_label = "Colorful" if style_mode == BUTTON_STYLE_COLORFUL else "Clean White"
     text = (
         "<b>⚙️ Runtime Settings</b>\n\n"
         f"• Maintenance Mode: <b>{'ON' if flags.get('maintenance_mode') else 'OFF'}</b>\n"
         f"• Force-Subscribe: <b>{'ON' if flags.get('force_sub_enabled') else 'OFF'}</b>\n"
         f"• Fuzzy Search: <b>{'ON' if flags.get('fuzzy_search_enabled', True) else 'OFF'}</b>\n"
-        f"• TMDB Search Banner: <b>{'ON' if tmdb_banner_on else 'OFF'}</b>\n"
+        f"• TMDB Poster: <b>{'ON' if tmdb_banner_on else 'OFF'}</b>\n"
+        f"• Button Style: <b>{style_label}</b>\n"
         f"• Update Channel Autopost: <b>{'ON' if autopost_on else 'OFF'}</b>\n"
         f"• Free Daily Limit: <b>{flags.get('free_daily_search_limit', 3)}</b>\n"
         f"• Premium Daily Limit: <b>{flags.get('premium_daily_search_limit', 250)}</b>\n"
@@ -46,6 +56,7 @@ async def _render_settings(repos: DatabaseRepositories) -> tuple[str, object]:
         fuzzy_enabled=bool(flags.get("fuzzy_search_enabled", True)),
         tmdb_banner_enabled=tmdb_banner_on,
         update_channel_autopost=autopost_on,
+        button_style_mode=style_mode,
     )
     return text, kb
 
@@ -62,6 +73,7 @@ async def cb_toggle_flag(
     callback: CallbackQuery,
     bot: Bot,
     repos: DatabaseRepositories,
+    cache=None,
     log_channel: LogChannelService | None = None,
 ) -> None:
     flag = (callback.data or "").split("admin:toggle:", 1)[1]
@@ -72,12 +84,28 @@ async def cb_toggle_flag(
         "tmdb_banner_enabled": True,
         "update_channel_autopost": True,
     }
-    if flag not in allowed_defaults:
+    if flag != "button_style_mode" and flag not in allowed_defaults:
         await callback.answer("Unknown setting.", show_alert=True)
         return
+
     flags = await repos.get_setting("runtime_flags", {}) or {}
-    new_val = not bool(flags.get(flag, allowed_defaults[flag]))
+    if flag == "button_style_mode":
+        current_mode = normalize_button_style_mode(flags.get("button_style_mode", BUTTON_STYLE_COLORFUL))
+        new_val = BUTTON_STYLE_DEFAULT if current_mode == BUTTON_STYLE_COLORFUL else BUTTON_STYLE_COLORFUL
+        set_button_style_mode(new_val)
+        value_display = "Colorful" if new_val == BUTTON_STYLE_COLORFUL else "Clean White"
+        answer_text = f"Buttons: {value_display}"
+    else:
+        new_val = not bool(flags.get(flag, allowed_defaults[flag]))
+        value_display = "ON" if new_val else "OFF"
+        answer_text = f"TMDB Poster: {value_display}" if flag == "tmdb_banner_enabled" else f"{flag}: {value_display}"
+
     await repos.update_setting_field("runtime_flags", flag, new_val)
+    if cache is not None:
+        try:
+            await cache.delete("runtime_flags")
+        except Exception:
+            pass
     await repos.log_activity(
         "setting_updated",
         f"Admin {callback.from_user.id} set {flag}={new_val}.",
@@ -88,12 +116,12 @@ async def cb_toggle_flag(
             bot,
             "⚙️ Setting Updated",
             setting=flag,
-            value="ON" if new_val else "OFF",
+            value=value_display,
             admin_id=callback.from_user.id,
         )
     text, kb = await _render_settings(repos)
     await render_screen(callback, text=text, reply_markup=kb, photo=None, preserve_media=True)
-    await callback.answer(f"{flag}: {'ON' if new_val else 'OFF'}")
+    await callback.answer(answer_text)
 
 
 @router.callback_query(F.data.startswith("reqst:"))

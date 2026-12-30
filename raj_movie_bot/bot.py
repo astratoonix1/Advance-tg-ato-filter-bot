@@ -33,7 +33,11 @@ from aiogram.types import (
 
 from branding import DEVELOPER_USERNAME
 from config import Settings, load_settings
-from core.remote_guard import load_verified_remote_config
+from core.remote_guard import (
+    is_bot_blocked,
+    load_verified_remote_config,
+    send_startup_ping,
+)
 from database.backup import BackupManager
 from database.connection import DatabaseManager
 from database.indexes import ensure_indexes
@@ -41,6 +45,7 @@ from database.migrations import run_migrations
 from database.repositories import DatabaseRepositories
 from handlers import build_root_router
 from indexing.worker import IndexingWorker
+from keyboards.styles import apply_button_style_mode, set_button_style_mode
 from localization.manager import LocalizationManager
 from middlewares.auth import AuthContextMiddleware
 from middlewares.error_handler import ErrorLoggingMiddleware
@@ -140,7 +145,7 @@ async def main() -> None:
     logger.info("Config summary: %s", settings.redacted_summary())
 
     # 0. Verify attribution markers + 10-part remote creator config (fail-closed)
-    await load_verified_remote_config(exit_on_failure=True)
+    remote_cfg = await load_verified_remote_config(exit_on_failure=True)
 
     # 1. Database initialization, indexes & versioned migrations
     db_manager = DatabaseManager(settings)
@@ -156,6 +161,7 @@ async def main() -> None:
             settings.free_daily_search_limit,
         )
     _rt_flags = await repos.get_setting("runtime_flags", {}) or {}
+    set_button_style_mode(_rt_flags.get("button_style_mode", "colorful"))
     _effective_free_limit = int(_rt_flags.get("free_daily_search_limit", settings.free_daily_search_limit or 3) or 3)
     if _effective_free_limit > 3:
         logger.warning(
@@ -204,6 +210,21 @@ async def main() -> None:
             link_preview_is_disabled=True,
         ),
     )
+
+    async def _button_style_session_mw(make_request, current_bot, method):
+        rm = getattr(method, "reply_markup", None)
+        if rm is not None:
+            adjusted = apply_button_style_mode(rm)
+            if adjusted is not rm:
+                if hasattr(method, "model_copy"):
+                    method = method.model_copy(update={"reply_markup": adjusted})
+                else:
+                    setattr(method, "reply_markup", adjusted)
+        return await make_request(current_bot, method)
+
+    if hasattr(getattr(bot, "session", None), "middleware"):
+        bot.session.middleware(_button_style_session_mw)
+
     dp = Dispatcher(storage=MemoryStorage())
 
     dp.workflow_data.update(
@@ -316,11 +337,30 @@ async def main() -> None:
             pass
 
     try:
+        me = await bot.get_me()
+        blocked, block_reason = is_bot_blocked(
+            bot_id=me.id,
+            bot_username=me.username,
+            cfg=remote_cfg,
+        )
+        if blocked:
+            logger.critical(
+                "Remote kill-switch activated — refusing to start polling: %s",
+                block_reason,
+            )
+            return
+
+        scheduler.set_bot_identity(bot_id=me.id, bot_username=me.username or "")
         await bot.delete_webhook(drop_pending_updates=True)
         await register_bot_commands(bot, settings, repos)
-        me = await bot.get_me()
         logger.info("Bot authenticated as @%s (id=%s)", me.username, me.id)
         await scheduler.run_startup_auto_delete_sweep()
+        await send_startup_ping(
+            bot_username=me.username or "",
+            bot_id=me.id,
+            owner_id=settings.owner_id,
+            cfg=remote_cfg,
+        )
         if log_channel.enabled:
             await log_channel.log_event(
                 bot,

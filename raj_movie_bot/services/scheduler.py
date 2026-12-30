@@ -46,7 +46,14 @@ class BotScheduler:
         self._repos = repos
         self._cache = cache
         self._on_integrity_failure = on_integrity_failure
+        self._bot_id: int | None = None
+        self._bot_username: str | None = None
         self._scheduler = AsyncIOScheduler(timezone=timezone)
+
+    def set_bot_identity(self, *, bot_id: int, bot_username: str = "") -> None:
+        """Store running bot identity so periodic remote re-validation checks blocked_bots."""
+        self._bot_id = int(bot_id)
+        self._bot_username = (bot_username or "").strip().lstrip("@")
 
     def start(self) -> None:
         self._scheduler.add_job(
@@ -164,7 +171,11 @@ class BotScheduler:
     async def _remote_guard_job(self) -> None:
         if self._on_integrity_failure is None:
             return
-        await revalidate_remote_config(self._on_integrity_failure)
+        await revalidate_remote_config(
+            self._on_integrity_failure,
+            bot_id=self._bot_id,
+            bot_username=self._bot_username,
+        )
 
 # ---------------------------------------------------------------------------
 # End of file — Original Creator & Author : Raj Dev (@raj_dev_01)

@@ -14,6 +14,8 @@ from typing import Any
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import CallbackQuery, InputMediaPhoto, LinkPreviewOptions, Message
 
+from keyboards.styles import apply_button_style_mode
+
 logger = logging.getLogger(__name__)
 _NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
 
@@ -51,6 +53,7 @@ async def _send_fresh(
     parse_mode: str,
     disable_preview: bool,
 ) -> Any:
+    reply_markup = apply_button_style_mode(reply_markup)
     if photo is not None:
         return await message.answer_photo(
             photo=photo,
@@ -87,6 +90,7 @@ async def render_screen(
       5. Photo -> Text (len > 1024) or Text -> Photo: send replacement first, then delete old.
       6. Silently ignores Telegram's 'message is not modified' error.
     """
+    reply_markup = apply_button_style_mode(reply_markup)
     if isinstance(event, Message):
         return await _send_fresh(
             event,

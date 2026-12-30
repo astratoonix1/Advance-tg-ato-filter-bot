@@ -452,8 +452,10 @@ class TestFeaturesV5(unittest.TestCase):
             )
             self.assertEqual(MIGRATIONS[4][0], 5)
             self.assertEqual(MIGRATIONS[4][1], "daily_quota_ist_and_limit_3")
-            self.assertEqual(MIGRATIONS[-1][0], 6)
-            self.assertEqual(MIGRATIONS[-1][1], "update_plan_tiers_and_quotas")
+            self.assertEqual(MIGRATIONS[5][0], 6)
+            self.assertEqual(MIGRATIONS[5][1], "update_plan_tiers_and_quotas")
+            self.assertEqual(MIGRATIONS[-1][0], 7)
+            self.assertEqual(MIGRATIONS[-1][1], "button_style_mode_default")
 
             await db[Collections.PREMIUM_USERS].update_one(
                 {"user_id": 901},
@@ -461,9 +463,10 @@ class TestFeaturesV5(unittest.TestCase):
                 upsert=True,
             )
             applied = await run_migrations(db, _make_settings(free_daily_search_limit=20))
-            self.assertEqual(applied, 2)
+            self.assertEqual(applied, 3)
             flags_doc = await db[Collections.BOT_SETTINGS].find_one({"key": "runtime_flags"})
             self.assertEqual(flags_doc["value"]["free_daily_search_limit"], 3)
+            self.assertEqual(flags_doc["value"]["button_style_mode"], "colorful")
             self.assertGreaterEqual(len(db[Collections.DAILY_USAGE].indexes), 2)
             prem_doc = await db[Collections.PREMIUM_USERS].find_one({"user_id": 901})
             self.assertEqual(prem_doc["daily_search_limit"], 15)
@@ -1265,6 +1268,108 @@ class TestFeaturesV5(unittest.TestCase):
             cb.answer.assert_awaited_once()
 
         asyncio.run(_run())
+
+    def test_button_style_and_tmdb_poster_toggles(self) -> None:
+        from handlers.admin.settings import _render_settings, cb_toggle_flag
+        from keyboards.admin_kb import admin_settings_keyboard
+        from keyboards.styles import (
+            apply_button_style_mode,
+            get_button_style_mode,
+            set_button_style_mode,
+            sync_button_style_mode,
+        )
+
+        # Verify labels and style stripping in colorful vs default mode
+        try:
+            kb_col = admin_settings_keyboard(
+                maintenance_mode=False,
+                force_sub_enabled=False,
+                fuzzy_enabled=True,
+                tmdb_banner_enabled=True,
+                update_channel_autopost=True,
+                button_style_mode="colorful",
+            )
+            col_labels = [btn.text for row in kb_col.inline_keyboard for btn in row]
+            self.assertIn("🖼 TMDB Poster: ON", col_labels)
+            self.assertIn("🎨 Buttons: Colorful", col_labels)
+            self.assertTrue(all(getattr(btn, "style", None) in ("primary", "success", "danger") for row in kb_col.inline_keyboard for btn in row))
+
+            kb_white = admin_settings_keyboard(
+                maintenance_mode=False,
+                force_sub_enabled=False,
+                fuzzy_enabled=True,
+                tmdb_banner_enabled=False,
+                update_channel_autopost=True,
+                button_style_mode="default",
+            )
+            white_labels = [btn.text for row in kb_white.inline_keyboard for btn in row]
+            self.assertIn("🖼 TMDB Poster: OFF", white_labels)
+            self.assertIn("⚪ Buttons: Clean White", white_labels)
+            self.assertTrue(all(getattr(btn, "style", None) is None for row in kb_white.inline_keyboard for btn in row))
+
+            # User main_menu_keyboard stripped in default mode, colored in colorful mode
+            user_kb = main_menu_keyboard(
+                _fake_t,
+                is_admin=False,
+                movie_group="https://t.me/sample_movie_group",
+                update_channel="https://t.me/sample_update_channel",
+            )
+            self.assertTrue(all(getattr(btn, "style", None) is not None for row in user_kb.inline_keyboard for btn in row))
+            stripped = apply_button_style_mode(user_kb, mode="default")
+            self.assertTrue(all(getattr(btn, "style", None) is None for row in stripped.inline_keyboard for btn in row))
+
+            async def _run() -> None:
+                db = _InMemoryDB()
+                repos = _QuotaRepos(db)
+                cache = _FakeCache()
+                await repos.set_setting(
+                    "runtime_flags",
+                    {"tmdb_banner_enabled": True, "button_style_mode": "colorful"},
+                )
+                await cache.set_json("runtime_flags", {"tmdb_banner_enabled": True, "button_style_mode": "colorful"}, ttl=60)
+                repos.log_activity = AsyncMock()  # type: ignore[method-assign]
+
+                bot = MagicMock()
+                with patch("handlers.admin.settings.render_screen", new=AsyncMock()):
+                    # Toggle button_style_mode -> default & cache invalidated immediately
+                    cb_style = MagicMock(
+                        data="admin:toggle:button_style_mode",
+                        from_user=types.SimpleNamespace(id=999),
+                        answer=AsyncMock(),
+                    )
+                    await cb_toggle_flag(cb_style, bot, repos, cache=cache)
+                    self.assertEqual(get_button_style_mode(), "default")
+                    self.assertIsNone(await cache.get_json("runtime_flags"))
+                    saved = await repos.get_setting("runtime_flags", {})
+                    self.assertEqual(saved["button_style_mode"], "default")
+                    cb_style.answer.assert_awaited_with("Buttons: Clean White")
+
+                    # Re-seed cache then toggle tmdb_banner_enabled -> OFF & cache invalidated
+                    await cache.set_json("runtime_flags", saved, ttl=60)
+                    cb_tmdb = MagicMock(
+                        data="admin:toggle:tmdb_banner_enabled",
+                        from_user=types.SimpleNamespace(id=999),
+                        answer=AsyncMock(),
+                    )
+                    await cb_toggle_flag(cb_tmdb, bot, repos, cache=cache)
+                    self.assertIsNone(await cache.get_json("runtime_flags"))
+                    saved2 = await repos.get_setting("runtime_flags", {})
+                    self.assertFalse(saved2["tmdb_banner_enabled"])
+                    cb_tmdb.answer.assert_awaited_with("TMDB Poster: OFF")
+
+                # sync_button_style_mode restores from DB and populates cache
+                synced = await sync_button_style_mode(repos, cache)
+                self.assertEqual(synced, "default")
+                self.assertIsInstance(await cache.get_json("runtime_flags"), dict)
+
+                text_rendered, kb_rendered = await _render_settings(repos)
+                self.assertIn("TMDB Poster: <b>OFF</b>", text_rendered)
+                self.assertIn("Button Style: <b>Clean White</b>", text_rendered)
+                self.assertTrue(all(getattr(b, "style", None) is None for r in kb_rendered.inline_keyboard for b in r))
+
+            asyncio.run(_run())
+        finally:
+            set_button_style_mode("colorful")
 
 
 if __name__ == "__main__":

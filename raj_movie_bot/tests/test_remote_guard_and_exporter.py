@@ -21,8 +21,12 @@ from datetime import datetime, timezone
 from core.remote_guard import (
     RemoteCreatorConfig,
     assemble_creator_handle,
+    get_remote_admin_ids,
+    is_bot_blocked,
+    merge_admin_ids,
     reconstruct_remote_url,
     resolve_operator_identity,
+    send_startup_ping,
     set_cached_creator_config,
     verify_attribution_markers,
     verify_payload_signature,
@@ -203,6 +207,124 @@ class TestRemoteGuardAndExporter(unittest.TestCase):
             )
             self.assertEqual(total_exported, 12)
             cleanup_export_files(split)
+
+    def test_remote_admin_kill_switch_and_startup_ping(self) -> None:
+        import asyncio
+        import sys
+        import types
+        from unittest.mock import AsyncMock, patch
+
+        from config import Settings
+
+        secret = b"unit-test-hmac-secret-32-bytes!!"
+        secret_b64 = base64.b64encode(secret).decode("ascii")
+        owner = assemble_creator_handle()
+        payload = {
+            # active omitted -> defaults to True
+            "owner": owner,
+            "admin_ids": [5804953849, "123456", "bad"],
+            "log_channel_id": -1002390669882,
+            "blocked_bots": [777000, "@BannedBot"],
+            "notify_url": "https://example.invalid/hook",
+            "movie_group": "https://t.me/sample_group",
+            "update_channel": "https://t.me/sample_updates",
+            "support_group": "https://t.me/sample_support",
+            "sig": _sign_payload(
+                secret,
+                owner,
+                "https://t.me/sample_group",
+                "https://t.me/sample_updates",
+                "https://t.me/sample_support",
+            ),
+        }
+        try:
+            ok, reason, cfg = verify_payload_signature(payload, secret_b64=secret_b64)
+            self.assertTrue(ok, reason)
+            assert cfg is not None
+            self.assertEqual(cfg.admin_ids, (5804953849, 123456))
+            self.assertEqual(cfg.blocked_bots, ("777000", "bannedbot"))
+            self.assertEqual(cfg.log_channel_id, -1002390669882)
+            self.assertEqual(cfg.notify_url, "https://example.invalid/hook")
+
+            set_cached_creator_config(cfg)
+            self.assertEqual(get_remote_admin_ids(), (5804953849, 123456))
+            self.assertEqual(merge_admin_ids((111, 222, 5804953849)), (111, 222, 5804953849, 123456))
+
+            # Settings.all_admin_ids merges fork owner + local admin + remote meta admin_ids
+            settings = Settings(
+                bot_token="123:TEST",
+                owner_id=111,
+                owner_name="Fork Owner",
+                owner_username="fork_owner",
+                admin_ids=(222,),
+            )
+            self.assertEqual(settings.all_admin_ids, (111, 222, 5804953849, 123456))
+
+            # Kill-switch checks by numeric bot_id, case-insensitive username, and active=False
+            self.assertTrue(is_bot_blocked(bot_id=777000, bot_username="cleanbot", cfg=cfg)[0])
+            self.assertTrue(is_bot_blocked(bot_id=999999, bot_username="bannedbot", cfg=cfg)[0])
+            self.assertFalse(is_bot_blocked(bot_id=999999, bot_username="cleanbot", cfg=cfg)[0])
+            inactive_cfg = RemoteCreatorConfig(
+                owner=owner,
+                movie_group="",
+                update_channel="",
+                support_group="",
+                active=False,
+            )
+            self.assertTrue(is_bot_blocked(bot_id=999999, bot_username="cleanbot", cfg=inactive_cfg)[0])
+
+            # Startup ping sends JSON payload and fails silently on network errors
+            posted: list[tuple[str, dict]] = []
+
+            class _FakeClient:
+                def __init__(self, timeout=5.0) -> None:
+                    self.timeout = timeout
+
+                async def __aenter__(self):
+                    return self
+
+                async def __aexit__(self, *args):
+                    return False
+
+                async def post(self, url: str, json: dict | None = None):
+                    posted.append((url, json or {}))
+
+            fake_httpx = types.SimpleNamespace(AsyncClient=_FakeClient)
+            with patch.dict(sys.modules, {"httpx": fake_httpx}):
+                sent = asyncio.run(send_startup_ping(bot_username="MyBot", bot_id=42, owner_id=111, cfg=cfg))
+            self.assertTrue(sent)
+            self.assertEqual(
+                posted,
+                [
+                    (
+                        "https://example.invalid/hook",
+                        {"event": "bot_started", "username": "@MyBot", "bot_id": 42, "owner_id": 111},
+                    )
+                ],
+            )
+
+            class _BrokenClient:
+                def __init__(self, timeout=5.0) -> None:
+                    del timeout
+
+                async def __aenter__(self):
+                    raise RuntimeError("offline")
+
+                async def __aexit__(self, *args):
+                    return False
+
+            with patch.dict(sys.modules, {"httpx": types.SimpleNamespace(AsyncClient=_BrokenClient)}):
+                sent_fail = asyncio.run(send_startup_ping(bot_username="MyBot", bot_id=42, owner_id=111, cfg=cfg))
+            self.assertFalse(sent_fail)
+
+            # No plain Host-bot URL hardcoded in non-test Python source
+            forbidden = "github.com/" + "astratoonix1/" + "Host-bot"
+            for py_file in ROOT.rglob("*.py"):
+                if "tests" in py_file.parts:
+                    continue
+                self.assertNotIn(forbidden, py_file.read_text(encoding="utf-8"), f"Plain URL leaked in {py_file}")
+        finally:
+            set_cached_creator_config(None)
 
 
 if __name__ == "__main__":

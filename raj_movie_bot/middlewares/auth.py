@@ -15,6 +15,7 @@ from aiogram.types import CallbackQuery, Message, TelegramObject
 
 from config import Settings
 from database.repositories import DatabaseRepositories
+from keyboards.styles import sync_button_style_mode
 from localization.manager import LocalizationManager
 from services.cache import CacheService
 from utils.log_channel import LogChannelService
@@ -51,6 +52,7 @@ class AuthContextMiddleware(BaseMiddleware):
         if user is None or user.is_bot:
             return await handler(event, data)
 
+        await sync_button_style_mode(self._repos, self._cache)
         existing = await self._repos.get_user(user.id)
         is_new_user = existing is None
 

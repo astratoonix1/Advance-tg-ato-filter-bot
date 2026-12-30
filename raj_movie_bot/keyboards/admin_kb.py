@@ -12,7 +12,14 @@ from typing import Sequence
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-from keyboards.styles import STYLE_BLUE, STYLE_GREEN, STYLE_RED
+from keyboards.styles import (
+    BUTTON_STYLE_COLORFUL,
+    STYLE_BLUE,
+    STYLE_GREEN,
+    STYLE_RED,
+    apply_button_style_mode,
+    normalize_button_style_mode,
+)
 from utils.pagination import build_callback_data
 
 
@@ -57,19 +64,23 @@ def admin_settings_keyboard(
     fuzzy_enabled: bool,
     tmdb_banner_enabled: bool = True,
     update_channel_autopost: bool = True,
+    button_style_mode: str = BUTTON_STYLE_COLORFUL,
 ) -> InlineKeyboardMarkup:
     maint_label = "Maintenance: ON" if maintenance_mode else "Maintenance: OFF"
     fsub_label = "Force-Sub: ON" if force_sub_enabled else "Force-Sub: OFF"
     fuzzy_label = "Fuzzy Search: ON" if fuzzy_enabled else "Fuzzy Search: OFF"
     tmdb_banner_label = (
-        "🎬 TMDB Search Banner: ON" if tmdb_banner_enabled else "🎬 TMDB Search Banner: OFF"
+        "🖼 TMDB Poster: ON" if tmdb_banner_enabled else "🖼 TMDB Poster: OFF"
     )
     autopost_label = (
         "📢 Update Channel Autopost: ON"
         if update_channel_autopost
         else "📢 Update Channel Autopost: OFF"
     )
-    return InlineKeyboardMarkup(
+    normalized_style = normalize_button_style_mode(button_style_mode)
+    is_colorful = normalized_style == BUTTON_STYLE_COLORFUL
+    btn_style_label = "🎨 Buttons: Colorful" if is_colorful else "⚪ Buttons: Clean White"
+    kb = InlineKeyboardMarkup(
         inline_keyboard=[
             [
                 InlineKeyboardButton(
@@ -101,6 +112,13 @@ def admin_settings_keyboard(
             ],
             [
                 InlineKeyboardButton(
+                    text=btn_style_label,
+                    callback_data="admin:toggle:button_style_mode",
+                    style=STYLE_GREEN if is_colorful else STYLE_BLUE,
+                )
+            ],
+            [
+                InlineKeyboardButton(
                     text=autopost_label,
                     callback_data="admin:toggle:update_channel_autopost",
                     style=STYLE_GREEN if update_channel_autopost else STYLE_RED,
@@ -112,6 +130,7 @@ def admin_settings_keyboard(
             ],
         ]
     )
+    return apply_button_style_mode(kb, normalized_style)
 
 
 def admin_channels_keyboard() -> InlineKeyboardMarkup:
