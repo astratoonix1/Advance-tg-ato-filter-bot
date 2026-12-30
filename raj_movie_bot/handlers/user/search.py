@@ -56,6 +56,7 @@ _BOT_USERNAME_CACHE: dict[int, str] = {}
 GROUP_CLICK_DELETE_SECONDS = 5
 _bg_tasks: set[asyncio.Task[Any]] = set()
 _CLEANUP_IN_PROGRESS: set[tuple[int, str]] = set()
+_QCNT_LOCK = asyncio.Lock()
 
 
 def _is_group_chat(chat: Any) -> bool:
@@ -268,6 +269,7 @@ async def execute_search_screen(
     quota_already_counted: bool = False,
     handler_name: str = "search",
     is_group: bool = False,
+    session_token: str = "",
 ) -> tuple[str, Any | None, str | None]:
     """Run auto-filter search returning (text, reply_markup, optional_tmdb_poster_url)."""
     flags = await repos.get_setting("runtime_flags", {}) or {}
@@ -295,7 +297,10 @@ async def execute_search_screen(
             )
 
     query_hash = _query_token(query)
-    q_token = _new_session_token() if count_quota else query_hash
+    if count_quota or quota_already_counted:
+        q_token = _new_session_token()
+    else:
+        q_token = session_token or query_hash
     await cache.set_json(f"qtok:{q_token}", {"query": query}, ttl=900)
     # Bind single-use file-delivery credit strictly to this search session (never cross-search)
     if count_quota or quota_already_counted:
@@ -541,6 +546,19 @@ async def cmd_search(
     bot_uname = await _get_bot_username(bot) if is_group else ""
     parts = (message.text or "").split(maxsplit=1)
     if len(parts) < 2:
+        allowed, tier_info = await premium.check_search_allowed(
+            message.from_user.id,
+            is_admin=is_admin,
+            handler="cmd_search_prompt",
+        )
+        if not allowed:
+            reply_text = QUOTA_ERROR_TEXT if tier_info.get("error") else format_quota_exceeded_text(tier_info["daily_limit"])
+            reply_kb = None if tier_info.get("error") else quota_exceeded_keyboard(is_group=is_group)
+            try:
+                await message.answer(reply_text, reply_markup=reply_kb, link_preview_options=_NO_PREVIEW)
+            except (TelegramForbiddenError, TelegramBadRequest):
+                pass
+            return
         try:
             await message.answer(t("search_prompt"), link_preview_options=_NO_PREVIEW)
         except (TelegramForbiddenError, TelegramBadRequest):
@@ -598,6 +616,35 @@ async def cb_search_paginate(
         page = 1
 
     is_group = _is_group_chat(getattr(callback.message, "chat", None))
+    allowed, tier_info = await premium.check_search_allowed(
+        callback.from_user.id,
+        is_admin=is_admin,
+        handler="cb_search_paginate",
+    )
+    if not allowed:
+        if tier_info.get("error"):
+            await callback.answer("Please try again shortly.", show_alert=True)
+            await _send_search_output(
+                callback,
+                text=QUOTA_ERROR_TEXT,
+                reply_markup=None,
+                poster=None,
+                cache=cache,
+                session_token=q_token,
+                is_group=is_group,
+            )
+            return
+        await callback.answer("Free quota expired.", show_alert=True)
+        await _send_search_output(
+            callback,
+            text=format_quota_exceeded_text(tier_info["daily_limit"]),
+            reply_markup=quota_exceeded_keyboard(is_group=is_group),
+            poster=None,
+            cache=cache,
+            session_token=q_token,
+            is_group=is_group,
+        )
+        return
     text, kb, poster = await execute_search_screen(
         user_id=callback.from_user.id,
         raw_query=str(stored["query"]),
@@ -612,6 +659,7 @@ async def cb_search_paginate(
         page=page,
         count_quota=False,
         is_group=is_group,
+        session_token=q_token,
     )
     await _send_search_output(
         callback,
@@ -645,6 +693,35 @@ async def cb_search_suggestion(
         await callback.answer("Suggestion expired.", show_alert=True)
         return
     is_group = _is_group_chat(getattr(callback.message, "chat", None))
+    allowed, tier_info = await premium.check_search_allowed(
+        callback.from_user.id,
+        is_admin=is_admin,
+        handler="cb_search_suggestion",
+    )
+    if not allowed:
+        if tier_info.get("error"):
+            await callback.answer("Please try again shortly.", show_alert=True)
+            await _send_search_output(
+                callback,
+                text=QUOTA_ERROR_TEXT,
+                reply_markup=None,
+                poster=None,
+                cache=cache,
+                session_token=parts[0],
+                is_group=is_group,
+            )
+            return
+        await callback.answer("Free quota expired.", show_alert=True)
+        await _send_search_output(
+            callback,
+            text=format_quota_exceeded_text(tier_info["daily_limit"]),
+            reply_markup=quota_exceeded_keyboard(is_group=is_group),
+            poster=None,
+            cache=cache,
+            session_token=parts[0],
+            is_group=is_group,
+        )
+        return
     text, kb, poster = await execute_search_screen(
         user_id=callback.from_user.id,
         raw_query=str(stored["query"]),
@@ -657,6 +734,7 @@ async def cb_search_suggestion(
         is_admin=is_admin,
         count_quota=False,
         is_group=is_group,
+        session_token=parts[0],
     )
     await _send_search_output(
         callback,
@@ -748,7 +826,10 @@ async def handle_file_delivery_callback(
     already_counted = False
     qcnt_key = f"qcnt:{q_token}:{uid}" if q_token else ""
     if qcnt_key:
-        already_counted = bool(await cache.get_json(qcnt_key))
+        async with _QCNT_LOCK:
+            if await cache.get_json(qcnt_key):
+                await cache.delete(qcnt_key)
+                already_counted = True
 
     charged_now = False
     if not already_counted:
@@ -787,9 +868,6 @@ async def handle_file_delivery_callback(
         repos=repos,
     )
     if res["ok"]:
-        # Consume the single-use search-session file credit so extra different files charge quota
-        if already_counted and qcnt_key:
-            await cache.delete(qcnt_key)
         if is_group:
             if callback.message:
                 await _schedule_group_click_cleanup(
@@ -824,10 +902,9 @@ async def handle_file_delivery_callback(
         await callback.answer("📩 File sent to your Private Chat!", show_alert=False)
         return
 
-    if charged_now:
-        await premium.refund_request(uid, is_admin=is_admin)
-
     if res["reason"] == "forbidden":
+        if charged_now:
+            await premium.refund_request(uid, is_admin=is_admin)
         if is_group and callback.message:
             await _schedule_group_click_cleanup(
                 bot,
@@ -841,7 +918,6 @@ async def handle_file_delivery_callback(
         dl_token = hashlib.sha1(f"{fp}:{uid}:{secrets.token_hex(4)}".encode("utf-8")).hexdigest()[:12]
         await cache.set_json(f"dlfile:{dl_token}", {"fingerprint": fp}, ttl=900)
         if already_counted and qcnt_key:
-            await cache.delete(qcnt_key)
             await cache.set_json(f"dlpaid:{dl_token}:{uid}", {"ok": True}, ttl=900)
         bot_username = (await _get_bot_username(bot)).lstrip("@")
         if bot_username:

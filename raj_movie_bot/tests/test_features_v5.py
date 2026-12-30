@@ -960,6 +960,162 @@ class TestFeaturesV5(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_quota_refund_rules_concurrency_and_all_entry_points(self) -> None:
+        from aiogram.exceptions import TelegramBadRequest
+        from handlers.user.discovery import cb_get_file
+        from handlers.user.search import (
+            _CLEANUP_IN_PROGRESS,
+            _bg_tasks,
+            _query_token,
+            cb_search_paginate,
+            cb_search_suggestion,
+            cmd_search,
+        )
+
+        sample_file = {
+            "fingerprint": "fedcba654321",
+            "title": "Tenet",
+            "file_name": "Tenet.2020.1080p.mkv",
+            "quality": "1080p",
+            "year": 2020,
+            "tmdb_id": 577922,
+            "file_id": "FILE_ID_TENET",
+            "channel_id": -1001234,
+            "message_id": 12,
+            "media_type": "video",
+            "languages": ["english"],
+            "file_size": 1800,
+        }
+
+        async def _run() -> None:
+            _bg_tasks.clear()
+            _CLEANUP_IN_PROGRESS.clear()
+            db = _InMemoryDB()
+            repos = _QuotaRepos(db, files=[sample_file])
+            repos.get_update_post_by_token = AsyncMock(return_value=None)  # type: ignore[method-assign]
+            repos.find_files_for_movie = AsyncMock(return_value=[sample_file])  # type: ignore[method-assign]
+            repos.get_movie_by_tmdb_id = AsyncMock(return_value={"title": "Tenet", "year": 2020, "tmdb_id": 577922})  # type: ignore[method-assign]
+            cache = _FakeCache()
+            settings = _make_settings()
+            premium = PremiumService(repos, settings)
+            premium.refund_request = AsyncMock(wraps=premium.refund_request)  # type: ignore[method-assign]
+
+            bot = MagicMock()
+            bot.get_me = AsyncMock(return_value=types.SimpleNamespace(username="MyMovieBot"))
+            bot.delete_message = AsyncMock()
+
+            # 1. Concurrent double-tap on same search session qcnt: only 1 gets free credit; 2nd consumes #2
+            _, kb_s, _ = await execute_search_screen(
+                user_id=801,
+                raw_query="Tenet",
+                repos=repos,
+                cache=cache,
+                premium=premium,
+                settings=settings,
+                t=_fake_t,
+            )
+            qtok = kb_s.inline_keyboard[0][0].callback_data.split(":", 2)[2]
+            self.assertEqual(await repos.get_daily_usage(801), 1)
+
+            async def _slow_copy(**kwargs):
+                del kwargs
+                await asyncio.sleep(0.02)
+                return types.SimpleNamespace(message_id=901)
+
+            bot.copy_message = AsyncMock(side_effect=_slow_copy)
+            cb1 = MagicMock(from_user=types.SimpleNamespace(id=801), message=MagicMock(chat=types.SimpleNamespace(type="private", id=801), answer=AsyncMock()), answer=AsyncMock())
+            cb2 = MagicMock(from_user=types.SimpleNamespace(id=801), message=MagicMock(chat=types.SimpleNamespace(type="private", id=801), answer=AsyncMock()), answer=AsyncMock())
+            await asyncio.gather(
+                handle_file_delivery_callback(cb1, bot=bot, settings=settings, repos=repos, cache=cache, premium=premium, doc=sample_file, t=_fake_t, q_token=qtok),
+                handle_file_delivery_callback(cb2, bot=bot, settings=settings, repos=repos, cache=cache, premium=premium, doc=sample_file, t=_fake_t, q_token=qtok),
+            )
+            self.assertEqual(await repos.get_daily_usage(801), 2)
+            premium.refund_request.assert_not_awaited()
+
+            # 2. Missing /start mv_ post MUST NOT call refund_request
+            mv_msg = MagicMock(text="/start mv_missing123", from_user=types.SimpleNamespace(id=801))
+            mv_msg.answer = AsyncMock()
+            await cmd_start(mv_msg, bot, settings, repos, MagicMock(), cache, premium, None, _fake_t, is_admin=False)
+            self.assertEqual(await repos.get_daily_usage(801), 3)
+            premium.refund_request.assert_not_awaited()
+
+            # 3. At 3/3: bare /search, sq: pagination, sugg: suggestion, Get File ALL blocked
+            bare_search = MagicMock(text="/search", chat=types.SimpleNamespace(type="private", id=801), from_user=types.SimpleNamespace(id=801))
+            bare_search.answer = AsyncMock()
+            await cmd_search(bare_search, bot, repos, cache, premium, settings, None, _fake_t)
+            self.assertIn("Your free quota has expired.", bare_search.answer.call_args.args[0])
+
+            await cache.set_json(f"qtok:{qtok}", {"query": "Tenet"}, ttl=900)
+            await cache.set_json(f"sugg:{qtok}", {"query": "Tenet"}, ttl=900)
+
+            from aiogram.types import Message as StubMessage
+
+            pg_msg = StubMessage(chat=types.SimpleNamespace(type="supergroup", id=-100888), message_id=10, photo=None)
+            pg_msg.answer = AsyncMock()
+            pg_msg.edit_text = AsyncMock(return_value=pg_msg)
+            pg_cb = MagicMock(data=f"sq:{qtok}:all:2", from_user=types.SimpleNamespace(id=801), message=pg_msg, answer=AsyncMock())
+            await cb_search_paginate(pg_cb, repos, cache, premium, settings, None, _fake_t)
+            self.assertIn("Free quota expired", pg_cb.answer.call_args.args[0])
+            self.assertIn("Your free quota has expired.", pg_msg.edit_text.call_args.args[0])
+
+            sg_msg = StubMessage(chat=types.SimpleNamespace(type="private", id=801), message_id=11, photo=None)
+            sg_msg.answer = AsyncMock()
+            sg_msg.edit_text = AsyncMock(return_value=sg_msg)
+            sg_cb = MagicMock(data=f"sugg:{qtok}", from_user=types.SimpleNamespace(id=801), message=sg_msg, answer=AsyncMock())
+            await cb_search_suggestion(sg_cb, repos, cache, premium, settings, None, _fake_t)
+            self.assertIn("Free quota expired", sg_cb.answer.call_args.args[0])
+            self.assertIn("Your free quota has expired.", sg_msg.edit_text.call_args.args[0])
+
+            bot.copy_message.reset_mock()
+            gf_msg = MagicMock(chat=types.SimpleNamespace(type="private", id=801), answer=AsyncMock())
+            gf_cb = MagicMock(data="getfile:577922", from_user=types.SimpleNamespace(id=801), message=gf_msg, answer=AsyncMock())
+            await cb_get_file(gf_cb, bot, settings, repos, cache, premium, _fake_t)
+            bot.copy_message.assert_not_awaited()
+            self.assertIn("Your free quota has expired.", gf_msg.answer.call_args.args[0])
+
+            # 4. send_file_to_pm returning "failed" (non-forbidden) MUST NOT call refund_request (PM & group)
+            premium.refund_request.reset_mock()
+            bot.copy_message = AsyncMock(side_effect=TelegramBadRequest("message deleted"))
+            bot.send_video = AsyncMock(side_effect=TelegramBadRequest("file_id invalid"))
+            fail_cb = MagicMock(from_user=types.SimpleNamespace(id=802), message=MagicMock(chat=types.SimpleNamespace(type="supergroup", id=-100888), message_id=50, answer=AsyncMock()), answer=AsyncMock())
+            await handle_file_delivery_callback(fail_cb, bot=bot, settings=settings, repos=repos, cache=cache, premium=premium, doc=sample_file, t=_fake_t, q_token="")
+            self.assertEqual(await repos.get_daily_usage(802), 1)
+            premium.refund_request.assert_not_awaited()
+
+            # /start file_ returning "failed" MUST NOT call refund_request
+            pm_fail = MagicMock(text="/start file_fedcba654321", from_user=types.SimpleNamespace(id=802))
+            pm_fail.answer = AsyncMock()
+            await cmd_start(pm_fail, bot, settings, repos, MagicMock(), cache, premium, None, _fake_t, is_admin=False)
+            self.assertEqual(await repos.get_daily_usage(802), 2)
+            premium.refund_request.assert_not_awaited()
+
+            # 5. send_file_to_pm returning "sent" with group redirect TelegramBadRequest MUST NOT call refund_request
+            bot.copy_message = AsyncMock(return_value=types.SimpleNamespace(message_id=999))
+            redir_msg = MagicMock(chat=types.SimpleNamespace(type="supergroup", id=-100888), message_id=51, answer=AsyncMock())
+            redir_cb = MagicMock(from_user=types.SimpleNamespace(id=802), message=redir_msg, answer=AsyncMock(side_effect=[TelegramBadRequest("BUTTON_URL_INVALID"), None]))
+            with patch("handlers.user.search.asyncio.sleep", new=AsyncMock()):
+                await handle_file_delivery_callback(redir_cb, bot=bot, settings=settings, repos=repos, cache=cache, premium=premium, doc=sample_file, t=_fake_t, q_token="")
+                await asyncio.gather(*list(_bg_tasks))
+            self.assertEqual(await repos.get_daily_usage(802), 3)
+            premium.refund_request.assert_not_awaited()
+
+            # 6. execute_search_screen with quota_already_counted=True uses unique session token (not deterministic hash)
+            _, kb_mv, _ = await execute_search_screen(
+                user_id=803,
+                raw_query="Tenet",
+                repos=repos,
+                cache=cache,
+                premium=premium,
+                settings=settings,
+                t=_fake_t,
+                count_quota=False,
+                quota_already_counted=True,
+            )
+            mv_tok = kb_mv.inline_keyboard[0][0].callback_data.split(":", 2)[2]
+            self.assertNotEqual(mv_tok, _query_token("Tenet"))
+
+        asyncio.run(_run())
+
 
 if __name__ == "__main__":
     unittest.main()

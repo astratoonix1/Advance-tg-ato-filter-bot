@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from typing import Callable
@@ -51,6 +52,7 @@ Translator = Callable[..., str]
 _NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
 _LAST_BANNER_INDEX_BY_USER: dict[int, int] = {}
 _MAX_ROTATION_TRACK = 5000
+_PAID_LOCK = asyncio.Lock()
 
 _ADMIN_HELP_SECTION = (
     "\n\n<b>Admin Commands</b>\n"
@@ -264,7 +266,6 @@ async def cmd_start(
                     logger.warning("Deep-link search photo failed (%s); falling back to text.", type(exc).__name__)
                     await render_screen(message, text=text, reply_markup=kb, photo=None)
                 return
-            await premium.refund_request(uid, is_admin=is_admin)
             await message.answer(
                 "Please type the movie name below to search our library.",
                 link_preview_options=_NO_PREVIEW,
@@ -285,7 +286,12 @@ async def cmd_start(
                 return
 
             paid_key = f"dlpaid:{fp_token}:{uid}"
-            already_paid = bool(await cache.get_json(paid_key)) if cache else False
+            already_paid = False
+            if cache:
+                async with _PAID_LOCK:
+                    if await cache.get_json(paid_key):
+                        await cache.delete(paid_key)
+                        already_paid = True
             charged_now = False
             if not already_paid:
                 allowed, tier_info = await premium.consume_request(
@@ -313,11 +319,12 @@ async def cmd_start(
                 repos=repos,
             )
             if not res["ok"]:
-                if charged_now:
-                    await premium.refund_request(uid, is_admin=is_admin)
+                if res.get("reason") == "forbidden":
+                    if charged_now:
+                        await premium.refund_request(uid, is_admin=is_admin)
+                    elif already_paid and cache:
+                        await cache.set_json(paid_key, {"ok": True}, ttl=900)
                 await message.answer(t("file_not_found"), link_preview_options=_NO_PREVIEW)
-            elif already_paid and cache:
-                await cache.delete(paid_key)
             return
 
     caption, ident = await _render_start_caption(
