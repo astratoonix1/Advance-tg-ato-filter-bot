@@ -83,6 +83,30 @@ async def cb_stream_online(
 
     watch_url = build_watch_url(settings, doc=doc, user_id=user_id)
     if not watch_url:
+        owner_id = int(getattr(settings, "owner_id", 0) or 0)
+        all_admins = {int(aid) for aid in (getattr(settings, "all_admin_ids", ()) or ())}
+        if is_admin or (owner_id > 0 and user_id == owner_id) or user_id in all_admins:
+            missing: list[str] = []
+            if not str(getattr(settings, "stream_base_url", "") or "").strip():
+                missing.append("STREAM_BASE_URL")
+            if not str(getattr(settings, "stream_secret", "") or "").strip():
+                if int(getattr(settings, "api_id", 0) or 0) <= 0:
+                    missing.append("API_ID")
+                if not str(getattr(settings, "api_hash", "") or "").strip():
+                    missing.append("API_HASH")
+                if int(getattr(settings, "api_id", 0) or 0) > 0 and str(getattr(settings, "api_hash", "") or "").strip():
+                    missing.append("STREAM_SECRET (16+ chars)")
+            missing_text = ", ".join(missing) if missing else "STREAM_BASE_URL / API_ID / API_HASH"
+            await callback.answer("Stream setup incomplete.", show_alert=False)
+            await callback.message.answer(
+                "⚙️ <b>Stream Online Setup Incomplete (Admin Only)</b>\n\n"
+                f"Missing env var(s): <code>{escape_html(missing_text)}</code>\n\n"
+                "Single-container deploy (Render / Koyeb / Railway / Docker): "
+                "set <code>API_ID</code> and <code>API_HASH</code> from my.telegram.org "
+                "and redeploy — the built-in Go stream engine starts automatically!\n"
+                "External Go server: set <code>STREAM_BASE_URL</code> and <code>STREAM_SECRET</code> (16+ chars).",
+            )
+            return
         await callback.answer(
             "Stream server is not configured yet. Please contact the admin.",
             show_alert=True,

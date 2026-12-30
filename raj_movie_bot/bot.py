@@ -14,6 +14,7 @@ scoped user/admin/owner bot commands, health server, and Aiogram 3 Dispatcher.
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 import logging
 import signal
 import sys
@@ -60,6 +61,7 @@ from services.force_sub import ForceSubscribeService
 from services.premium import PremiumService
 from services.scheduler import BotScheduler
 from services.stats import StatsService
+from services.stream_sidecar import StreamSidecar
 from tmdb.client import TMDBClient
 from utils.health import HealthServer
 from utils.log_channel import LogChannelService
@@ -294,7 +296,17 @@ async def main() -> None:
             await log_channel.log_event(bot, "🚨 Remote Integrity Failure", reason=reason[:200])
         stop_event.set()
 
-    # 6. Background scheduler & HTTP health server
+    # 6. Background scheduler, optional embedded Go MTProto sidecar & HTTP server
+    stream_sidecar = StreamSidecar(settings)
+    active_stream_url, active_stream_secret, stream_proxy_target = await stream_sidecar.start()
+    if active_stream_url and active_stream_secret:
+        settings = replace(
+            settings,
+            stream_base_url=active_stream_url,
+            stream_secret=active_stream_secret,
+        )
+        dp.workflow_data["settings"] = settings
+
     scheduler = BotScheduler(
         bot=bot,
         db_manager=db_manager,
@@ -313,6 +325,7 @@ async def main() -> None:
             "database_latency_ms": db_h.get("latency_ms"),
             "cache_backend": cache_h.get("backend"),
             "tmdb_configured": tmdb.is_configured,
+            "stream_server_active": bool(active_stream_url and active_stream_secret),
         }
 
     health_server = HealthServer(
@@ -322,6 +335,7 @@ async def main() -> None:
         bot_version=settings.bot_version,
         started_at=started_at,
         readiness_probe=readiness_probe,
+        stream_proxy_url=stream_proxy_target,
     )
     await health_server.start()
 
@@ -386,6 +400,7 @@ async def main() -> None:
         logger.info("Cleaning up resources...")
         scheduler.stop()
         await health_server.stop()
+        await stream_sidecar.stop()
         await tmdb.close()
         await cache.close()
         await db_manager.close()

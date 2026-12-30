@@ -326,6 +326,84 @@ class TestStreamOnlineIntegration(unittest.TestCase):
         for feature in ("Works up to 4GB files", "openInApp('playit')", "openInApp('vlc')", "btnSubtitle", "btnPiP", "btnScreenshot", "vpnNote", "/heartbeat/", "/livecount/"):
             self.assertIn(feature, index_html)
 
+    def test_sidecar_auto_detect_admin_checklist_and_dockerfile_build(self) -> None:
+        import os
+        from unittest.mock import patch
+        from services.stream_sidecar import StreamSidecar, resolve_public_stream_url
+
+        # PaaS public URL auto-detection (Render / Koyeb / Railway / APP_URL)
+        with patch.dict(os.environ, {"RENDER_EXTERNAL_URL": "https://my-bot.onrender.com/"}, clear=False):
+            self.assertEqual(
+                resolve_public_stream_url(_make_settings(stream_base_url="")),
+                "https://my-bot.onrender.com",
+            )
+        with patch.dict(
+            os.environ,
+            {"RENDER_EXTERNAL_URL": "", "APP_URL": "", "KOYEB_PUBLIC_DOMAIN": "raj-bot.koyeb.app"},
+            clear=False,
+        ):
+            self.assertEqual(
+                resolve_public_stream_url(_make_settings(stream_base_url="")),
+                "https://raj-bot.koyeb.app",
+            )
+
+        # External mode returns explicit URL & secret without spawning a local process
+        ext_settings = _make_settings(
+            stream_base_url="https://stream.example.com",
+            stream_base_url_explicit=True,
+            stream_secret=TEST_SECRET,
+        )
+        sidecar = StreamSidecar(ext_settings)
+        url, secret, proxy = asyncio.run(sidecar.start())
+        self.assertEqual(url, "https://stream.example.com")
+        self.assertEqual(secret, TEST_SECRET)
+        self.assertEqual(proxy, "")
+
+        # Admin sees missing env checklist (no secrets leaked) when not configured
+        unconfigured = _make_settings(stream_base_url="", stream_secret="", api_id=0, api_hash="")
+        cb_admin = SimpleNamespace(
+            from_user=SimpleNamespace(id=100),
+            data="stream:fp_abc123def456",
+            answer=AsyncMock(),
+            message=SimpleNamespace(answer=AsyncMock()),
+        )
+        asyncio.run(cb_stream_online(cb_admin, _make_repos(file_doc=_make_doc()), unconfigured, is_admin=True))
+        cb_admin.message.answer.assert_awaited_once()
+        admin_msg = cb_admin.message.answer.call_args.args[0]
+        self.assertIn("API_ID", admin_msg)
+        self.assertIn("API_HASH", admin_msg)
+        self.assertIn("STREAM_BASE_URL", admin_msg)
+
+        # Regular user sees clean non-leaky alert when not configured
+        cb_user = SimpleNamespace(
+            from_user=SimpleNamespace(id=777),
+            data="stream:fp_abc123def456",
+            answer=AsyncMock(),
+            message=SimpleNamespace(answer=AsyncMock()),
+        )
+        asyncio.run(
+            cb_stream_online(
+                cb_user,
+                _make_repos(premium={"plan_id": "monthly"}, file_doc=_make_doc()),
+                unconfigured,
+                is_admin=False,
+            )
+        )
+        cb_user.answer.assert_awaited_once()
+        self.assertIn("not configured yet", cb_user.answer.call_args.args[0])
+
+        # Main Dockerfile compiles Go stream_server binary into single container
+        root_dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+        self.assertIn("FROM golang:1.24-alpine AS go-builder", root_dockerfile)
+        self.assertIn("/app/stream_server/raj", root_dockerfile)
+
+        # HealthServer wires loopback proxy routes with strict token validation
+        health_py = (ROOT / "utils" / "health.py").read_text(encoding="utf-8")
+        self.assertIn("stream_proxy_url", health_py)
+        self.assertIn("_SAFE_TOKEN_RE", health_py)
+        self.assertIn("/watch/{token}", health_py)
+        self.assertIn("/stream/{token}", health_py)
+
 
 if __name__ == "__main__":
     unittest.main()

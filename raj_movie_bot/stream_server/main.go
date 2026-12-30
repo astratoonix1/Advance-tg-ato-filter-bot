@@ -44,6 +44,7 @@ type Config struct {
 	APIHash      string
 	StreamSecret string // STREAM_SECRET — shared HMAC-SHA256 key with Python bot
 	FQDN         string // Optional public base URL (falls back to request Host)
+	BindHost     string // STREAM_BIND_HOST (empty = all interfaces; 127.0.0.1 for local sidecar)
 	Port         string
 
 	// Streaming tuning (same defaults as original Go engine)
@@ -90,6 +91,7 @@ func loadConfig() (*Config, error) {
 	}
 
 	cfg.FQDN = strings.TrimSpace(os.Getenv("FQDN"))
+	cfg.BindHost = strings.TrimSpace(os.Getenv("STREAM_BIND_HOST"))
 	cfg.Port = firstEnv("PORT", "8080")
 
 	cfg.StreamConcurrency = envInt("STREAM_CONCURRENCY", 4)
@@ -1082,7 +1084,7 @@ func main() {
 	mux.HandleFunc("/", app.serveHTTP)
 
 	srv := &http.Server{
-		Addr:              ":" + cfg.Port,
+		Addr:              cfg.BindHost + ":" + cfg.Port,
 		Handler:           mux,
 		ReadHeaderTimeout: 15 * time.Second,
 		WriteTimeout:      0, // Must be 0 for long video streaming
@@ -1090,7 +1092,7 @@ func main() {
 	}
 
 	go func() {
-		logger.Info("HTTP stream server listening", zap.String("port", cfg.Port))
+		logger.Info("HTTP stream server listening", zap.String("addr", srv.Addr))
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Fatal("http server error", zap.Error(err))
 		}
