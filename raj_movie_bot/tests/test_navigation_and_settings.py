@@ -78,25 +78,49 @@ class TestNavigationAndSettings(unittest.TestCase):
         self.assertIn("link_preview_options=_NO_PREVIEW", ui_py)
 
     def test_start_keyboard_layout_moves_support_into_info(self) -> None:
-        user_kb = (ROOT / "keyboards" / "user_kb.py").read_text(encoding="utf-8")
-        main_block = user_kb.split("def main_menu_keyboard", 1)[1].split("\ndef ", 1)[0]
-        self.assertIn('text="🎬 Movie Group"', main_block)
-        self.assertIn('text="📢 Update Channel"', main_block)
-        self.assertIn('text="💎 Premium Plans", callback_data="menu:premium"', main_block)
-        self.assertIn('text="ℹ️ Info", callback_data="menu:info"', main_block)
-        self.assertIn('text="➕ More", callback_data="menu:more"', main_block)
-        self.assertNotIn("Support Group", main_block)
-        self.assertNotIn("Help & About", main_block)
+        from keyboards.user_kb import main_menu_keyboard, more_menu_keyboard
+        from localization.manager import LocalizationManager
 
-        more_block = user_kb.split("def more_menu_keyboard", 1)[1].split("\ndef ", 1)[0]
-        self.assertIn('text="❓ Help"', more_block)
+        i18n = LocalizationManager("en")
+        en_t = lambda key, **kw: i18n.translate("en", key, **kw)
+        main_kb = main_menu_keyboard(
+            en_t,
+            movie_group="https://t.me/movie_group",
+            update_channel="https://t.me/update_channel",
+        )
+        main_btns = [b for row in main_kb.inline_keyboard for b in row]
+        main_texts = {b.text for b in main_btns}
+        main_cbs = {getattr(b, "callback_data", None) for b in main_btns if getattr(b, "callback_data", None)}
+        self.assertIn("🎬 Movie Group", main_texts)
+        self.assertIn("📢 Update Channel", main_texts)
+        self.assertIn("💎 Premium Plans", main_texts)
+        self.assertIn("ℹ️ Info", main_texts)
+        self.assertIn("➕ More", main_texts)
+        self.assertIn("menu:premium", main_cbs)
+        self.assertIn("menu:info", main_cbs)
+        self.assertIn("menu:more", main_cbs)
+        self.assertNotIn("💬 Support Group", main_texts)
+        self.assertNotIn("Help & About", main_texts)
+
+        more_kb = more_menu_keyboard(en_t)
+        more_texts = {b.text for row in more_kb.inline_keyboard for b in row}
+        self.assertIn("❓ Help", more_texts)
 
     def test_movie_delivery_keyboard_and_safe_info_callback(self) -> None:
-        user_kb = (ROOT / "keyboards" / "user_kb.py").read_text(encoding="utf-8")
-        deliv_block = user_kb.split("def file_delivery_keyboard", 1)[1].split("\ndef ", 1)[0]
-        self.assertIn('text="ℹ️ Info", callback_data="info:creator"', deliv_block)
-        self.assertIn('text="🎬 Movie Group"', deliv_block)
-        self.assertIn('text="📢 Update Channel"', deliv_block)
+        from keyboards.user_kb import file_delivery_keyboard
+        from localization.manager import LocalizationManager
+
+        i18n = LocalizationManager("en")
+        en_t = lambda key, **kw: i18n.translate("en", key, **kw)
+        deliv_kb = file_delivery_keyboard(
+            movie_group="https://t.me/movie_group",
+            update_channel="https://t.me/update_channel",
+            t=en_t,
+        )
+        deliv_btns = [b for row in deliv_kb.inline_keyboard for b in row]
+        self.assertTrue(any(b.text == "ℹ️ Info" and b.callback_data == "info:creator" for b in deliv_btns))
+        self.assertTrue(any(b.text == "🎬 Movie Group" for b in deliv_btns))
+        self.assertTrue(any(b.text == "📢 Update Channel" for b in deliv_btns))
 
         delivery_py = (ROOT / "services" / "file_delivery.py").read_text(encoding="utf-8")
         self.assertEqual(delivery_py.count("reply_markup=delivery_kb"), 3)
@@ -113,6 +137,9 @@ class TestNavigationAndSettings(unittest.TestCase):
         self.assertIn("link_preview_options=_NO_PREVIEW", info_block)
 
     def test_info_and_developer_always_use_remote_creator_links(self) -> None:
+        from keyboards.user_kb import developer_profile_keyboard, info_keyboard
+        from localization.manager import LocalizationManager
+
         start_py = (ROOT / "handlers" / "user" / "start.py").read_text(encoding="utf-8")
         for fn_name in ("_build_info_payload", "_send_developer_profile"):
             block = start_py.split(f"async def {fn_name}", 1)[1].split("\n@router.", 1)[0]
@@ -120,17 +147,33 @@ class TestNavigationAndSettings(unittest.TestCase):
             self.assertIn('creator_update_channel=ident["creator_update_channel"]', block)
             self.assertIn('creator_support_group=ident["creator_support_group"]', block)
 
-        user_kb = (ROOT / "keyboards" / "user_kb.py").read_text(encoding="utf-8")
-        info_kb_block = user_kb.split("def info_keyboard", 1)[1].split("\ndef ", 1)[0]
-        self.assertIn("💬 Support Group", info_kb_block)
-        self.assertIn("👨‍💻 Developer", info_kb_block)
-        self.assertIn('callback_data="msg:close"', info_kb_block)
+        i18n = LocalizationManager("en")
+        en_t = lambda key, **kw: i18n.translate("en", key, **kw)
+        info_kb = info_keyboard(
+            creator_movie_group="https://t.me/movie_group",
+            creator_update_channel="https://t.me/update_channel",
+            creator_support_group="https://t.me/support_group",
+            from_file=True,
+            t=en_t,
+        )
+        info_btns = [b for row in info_kb.inline_keyboard for b in row]
+        info_texts = {b.text for b in info_btns}
+        info_cbs = {getattr(b, "callback_data", None) for b in info_btns if getattr(b, "callback_data", None)}
+        self.assertIn("💬 Support Group", info_texts)
+        self.assertIn("👨‍💻 Developer", info_texts)
+        self.assertIn("msg:close", info_cbs)
 
-        dev_kb_block = user_kb.split("def developer_profile_keyboard", 1)[1].split("\ndef ", 1)[0]
-        self.assertIn("🎬 Movie Group", dev_kb_block)
-        self.assertIn("📢 Update Channel", dev_kb_block)
-        self.assertIn("💬 Support Group", dev_kb_block)
-        self.assertIn("⬅️ Back to Info", dev_kb_block)
+        dev_kb = developer_profile_keyboard(
+            en_t,
+            creator_movie_group="https://t.me/movie_group",
+            creator_update_channel="https://t.me/update_channel",
+            creator_support_group="https://t.me/support_group",
+        )
+        dev_texts = {b.text for row in dev_kb.inline_keyboard for b in row}
+        self.assertIn("🎬 Movie Group", dev_texts)
+        self.assertIn("📢 Update Channel", dev_texts)
+        self.assertIn("💬 Support Group", dev_texts)
+        self.assertIn("⬅️ Back to Info", dev_texts)
 
     def test_fuzzy_search_toggle_defaults_to_true(self) -> None:
         settings_py = (ROOT / "handlers" / "admin" / "settings.py").read_text(encoding="utf-8")

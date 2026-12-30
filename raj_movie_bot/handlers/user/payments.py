@@ -24,6 +24,7 @@ from config import Settings
 from database.repositories import DatabaseRepositories
 from keyboards.admin_kb import admin_payment_review_keyboard
 from keyboards.user_kb import payment_qr_keyboard, plans_keyboard, topup_keyboard, topup_qr_keyboard
+from localization.manager import tr
 from payments.plans import (
     TOPUP_PACKS,
     format_amount,
@@ -148,6 +149,7 @@ def _build_payment_caption(
     upi_id: str,
     payment_note: str,
     instructions: str,
+    t: Translator | None = None,
 ) -> str:
     """Build clean HTML caption for the INR QR code / payment instruction card."""
     name = escape_html(plan.get("name", "Premium Plan"))
@@ -160,26 +162,24 @@ def _build_payment_caption(
     per_day = escape_html(plan_per_day_text(price, days, currency))
 
     lines = [
-        f"💎 <b>{name}</b>",
-        f"• Duration: <b>{days} Days</b>",
-        f"• Exact Amount: <b>{amount_text}</b> ({per_day})",
-        "",
-        "<b>Benefits Included:</b>",
-        f"• {limit} Searches/Day",
-        f"• 📺 Stream Online: Up to {limit}/day (uses your daily quota — 1 stream = 1 quota)",
+        tr(
+            t,
+            "payment_caption_body",
+            name=name,
+            days=days,
+            amount=amount_text,
+            per_day=per_day,
+            limit=limit,
+        ),
         *[f"• {escape_html(benefit)}" for benefit in benefits],
     ]
     if upi_id:
-        lines.append(f"\n📲 <b>UPI ID (tap to copy):</b> <code>{escape_html(upi_id)}</code>")
+        lines.append("\n" + tr(t, "upi_id_copy_label", upi_id=escape_html(upi_id)))
     if payment_note:
         lines.append(f"📝 <i>{escape_html(payment_note)}</i>")
 
     lines.append(f"\n{escape_html(instructions)}")
-    lines.append(
-        "\nAfter paying, tap <b>✅ I've Paid — Submit Proof</b> or reply directly with your "
-        "<b>UTR / Transaction Reference ID</b> (screenshot optional).\n"
-        "Send /cancel to abort."
-    )
+    lines.append(tr(t, "payment_after_pay_note"))
     return "\n".join(lines)
 
 
@@ -189,32 +189,32 @@ def _build_topup_caption(
     upi_id: str,
     payment_note: str,
     instructions: str,
+    t: Translator | None = None,
 ) -> str:
     """Build clean HTML caption for the Search Top-Up INR QR code card."""
     base = int(pack.get("base_searches", 0))
     bonus = int(pack.get("bonus_searches", 0))
     total = int(pack.get("total_searches", base + bonus))
     amount_text = escape_html(format_amount(int(pack.get("price", 0)), str(pack.get("currency", "INR"))))
-    bonus_line = f" (+{bonus} Free bonus)" if bonus > 0 else ""
+    bonus_line = tr(t, "topup_bonus_suffix", bonus=bonus) if bonus > 0 else ""
 
     lines = [
-        f"⚡ <b>Search Top-Up — {escape_html(pack.get('label', ''))}</b>",
-        f"• Searches Credited: <b>{total} searches</b>{escape_html(bonus_line)}",
-        "• Stream Online: <b>Included</b> (uses 1 extra balance per stream)",
-        f"• Exact Amount: <b>{amount_text}</b>",
-        "• Validity: <b>Never expires</b> (used after your daily quota resets)",
+        tr(
+            t,
+            "topup_caption_body",
+            label=escape_html(pack.get("label", "")),
+            total=total,
+            bonus_line=escape_html(bonus_line),
+            amount=amount_text,
+        ),
     ]
     if upi_id:
-        lines.append(f"\n📲 <b>UPI ID (tap to copy):</b> <code>{escape_html(upi_id)}</code>")
+        lines.append("\n" + tr(t, "upi_id_copy_label", upi_id=escape_html(upi_id)))
     if payment_note:
         lines.append(f"📝 <i>{escape_html(payment_note)}</i>")
 
     lines.append(f"\n{escape_html(instructions)}")
-    lines.append(
-        "\nAfter paying, tap <b>✅ I've Paid — Submit Proof</b> or reply directly with your "
-        "<b>UTR / Transaction Reference ID</b> (screenshot optional).\n"
-        "Send /cancel to abort."
-    )
+    lines.append(tr(t, "payment_after_pay_note"))
     return "\n".join(lines)
 
 
@@ -269,17 +269,19 @@ async def _render_plans(
     upi_display = str(settings.upi_id or pay_cfg.get("upi_id") or _DEFAULT_UPI_ID).strip()
 
     lines = [
-        "<b>💎 Premium Subscription Plans (INR ₹)</b>\n",
-        "Upgrade for higher daily quota, fast direct delivery, priority movie requests, and <b>Stream Online</b>.\n",
-        "<i>📺 Note: Stream Online is for paid members only (not available for Free users) and counts toward your plan's daily quota (1 stream = 1 quota).</i>\n",
-        f"<i>⏳ Delivered files stay in chat for <b>{int(getattr(settings, 'premium_auto_delete_minutes', 220) or 220)} min</b> (Free: {int(getattr(settings, 'auto_delete_minutes', 10) or 10)} min).</i>\n",
+        tr(
+            t,
+            "plans_header_text",
+            prem_del=int(getattr(settings, "premium_auto_delete_minutes", 220) or 220),
+            free_del=int(getattr(settings, "auto_delete_minutes", 10) or 10),
+        ),
     ]
     for plan in plans:
         lines.append(format_plan_line(plan))
     lines.append("")
     lines.append(f"<i>{escape_html(t('payment_pending_note'))}</i>")
     if upi_display:
-        lines.append(f"\n📲 UPI ID: <code>{escape_html(upi_display)}</code>")
+        lines.append("\n" + tr(t, "upi_id_label", upi_id=escape_html(upi_display)))
     kb = plans_keyboard(plans, t)
     return "\n".join(lines), kb
 
@@ -299,7 +301,7 @@ async def cmd_myplan(
         path=_PREMIUM_VOICE_PATH,
         title="Premium Plans & Stream Online Guide",
         performer="Raj Dev",
-        caption="🎧 <b>Premium Plans Voice Guide</b> — suniye kaise milega Stream Online aur Daily Quota!",
+        caption=tr(t, "voice_guide_premium_caption"),
         cooldown_seconds=int(getattr(settings, "voice_guide_cooldown_seconds", _VOICE_COOLDOWN_SECONDS)),
     )
 
@@ -319,7 +321,7 @@ async def cb_premium_menu(
         path=_PREMIUM_VOICE_PATH,
         title="Premium Plans & Stream Online Guide",
         performer="Raj Dev",
-        caption="🎧 <b>Premium Plans Voice Guide</b> — suniye kaise milega Stream Online aur Daily Quota!",
+        caption=tr(t, "voice_guide_premium_caption"),
         cooldown_seconds=int(getattr(settings, "voice_guide_cooldown_seconds", _VOICE_COOLDOWN_SECONDS)),
     )
 
@@ -336,20 +338,18 @@ async def cb_topup_menu(
     upi_display = str(settings.upi_id or pay_cfg.get("upi_id") or _DEFAULT_UPI_ID).strip()
 
     lines = [
-        "<b>⚡ Search Top-Up Wallet</b>\n",
-        f"• Extra Top-Up Balance: <b>{balance}</b> searches\n",
-        "Extra searches never reset at midnight IST, are used after your daily quota ends, and also unlock <b>Stream Online</b> (1 stream = 1 balance).\n",
+        tr(t, "topup_header_text", balance=balance),
     ]
     for pack in TOPUP_PACKS:
         lines.append(format_topup_line(pack))
     lines.append("")
     lines.append(f"<i>{escape_html(t('payment_pending_note'))}</i>")
     if upi_display:
-        lines.append(f"\n📲 UPI ID: <code>{escape_html(upi_display)}</code>")
+        lines.append("\n" + tr(t, "upi_id_label", upi_id=escape_html(upi_display)))
     await render_screen(
         callback,
         text="\n".join(lines),
-        reply_markup=topup_keyboard(TOPUP_PACKS),
+        reply_markup=topup_keyboard(TOPUP_PACKS, t=t),
         photo=None,
         preserve_media=True,
     )
@@ -359,7 +359,7 @@ async def cb_topup_menu(
         path=_TOPUP_VOICE_PATH,
         title="Search Top-Up Wallet Guide",
         performer="Raj Dev",
-        caption="🎧 <b>Top-Up Wallet Voice Guide</b> — extra searches kabhi expire nahi hote, Stream Online ke sath!",
+        caption=tr(t, "voice_guide_topup_caption"),
         cooldown_seconds=int(getattr(settings, "voice_guide_cooldown_seconds", _VOICE_COOLDOWN_SECONDS)),
     )
 
@@ -370,6 +370,7 @@ async def cb_select_topup(
     state: FSMContext,
     settings: Settings,
     repos: DatabaseRepositories,
+    t: Translator | None = None,
 ) -> None:
     parts = parse_callback_data(callback.data, "topup")
     if not parts:
@@ -377,7 +378,7 @@ async def cb_select_topup(
         return
     pack = get_topup_pack(parts[0])
     if not pack:
-        await callback.answer("Top-up pack is unavailable.", show_alert=True)
+        await callback.answer(tr(t, "topup_pack_unavailable", "Top-up pack is unavailable."), show_alert=True)
         return
 
     pay_cfg = await repos.get_setting("payment_config", {}) or {}
@@ -397,8 +398,9 @@ async def cb_select_topup(
         upi_id=upi_id,
         payment_note=payment_note,
         instructions=instructions,
+        t=t,
     )
-    kb = topup_qr_keyboard(str(pack["pack_id"]))
+    kb = topup_qr_keyboard(str(pack["pack_id"]), t=t)
     await _send_payment_qr_card(
         callback,
         caption=caption,
@@ -412,6 +414,7 @@ async def cb_select_topup(
 async def cb_submit_topup_proof(
     callback: CallbackQuery,
     state: FSMContext,
+    t: Translator | None = None,
 ) -> None:
     parts = parse_callback_data(callback.data, "topupproof")
     if not parts:
@@ -419,7 +422,7 @@ async def cb_submit_topup_proof(
         return
     pack = get_topup_pack(parts[0])
     if not pack:
-        await callback.answer("Top-up pack not found. Please select a pack again.", show_alert=True)
+        await callback.answer(tr(t, "topup_pack_not_found", "Top-up pack not found. Please select a pack again."), show_alert=True)
         return
 
     await state.set_state(PaymentForm.waiting_reference)
@@ -427,11 +430,13 @@ async def cb_submit_topup_proof(
     await callback.answer()
     if callback.message:
         await callback.message.answer(
-            f"📤 <b>Submit Payment Proof — {escape_html(pack['label'])}</b>\n\n"
-            f"Exact Amount: <b>{escape_html(format_amount(pack['price'], pack.get('currency', 'INR')))}</b>\n"
-            f"Searches Credited: <b>{int(pack['total_searches'])} searches</b>\n"
-            "Send your <b>12-digit UTR / Transaction Reference ID</b> or upload a payment screenshot with the UTR in caption.\n"
-            "Send /cancel to abort.",
+            tr(
+                t,
+                "payproof_topup_prompt",
+                label=escape_html(pack["label"]),
+                amount=escape_html(format_amount(pack["price"], pack.get("currency", "INR"))),
+                total=int(pack["total_searches"]),
+            ),
             link_preview_options=_NO_PREVIEW,
         )
 
@@ -445,6 +450,7 @@ async def cb_select_plan(
     state: FSMContext,
     settings: Settings,
     repos: DatabaseRepositories,
+    t: Translator | None = None,
 ) -> None:
     parts = parse_callback_data(callback.data, "plan")
     if not parts:
@@ -452,7 +458,7 @@ async def cb_select_plan(
         return
     plan = await repos.get_plan(parts[0])
     if not plan or not plan.get("active"):
-        await callback.answer("Plan is unavailable.", show_alert=True)
+        await callback.answer(tr(t, "plan_unavailable", "Plan is unavailable."), show_alert=True)
         return
 
     pay_cfg = await repos.get_setting("payment_config", {}) or {}
@@ -472,8 +478,9 @@ async def cb_select_plan(
         upi_id=upi_id,
         payment_note=payment_note,
         instructions=instructions,
+        t=t,
     )
-    kb = payment_qr_keyboard(str(plan["plan_id"]))
+    kb = payment_qr_keyboard(str(plan["plan_id"]), t=t)
     await _send_payment_qr_card(
         callback,
         caption=caption,
@@ -488,6 +495,7 @@ async def cb_submit_payment_proof(
     callback: CallbackQuery,
     state: FSMContext,
     repos: DatabaseRepositories,
+    t: Translator | None = None,
 ) -> None:
     parts = parse_callback_data(callback.data, "payproof")
     if not parts:
@@ -495,7 +503,7 @@ async def cb_submit_payment_proof(
         return
     plan = await repos.get_plan(parts[0])
     if not plan:
-        await callback.answer("Plan not found. Please select a plan again.", show_alert=True)
+        await callback.answer(tr(t, "plan_not_found", "Plan not found. Please select a plan again."), show_alert=True)
         return
 
     await state.set_state(PaymentForm.waiting_reference)
@@ -503,18 +511,24 @@ async def cb_submit_payment_proof(
     await callback.answer()
     if callback.message:
         await callback.message.answer(
-            f"📤 <b>Submit Payment Proof — {escape_html(plan['name'])}</b>\n\n"
-            f"Exact Amount: <b>{escape_html(format_amount(plan['price'], plan.get('currency', 'INR')))}</b>\n"
-            "Send your <b>12-digit UTR / Transaction Reference ID</b> or upload a payment screenshot with the UTR in caption.\n"
-            "Send /cancel to abort.",
+            tr(
+                t,
+                "payproof_plan_prompt",
+                name=escape_html(plan["name"]),
+                amount=escape_html(format_amount(plan["price"], plan.get("currency", "INR"))),
+            ),
             link_preview_options=_NO_PREVIEW,
         )
 
 
 @router.message(PaymentForm.waiting_reference, Command("cancel"))
-async def cmd_cancel_payment(message: Message, state: FSMContext) -> None:
+async def cmd_cancel_payment(
+    message: Message,
+    state: FSMContext,
+    t: Translator | None = None,
+) -> None:
     await state.clear()
-    await message.answer("Payment request cancelled.", link_preview_options=_NO_PREVIEW)
+    await message.answer(tr(t, "payment_cancelled", "Payment request cancelled."), link_preview_options=_NO_PREVIEW)
 
 
 @router.message(PaymentForm.waiting_reference)
@@ -544,7 +558,7 @@ async def handle_payment_reference(
         )
     except ValueError as exc:
         await message.answer(
-            f"Invalid input: {escape_html(exc)}\nPlease try again or send /cancel.",
+            tr(t, "payment_invalid_input", error=escape_html(exc)),
             link_preview_options=_NO_PREVIEW,
         )
         return

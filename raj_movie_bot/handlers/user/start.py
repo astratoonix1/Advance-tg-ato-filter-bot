@@ -37,9 +37,10 @@ from keyboards.user_kb import (
     quota_exceeded_keyboard,
     top_searches_keyboard,
 )
+from localization.manager import tr
 from services.file_delivery import send_file_to_pm
 from services.force_sub import ForceSubscribeService
-from services.premium import QUOTA_ERROR_TEXT, format_quota_exceeded_text
+from services.premium import format_quota_exceeded_text
 from utils.security import escape_html
 from utils.telegram_ui import is_media_message, safe_edit_or_send
 from utils.time_utils import format_uptime
@@ -79,27 +80,26 @@ async def _render_start_caption(
     t: Translator,
 ) -> tuple[str, dict[str, str]]:
     """Build clean minimal /start caption with zero raw URLs or Owner lines."""
-    del db_manager, t
+    del db_manager
     profile = await repos.get_setting("bot_profile", {}) or {}
     flags = await repos.get_setting("runtime_flags", {}) or {}
     ident = resolve_operator_identity(settings, profile)
 
     maintenance_on = bool(flags.get("maintenance_mode", settings.maintenance_mode_default))
-    bot_status = "Maintenance" if maintenance_on else "Online"
+    bot_status = (
+        tr(t, "status_maintenance", "Maintenance")
+        if maintenance_on
+        else tr(t, "status_online", "Online")
+    )
 
     custom_welcome = str(profile.get("welcome_message") or "").strip()
     if custom_welcome:
         body = escape_html(custom_welcome)
     else:
-        body = (
-            "🎬 <b>Hi! I'm Advance Auto-Filter Movie Bot</b>\n"
-            "Just send me any movie or web series name right here, and I'll find it for you in seconds.\n\n"
-            "• Fast Search &amp; Instant Delivery\n"
-            "• Daily New Movies &amp; Series\n"
-            "• Smart Auto-Filter &amp; Suggestions"
-        )
+        body = tr(t, "start_default_body")
 
-    caption = f"{body}\n\n• <b>Bot Status:</b> {bot_status}"
+    status_line = tr(t, "start_bot_status", "• <b>Bot Status:</b> {status}", status=bot_status)
+    caption = f"{body}\n\n{status_line}"
     return caption, ident
 
 
@@ -231,7 +231,7 @@ async def cmd_start(
             if cache and done_token:
                 await cache.delete(f"done:{done_token}")
             await message.answer(
-                "✅ Your file has been sent above.",
+                tr(t, "start_done_above", "✅ Your file has been sent above."),
                 link_preview_options=_NO_PREVIEW,
             )
             return
@@ -244,11 +244,11 @@ async def cmd_start(
             )
             if not allowed:
                 if tier_info.get("error"):
-                    await message.answer(QUOTA_ERROR_TEXT, link_preview_options=_NO_PREVIEW)
+                    await message.answer(tr(t, "quota_error_text"), link_preview_options=_NO_PREVIEW)
                     return
                 await message.answer(
-                    format_quota_exceeded_text(tier_info["daily_limit"]),
-                    reply_markup=quota_exceeded_keyboard(is_group=False),
+                    format_quota_exceeded_text(tier_info["daily_limit"], t=t),
+                    reply_markup=quota_exceeded_keyboard(is_group=False, t=t),
                     link_preview_options=_NO_PREVIEW,
                 )
                 return
@@ -276,7 +276,7 @@ async def cmd_start(
                     await render_screen(message, text=text, reply_markup=kb, photo=None)
                 return
             await message.answer(
-                "Please type the movie name below to search our library.",
+                tr(t, "start_mv_fallback", "Please type the movie name below to search our library."),
                 link_preview_options=_NO_PREVIEW,
             )
             return
@@ -310,11 +310,11 @@ async def cmd_start(
                 )
                 if not allowed:
                     if tier_info.get("error"):
-                        await message.answer(QUOTA_ERROR_TEXT, link_preview_options=_NO_PREVIEW)
+                        await message.answer(tr(t, "quota_error_text"), link_preview_options=_NO_PREVIEW)
                         return
                     await message.answer(
-                        format_quota_exceeded_text(tier_info["daily_limit"]),
-                        reply_markup=quota_exceeded_keyboard(is_group=False),
+                        format_quota_exceeded_text(tier_info["daily_limit"], t=t),
+                        reply_markup=quota_exceeded_keyboard(is_group=False, t=t),
                         link_preview_options=_NO_PREVIEW,
                     )
                     return
@@ -429,10 +429,7 @@ async def cb_home(
 @router.callback_query(F.data == "menu:more")
 async def cb_more_menu(callback: CallbackQuery, t: Translator) -> None:
     """Render secondary options submenu cleanly in place without stacking messages."""
-    text = (
-        "➕ <b>More Options</b>\n\n"
-        "Choose a feature below to search, browse, check your account, or get help."
-    )
+    text = tr(t, "more_menu_text")
     await render_screen(
         callback,
         text=text,
@@ -457,20 +454,17 @@ async def cb_top_searches(
     )
     if not allowed:
         if tier_info.get("error"):
-            await safe_edit_or_send(callback, QUOTA_ERROR_TEXT)
-            await callback.answer("Please try again shortly.", show_alert=True)
+            await safe_edit_or_send(callback, tr(t, "quota_error_text"))
+            await callback.answer(tr(t, "try_again_shortly_toast", "Please try again shortly."), show_alert=True)
             return
         await safe_edit_or_send(
             callback,
-            format_quota_exceeded_text(tier_info["daily_limit"]),
-            reply_markup=quota_exceeded_keyboard(is_group=False),
+            format_quota_exceeded_text(tier_info["daily_limit"], t=t),
+            reply_markup=quota_exceeded_keyboard(is_group=False, t=t),
         )
-        await callback.answer("Free quota expired.", show_alert=True)
+        await callback.answer(tr(t, "quota_expired_toast", "Free quota expired."), show_alert=True)
         return
-    text = (
-        "🔥 <b>Top Searches</b>\n\n"
-        "Pick a category below to explore trending, popular, latest, or top rated movies."
-    )
+    text = tr(t, "top_searches_text")
     await safe_edit_or_send(callback, text, reply_markup=top_searches_keyboard(t))
     await callback.answer()
 
@@ -503,6 +497,7 @@ async def _build_info_payload(
     started_at,
     *,
     from_file: bool = False,
+    t: Translator | None = None,
 ) -> tuple[str, object]:
     """Build Info / About card with operator summary and locked Original Creator links."""
     profile = await repos.get_setting("bot_profile", {}) or {}
@@ -516,33 +511,38 @@ async def _build_info_payload(
     )
     creator_link = f'<a href="{escape_html(ident["creator_url"])}">@{escape_html(ident["creator_handle"])}</a>'
 
-    header_block = (
-        f"<b>ℹ️ Info — {escape_html(settings.bot_name)}</b> (v{escape_html(settings.bot_version)})\n"
+    header_block = tr(
+        t,
+        "info_title",
+        bot_name=escape_html(settings.bot_name),
+        bot_version=escape_html(settings.bot_version),
     )
     if custom_about:
         body_lines = [
             header_block,
             f"{escape_html(custom_about)}\n",
-            f"• Active Operator: {owner_display}",
+            tr(t, "info_active_operator", owner=owner_display),
         ]
     else:
+        db_status = (
+            tr(t, "info_db_online", "Online")
+            if db_manager.is_connected
+            else tr(t, "info_db_reconnecting", "Reconnecting")
+        )
         body_lines = [
             header_block,
-            f"• Active Operator: {owner_display}",
-            f"• Database: {'Online' if db_manager.is_connected else 'Reconnecting'}",
-            f"• Uptime: {format_uptime(started_at)}",
+            tr(t, "info_active_operator", owner=owner_display),
+            tr(t, "info_database", status=db_status),
+            tr(t, "info_uptime", uptime=format_uptime(started_at)),
         ]
 
-    body_lines.append(
-        f"\n👑 <b>Original Creator:</b> {creator_link}\n"
-        "<i>Verified original architecture &amp; creator links are listed below. "
-        "Tap 👨‍💻 Developer to view the creator photo card.</i>"
-    )
+    body_lines.append(tr(t, "info_creator_footer", creator_link=creator_link))
     kb = info_keyboard(
         creator_movie_group=ident["creator_movie_group"],
         creator_update_channel=ident["creator_update_channel"],
         creator_support_group=ident["creator_support_group"],
         from_file=from_file,
+        t=t,
     )
     return "\n".join(body_lines), kb
 
@@ -554,8 +554,9 @@ async def cmd_about(
     repos: DatabaseRepositories,
     db_manager: DatabaseManager,
     started_at,
+    t: Translator | None = None,
 ) -> None:
-    text, kb = await _build_info_payload(settings, repos, db_manager, started_at, from_file=False)
+    text, kb = await _build_info_payload(settings, repos, db_manager, started_at, from_file=False, t=t)
     await message.answer(
         text,
         reply_markup=kb,
@@ -570,8 +571,9 @@ async def cb_menu_info(
     repos: DatabaseRepositories,
     db_manager: DatabaseManager,
     started_at,
+    t: Translator | None = None,
 ) -> None:
-    text, kb = await _build_info_payload(settings, repos, db_manager, started_at, from_file=False)
+    text, kb = await _build_info_payload(settings, repos, db_manager, started_at, from_file=False, t=t)
     await safe_edit_or_send(callback, text, reply_markup=kb)
     await callback.answer()
 
@@ -583,9 +585,10 @@ async def cb_info_from_file(
     repos: DatabaseRepositories,
     db_manager: DatabaseManager,
     started_at,
+    t: Translator | None = None,
 ) -> None:
     """Open Info card from a delivered movie/file message without editing/overwriting the file."""
-    text, kb = await _build_info_payload(settings, repos, db_manager, started_at, from_file=True)
+    text, kb = await _build_info_payload(settings, repos, db_manager, started_at, from_file=True, t=t)
     if callback.message:
         if is_media_message(callback.message):
             await callback.message.answer(
@@ -658,11 +661,12 @@ async def _send_developer_profile(
     profile = await repos.get_setting("bot_profile", {}) or {}
     ident = resolve_operator_identity(settings, profile)
     creator_link = f'<a href="{escape_html(ident["creator_url"])}">@{escape_html(ident["creator_handle"])}</a>'
-    caption = (
-        f"👨‍💻 <b>Developer — Original Creator</b>\n\n"
-        f"• Creator: {creator_link}\n"
-        f"• Bot: <b>{escape_html(settings.bot_name)}</b> v{escape_html(settings.bot_version)}\n"
-        "<i>Use the buttons below to visit the creator's official links.</i>"
+    caption = tr(
+        t,
+        "developer_card_text",
+        creator_link=creator_link,
+        bot_name=escape_html(settings.bot_name),
+        bot_version=escape_html(settings.bot_version),
     )
     kb = developer_profile_keyboard(
         t,

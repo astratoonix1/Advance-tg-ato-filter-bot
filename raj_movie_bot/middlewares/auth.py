@@ -93,10 +93,11 @@ class AuthContextMiddleware(BaseMiddleware):
                     await self._cache.set_json(cache_key, blocked, ttl=60)
 
             if blocked:
+                notice = self._i18n.translate(data["user_lang"], "blocked_notice")
                 if isinstance(event, Message):
-                    await event.answer(BLOCK_NOTICE)
+                    await event.answer(notice)
                 elif isinstance(event, CallbackQuery):
-                    await event.answer(BLOCK_NOTICE, show_alert=True)
+                    await event.answer(notice, show_alert=True)
                 return None
 
         return await handler(event, data)

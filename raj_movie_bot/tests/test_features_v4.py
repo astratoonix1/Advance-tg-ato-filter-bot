@@ -188,7 +188,8 @@ class _FakeRepos:
     async def get_setting(self, key: str, default=None):
         return self.settings_map.get(key, default)
 
-    async def find_recent_movie_request(self, user_id: int, normalized_query: str, *, within_hours: int = 24):
+    async def find_recent_movie_request(self, *, user_id: int, normalized_query: str, within_hours: int = 24):
+        del within_hours
         for r in self.requests:
             if r["user_id"] == user_id and r["normalized_query"] == normalized_query:
                 return r
@@ -586,6 +587,119 @@ class TestFeaturesV4(unittest.TestCase):
 
         # Ensure normalization works cleanly
         self.assertEqual(normalize_request_query("  Dune: Part Two!!  "), "dune part two")
+
+    def test_popular_movie_request_admin_forwarding_and_blocked_dm(self) -> None:
+        from aiogram.exceptions import TelegramForbiddenError
+        from handlers.user.discovery import cb_request_movie
+        from localization.manager import LocalizationManager
+
+        async def _run() -> None:
+            i18n = LocalizationManager("en")
+            hi_t = lambda key, **kw: i18n.translate("hi", key, **kw)
+
+            repos = _FakeRepos()
+            # No log channel: must fall back to owner_id and all_admin_ids with Name, @username, User ID, Movie Name
+            settings = _FakeSettings(log_channel_id=0, owner_id=999)
+            settings.all_admin_ids = (999, 888)
+            bot = MagicMock()
+            bot.send_message = AsyncMock()
+            cache = MagicMock()
+            cache.get_json = AsyncMock(return_value={"title": "Avatar 3", "tmdb_id": 12345})
+            log_channel = MagicMock(enabled=False, channel_id=0)
+
+            user = MagicMock(id=555, first_name="Aarav", last_name="Sharma", username="aarav_s")
+            msg = MagicMock()
+            msg.photo = None
+            msg.caption = None
+            msg.animation = None
+            msg.audio = None
+            msg.answer = AsyncMock()
+            msg.edit_text = AsyncMock()
+            cb = MagicMock(data="reqmv:12345", from_user=user, message=msg)
+            cb.answer = AsyncMock()
+
+            await cb_request_movie(
+                cb,
+                bot=bot,
+                settings=settings,
+                repos=repos,
+                cache=cache,
+                log_channel=log_channel,
+                t=hi_t,
+            )
+
+            self.assertEqual(len(repos.requests), 1)
+            self.assertEqual(repos.requests[0]["query"], "Avatar 3")
+            # Forwarded to both owner (999) and admin (888)
+            self.assertEqual(bot.send_message.await_count, 2)
+            sent_text = bot.send_message.call_args_list[0].kwargs["text"]
+            self.assertIn("Avatar 3", sent_text)
+            self.assertIn("Aarav Sharma", sent_text)
+            self.assertIn("@aarav_s", sent_text)
+            self.assertIn("555", sent_text)
+            # Confirmation shown in user's selected language (Hindi)
+            confirm_text = msg.answer.call_args.args[0] if msg.answer.await_count else msg.edit_text.call_args.args[0]
+            self.assertIn("Avatar 3", confirm_text)
+            self.assertIn("रिक्वेस्ट", confirm_text)
+
+            # Duplicate request returns clean localized duplicate message without re-forwarding
+            bot.send_message.reset_mock()
+            cb.answer.reset_mock()
+            await cb_request_movie(
+                cb,
+                bot=bot,
+                settings=settings,
+                repos=repos,
+                cache=cache,
+                log_channel=log_channel,
+                t=hi_t,
+            )
+            self.assertEqual(bot.send_message.await_count, 0)
+            dup_text = msg.answer.call_args.args[0] if msg.answer.await_count else msg.edit_text.call_args.args[0]
+            self.assertIn("पहले ही", dup_text)
+
+            # Blocked admin DMs must NOT crash or show generic error to user
+            bot_blocked = MagicMock()
+            bot_blocked.send_message = AsyncMock(side_effect=TelegramForbiddenError("bot was blocked by the user"))
+            cache.get_json = AsyncMock(return_value={"title": "Dune 3", "tmdb_id": 54321})
+            cb2 = MagicMock(data="reqmv:54321", from_user=user, message=msg)
+            cb2.answer = AsyncMock()
+            await cb_request_movie(
+                cb2,
+                bot=bot_blocked,
+                settings=settings,
+                repos=repos,
+                cache=cache,
+                log_channel=log_channel,
+                t=hi_t,
+            )
+            self.assertEqual(len(repos.requests), 2)
+            blocked_confirm = cb2.answer.call_args.args[0]
+            self.assertNotIn("Something went wrong", blocked_confirm)
+
+            # Database failure inside submit_movie_request returns localized req_error_text instead of crashing
+            repos_fail = _FakeRepos()
+            repos_fail.create_movie_request = AsyncMock(side_effect=RuntimeError("db down"))
+            cache.get_json = AsyncMock(return_value={"title": "Matrix 5", "tmdb_id": 777})
+            cb3 = MagicMock(data="reqmv:777", from_user=user, message=msg)
+            cb3.answer = AsyncMock()
+            msg.answer.reset_mock()
+            msg.edit_text.reset_mock()
+            await cb_request_movie(
+                cb3,
+                bot=bot_blocked,
+                settings=settings,
+                repos=repos_fail,
+                cache=cache,
+                log_channel=log_channel,
+                t=hi_t,
+            )
+            err_text = msg.answer.call_args.args[0] if msg.answer.await_count else msg.edit_text.call_args.args[0]
+            self.assertIn("Matrix 5", err_text)
+            self.assertNotIn("Something went wrong", err_text)
+
+        asyncio.run(_run())
+
 
 
 if __name__ == "__main__":

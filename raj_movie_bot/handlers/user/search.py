@@ -32,12 +32,13 @@ from keyboards.user_kb import (
     request_admin_keyboard,
     search_results_keyboard,
 )
+from localization.manager import tr
 from services.ai_messages import get_friendly_message
 from services.auto_delete import schedule_message_deletion
 from services.cache import CacheService
 from services.file_delivery import send_file_to_pm
 from services.movie_requests import format_movie_not_found_text, submit_movie_request
-from services.premium import QUOTA_ERROR_TEXT, PremiumService, format_quota_exceeded_text
+from services.premium import PremiumService, format_quota_exceeded_text
 from tmdb.client import TMDBClient
 from tmdb.formatter import poster_url
 from utils.log_channel import LogChannelService
@@ -258,6 +259,7 @@ async def _maybe_reward_referrer(
     settings: Settings,
     user_id: int,
     bot: Bot | None = None,
+    t: Translator | None = None,
 ) -> None:
     """Credit the referrer once when an invited user completes their first search."""
     if not hasattr(repos, "claim_referral_reward"):
@@ -272,11 +274,13 @@ async def _maybe_reward_referrer(
             try:
                 await bot.send_message(
                     referrer_id,
-                    "🎉 <b>Referral Reward Credited!</b>\n\n"
-                    "A friend you invited completed their first search!\n"
-                    f"• Added: <b>+{claimed['reward_searches']} Extra Top-Up Searches</b>\n"
-                    f"• Total Invites: <b>{claimed['referral_count']}</b>\n"
-                    f"• Extra Top-Up Balance: <b>{claimed['extra_searches']}</b> searches",
+                    tr(
+                        t,
+                        "referral_reward_dm",
+                        reward=claimed["reward_searches"],
+                        count=claimed["referral_count"],
+                        balance=claimed["extra_searches"],
+                    ),
                     link_preview_options=_NO_PREVIEW,
                 )
             except TelegramAPIError:
@@ -323,10 +327,10 @@ async def execute_search_screen(
         )
         if not allowed:
             if tier_info.get("error"):
-                return QUOTA_ERROR_TEXT, None, None
+                return tr(t, "quota_error_text"), None, None
             return (
-                format_quota_exceeded_text(tier_info["daily_limit"]),
-                quota_exceeded_keyboard(is_group=is_group),
+                format_quota_exceeded_text(tier_info["daily_limit"], t=t),
+                quota_exceeded_keyboard(is_group=is_group, t=t),
                 None,
             )
 
@@ -376,7 +380,7 @@ async def execute_search_screen(
 
     if count_quota:
         await repos.record_search(user_id, query, len(items))
-        await _maybe_reward_referrer(repos=repos, settings=settings, user_id=user_id, bot=bot)
+        await _maybe_reward_referrer(repos=repos, settings=settings, user_id=user_id, bot=bot, t=t)
 
     per_page = int(flags.get("results_per_page", settings.results_per_page))
     paged = paginate_items(items, page=page, per_page=per_page)
@@ -385,7 +389,7 @@ async def execute_search_screen(
     banner_poster: str | None = None
 
     if not paged.items:
-        default_msg = format_movie_not_found_text(query)
+        default_msg = format_movie_not_found_text(query, t=t)
         raw_default = (
             f"Sorry, I couldn't find {query} right now. "
             "It probably hasn't been uploaded yet. "
@@ -402,7 +406,7 @@ async def execute_search_screen(
         lines = [not_found_text]
         if suggestion:
             lines.append(t("search_did_you_mean", suggestion=escape_html(suggestion)))
-        kb = request_admin_keyboard(q_token, suggestion=suggestion, is_group=is_group)
+        kb = request_admin_keyboard(q_token, suggestion=suggestion, is_group=is_group, t=t)
         return "\n\n".join(lines), kb, None
 
     banner_poster = await _fetch_search_tmdb_poster(
@@ -427,9 +431,9 @@ async def execute_search_screen(
     if parsed_year:
         filters_line.append(str(parsed_year))
     if filters_line:
-        header += f"\nFilters: <code>{' · '.join(filters_line)}</code>"
+        header += "\n" + tr(t, "search_filters_label", filters=" · ".join(filters_line))
     if is_group:
-        header += "\n<i>Tap any file below — it will be sent to your Private Chat (PM).</i>"
+        header += "\n" + tr(t, "search_group_tap_hint")
 
     kb = search_results_keyboard(
         paged,
@@ -548,15 +552,15 @@ async def cb_search_prompt(
     )
     if not allowed:
         if tier_info.get("error"):
-            await safe_edit_or_send(callback, QUOTA_ERROR_TEXT)
-            await callback.answer("Please try again shortly.", show_alert=True)
+            await safe_edit_or_send(callback, tr(t, "quota_error_text"))
+            await callback.answer(tr(t, "try_again_shortly_toast", "Please try again shortly."), show_alert=True)
             return
         await safe_edit_or_send(
             callback,
-            format_quota_exceeded_text(tier_info["daily_limit"]),
-            reply_markup=quota_exceeded_keyboard(is_group=_is_group_chat(getattr(callback.message, "chat", None))),
+            format_quota_exceeded_text(tier_info["daily_limit"], t=t),
+            reply_markup=quota_exceeded_keyboard(is_group=_is_group_chat(getattr(callback.message, "chat", None)), t=t),
         )
-        await callback.answer("Free quota expired.", show_alert=True)
+        await callback.answer(tr(t, "quota_expired_toast", "Free quota expired."), show_alert=True)
         return
     await safe_edit_or_send(callback, t("search_prompt"), reply_markup=back_home_keyboard(t))
     await callback.answer()
@@ -587,8 +591,8 @@ async def cmd_search(
             handler="cmd_search_prompt",
         )
         if not allowed:
-            reply_text = QUOTA_ERROR_TEXT if tier_info.get("error") else format_quota_exceeded_text(tier_info["daily_limit"])
-            reply_kb = None if tier_info.get("error") else quota_exceeded_keyboard(is_group=is_group)
+            reply_text = tr(t, "quota_error_text") if tier_info.get("error") else format_quota_exceeded_text(tier_info["daily_limit"], t=t)
+            reply_kb = None if tier_info.get("error") else quota_exceeded_keyboard(is_group=is_group, t=t)
             try:
                 await message.answer(reply_text, reply_markup=reply_kb, link_preview_options=_NO_PREVIEW)
             except (TelegramForbiddenError, TelegramBadRequest):
@@ -646,7 +650,7 @@ async def cb_search_paginate(
     q_token, quality_filter, page_str = parts[0], parts[1], parts[2]
     stored = await cache.get_json(f"qtok:{q_token}")
     if not isinstance(stored, dict) or not stored.get("query"):
-        await callback.answer("Search session expired. Please search again.", show_alert=True)
+        await callback.answer(tr(t, "search_session_expired", "Search session expired. Please search again."), show_alert=True)
         return
     try:
         page = int(page_str)
@@ -661,10 +665,10 @@ async def cb_search_paginate(
     )
     if not allowed:
         if tier_info.get("error"):
-            await callback.answer("Please try again shortly.", show_alert=True)
+            await callback.answer(tr(t, "try_again_shortly_toast", "Please try again shortly."), show_alert=True)
             await _send_search_output(
                 callback,
-                text=QUOTA_ERROR_TEXT,
+                text=tr(t, "quota_error_text"),
                 reply_markup=None,
                 poster=None,
                 cache=cache,
@@ -672,11 +676,11 @@ async def cb_search_paginate(
                 is_group=is_group,
             )
             return
-        await callback.answer("Free quota expired.", show_alert=True)
+        await callback.answer(tr(t, "quota_expired_toast", "Free quota expired."), show_alert=True)
         await _send_search_output(
             callback,
-            text=format_quota_exceeded_text(tier_info["daily_limit"]),
-            reply_markup=quota_exceeded_keyboard(is_group=is_group),
+            text=format_quota_exceeded_text(tier_info["daily_limit"], t=t),
+            reply_markup=quota_exceeded_keyboard(is_group=is_group, t=t),
             poster=None,
             cache=cache,
             session_token=q_token,
@@ -728,7 +732,7 @@ async def cb_search_suggestion(
         return
     stored = await cache.get_json(f"sugg:{parts[0]}")
     if not isinstance(stored, dict) or not stored.get("query"):
-        await callback.answer("Suggestion expired.", show_alert=True)
+        await callback.answer(tr(t, "suggestion_expired", "Suggestion expired."), show_alert=True)
         return
     is_group = _is_group_chat(getattr(callback.message, "chat", None))
     allowed, tier_info = await premium.check_search_allowed(
@@ -738,10 +742,10 @@ async def cb_search_suggestion(
     )
     if not allowed:
         if tier_info.get("error"):
-            await callback.answer("Please try again shortly.", show_alert=True)
+            await callback.answer(tr(t, "try_again_shortly_toast", "Please try again shortly."), show_alert=True)
             await _send_search_output(
                 callback,
-                text=QUOTA_ERROR_TEXT,
+                text=tr(t, "quota_error_text"),
                 reply_markup=None,
                 poster=None,
                 cache=cache,
@@ -749,11 +753,11 @@ async def cb_search_suggestion(
                 is_group=is_group,
             )
             return
-        await callback.answer("Free quota expired.", show_alert=True)
+        await callback.answer(tr(t, "quota_expired_toast", "Free quota expired."), show_alert=True)
         await _send_search_output(
             callback,
-            text=format_quota_exceeded_text(tier_info["daily_limit"]),
-            reply_markup=quota_exceeded_keyboard(is_group=is_group),
+            text=format_quota_exceeded_text(tier_info["daily_limit"], t=t),
+            reply_markup=quota_exceeded_keyboard(is_group=is_group, t=t),
             poster=None,
             cache=cache,
             session_token=parts[0],
@@ -803,7 +807,10 @@ async def cb_request_admin(
         return
     stored = await cache.get_json(f"qtok:{parts[0]}")
     if not isinstance(stored, dict) or not stored.get("query"):
-        await callback.answer("Request session expired. Please search the movie name again.", show_alert=True)
+        await callback.answer(
+            tr(t, "req_session_expired", "Request session expired. Please search the movie name again."),
+            show_alert=True,
+        )
         return
 
     query = str(stored["query"]).strip()
@@ -811,29 +818,35 @@ async def cb_request_admin(
     full_name = " ".join(p for p in (getattr(user, "first_name", ""), getattr(user, "last_name", "")) if p).strip() or "User"
     username = str(getattr(user, "username", "") or "")
 
-    res = await submit_movie_request(
-        bot=bot,
-        settings=settings,
-        repos=repos,
-        log_channel=log_channel,
-        user_id=user.id,
-        full_name=full_name,
-        username=username,
-        query=query,
-    )
+    try:
+        res = await submit_movie_request(
+            bot=bot,
+            settings=settings,
+            repos=repos,
+            log_channel=log_channel,
+            user_id=user.id,
+            full_name=full_name,
+            username=username,
+            query=query,
+        )
+    except Exception as exc:
+        logger.exception("Failed to submit admin movie request for user=%s query=%r: %s", user.id, query, exc)
+        await callback.answer(tr(t, "req_error_toast", "Please try again shortly."), show_alert=False)
+        await render_screen(
+            callback,
+            text=tr(t, "req_error_text", title=escape_html(query)),
+            reply_markup=back_home_keyboard(t),
+            photo=None,
+            preserve_media=True,
+        )
+        return
 
-    if res["status"] == "duplicate":
-        confirm_text = (
-            f"ℹ️ You've already requested <b>{escape_html(query)}</b> recently. "
-            "Our admin has it in the queue and will check it soon!"
-        )
-        await callback.answer("Already requested recently.")
+    if res.get("status") == "duplicate":
+        confirm_text = tr(t, "req_duplicate_text", title=escape_html(query))
+        await callback.answer(tr(t, "req_duplicate_toast", "Already requested recently."))
     else:
-        confirm_text = (
-            f"✅ Your request for <b>{escape_html(query)}</b> has been sent to the admin! "
-            "We'll try to upload it soon."
-        )
-        await callback.answer("Request submitted!")
+        confirm_text = tr(t, "req_submitted_text", title=escape_html(query))
+        await callback.answer(tr(t, "req_submitted_toast", "Request sent!"))
 
     await render_screen(
         callback,
@@ -878,19 +891,19 @@ async def handle_file_delivery_callback(
         )
         if not allowed:
             if tier_info.get("error"):
-                await callback.answer("Unable to verify quota right now.", show_alert=True)
+                await callback.answer(tr(t, "try_again_shortly_toast", "Please try again shortly."), show_alert=True)
                 if callback.message:
                     try:
-                        await callback.message.answer(QUOTA_ERROR_TEXT, link_preview_options=_NO_PREVIEW)
+                        await callback.message.answer(tr(t, "quota_error_text"), link_preview_options=_NO_PREVIEW)
                     except (TelegramForbiddenError, TelegramBadRequest):
                         pass
                 return
-            await callback.answer("Free quota expired.", show_alert=True)
+            await callback.answer(tr(t, "quota_expired_toast", "Free quota expired."), show_alert=True)
             if callback.message:
                 try:
                     await callback.message.answer(
-                        format_quota_exceeded_text(tier_info["daily_limit"]),
-                        reply_markup=quota_exceeded_keyboard(is_group=is_group),
+                        format_quota_exceeded_text(tier_info["daily_limit"], t=t),
+                        reply_markup=quota_exceeded_keyboard(is_group=is_group, t=t),
                         link_preview_options=_NO_PREVIEW,
                     )
                 except (TelegramForbiddenError, TelegramBadRequest):
@@ -926,18 +939,18 @@ async def handle_file_delivery_callback(
                     return
                 except (TelegramBadRequest, TelegramAPIError) as exc:
                     logger.warning("Group done_ redirect rejected by Telegram (%s).", type(exc).__name__)
-                    await callback.answer("📩 File sent to your Private Chat!", show_alert=False)
+                    await callback.answer(tr(t, "file_sent_pm_toast", "📩 File sent to your Private Chat!"), show_alert=False)
                     if callback.message:
                         try:
                             await callback.message.answer(
-                                "📩 File sent to your Private Chat! Tap below to open the bot.",
-                                reply_markup=pm_start_deeplink_keyboard(redirect_url, include_close=True),
+                                tr(t, "file_sent_pm_group", "📩 File sent to your Private Chat! Tap below to open the bot."),
+                                reply_markup=pm_start_deeplink_keyboard(redirect_url, include_close=True, t=t),
                                 link_preview_options=_NO_PREVIEW,
                             )
                         except (TelegramForbiddenError, TelegramBadRequest):
                             pass
                     return
-        await callback.answer("📩 File sent to your Private Chat!", show_alert=False)
+        await callback.answer(tr(t, "file_sent_pm_toast", "📩 File sent to your Private Chat!"), show_alert=False)
         return
 
     if res["reason"] == "forbidden":
@@ -966,29 +979,29 @@ async def handle_file_delivery_callback(
                     return
                 except (TelegramBadRequest, TelegramAPIError) as exc:
                     logger.warning("Group file_ redirect rejected by Telegram (%s).", type(exc).__name__)
-                    await callback.answer("Please start the bot in Private Chat first.", show_alert=True)
+                    await callback.answer(tr(t, "file_start_pm_toast", "Please start the bot in Private Chat first."), show_alert=True)
                     if callback.message:
                         try:
                             await callback.message.answer(
-                                "Tap below and press <b>Start</b> to receive this file in Private Chat.",
-                                reply_markup=pm_start_deeplink_keyboard(url, include_close=True),
+                                tr(t, "file_start_pm_prompt", "Tap below and press <b>Start</b> to receive this file in Private Chat."),
+                                reply_markup=pm_start_deeplink_keyboard(url, include_close=True, t=t),
                                 link_preview_options=_NO_PREVIEW,
                             )
                         except (TelegramForbiddenError, TelegramBadRequest):
                             pass
                     return
-            await callback.answer("Please start the bot in Private Chat first.", show_alert=False)
+            await callback.answer(tr(t, "file_start_pm_toast", "Please start the bot in Private Chat first."), show_alert=False)
             if callback.message:
                 try:
                     await callback.message.answer(
-                        "Tap below and press <b>Start</b> to receive this file in Private Chat.",
-                        reply_markup=pm_start_deeplink_keyboard(url, include_close=False),
+                        tr(t, "file_start_pm_prompt", "Tap below and press <b>Start</b> to receive this file in Private Chat."),
+                        reply_markup=pm_start_deeplink_keyboard(url, include_close=False, t=t),
                         link_preview_options=_NO_PREVIEW,
                     )
                 except (TelegramForbiddenError, TelegramBadRequest):
                     pass
             return
-        await callback.answer("Please open the bot in Private Chat and press Start.", show_alert=True)
+        await callback.answer(tr(t, "file_open_pm_toast", "Please open the bot in Private Chat and press Start."), show_alert=True)
         return
 
     await callback.answer(t("file_not_found"), show_alert=True)

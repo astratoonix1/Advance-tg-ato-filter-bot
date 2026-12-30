@@ -57,6 +57,24 @@ class LocalizationManager:
         except (KeyError, ValueError):
             return template
 
+
+def tr(t: Any | None, key: str, default: str = "", **kwargs: object) -> str:
+    """Resolve a localized string via translator t, falling back to default (EN) or key."""
+    if t is None:
+        tpl = default or TRANSLATIONS["en"].get(key) or key
+        try:
+            return tpl.format(**kwargs) if kwargs else tpl
+        except (KeyError, ValueError):
+            return tpl
+    val = t(key, **kwargs)
+    if not val or val == key:
+        tpl = default or TRANSLATIONS["en"].get(key) or key
+        try:
+            return tpl.format(**kwargs) if kwargs else tpl
+        except (KeyError, ValueError):
+            return tpl
+    return str(val)
+
 # ---------------------------------------------------------------------------
 # End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
 # [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.

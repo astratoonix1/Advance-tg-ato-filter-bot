@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from localization.manager import tr
 from utils.security import escape_html
 
 TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p/w500"
@@ -27,7 +28,7 @@ def poster_url(poster_path: str | None) -> str | None:
 
 # --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
-def format_movie_card(movie: dict[str, Any], *, available_files: int = 0) -> str:
+def format_movie_card(movie: dict[str, Any], *, available_files: int = 0, t: Any | None = None) -> str:
     """Build a polished Telegram HTML caption for a movie card."""
     title = escape_html(movie.get("title") or "Untitled")
     release_date = str(movie.get("release_date") or "")
@@ -41,27 +42,30 @@ def format_movie_card(movie: dict[str, Any], *, available_files: int = 0) -> str
         for g in genres_raw[:4]
         if g
     ]
-    overview = escape_html(str(movie.get("overview") or "No overview available."))
+    overview = escape_html(
+        str(movie.get("overview") or tr(t, "movie_card_no_overview", "No overview available."))
+    )
     if len(overview) > 480:
         overview = overview[:477].rstrip() + "..."
 
     lines = [
         f"🎬 <b>{title}</b> ({escape_html(year)})",
-        f"⭐ Rating: <b>{rating:.1f}/10</b>  |  🌐 Lang: <b>{lang}</b>",
+        tr(t, "movie_card_rating", "⭐ Rating: <b>{rating}/10</b>  |  🌐 Lang: <b>{lang}</b>", rating=f"{rating:.1f}", lang=lang),
     ]
     if runtime:
-        lines.append(f"⏱ Runtime: <b>{int(runtime)} min</b>")
+        lines.append(tr(t, "movie_card_runtime", "⏱ Runtime: <b>{runtime} min</b>", runtime=int(runtime)))
     if genre_names:
-        lines.append(f"🎭 Genres: {', '.join(genre_names)}")
+        lines.append(tr(t, "movie_card_genres", "🎭 Genres: {genres}", genres=", ".join(genre_names)))
     if available_files > 0:
-        lines.append(f"📂 Indexed Files: <b>{available_files}</b>")
+        lines.append(tr(t, "movie_card_files", "📂 Indexed Files: <b>{count}</b>", count=available_files))
 
     lines.append("")
     lines.append(f"<blockquote>{overview}</blockquote>")
 
     tmdb_id = movie.get("id") or movie.get("tmdb_id")
     if tmdb_id:
-        lines.append(f'\n🔗 <a href="{TMDB_MOVIE_URL.format(tmdb_id=int(tmdb_id))}">View on TMDB</a>')
+        view_label = tr(t, "movie_card_view_tmdb", "View on TMDB")
+        lines.append(f'\n🔗 <a href="{TMDB_MOVIE_URL.format(tmdb_id=int(tmdb_id))}">{view_label}</a>')
 
     return "\n".join(lines)
 

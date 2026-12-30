@@ -13,6 +13,7 @@ from typing import Any
 
 from config import Settings
 from database.repositories import DatabaseRepositories
+from localization.manager import tr
 from utils.time_utils import today_key
 
 logger = logging.getLogger(__name__)
@@ -20,14 +21,18 @@ QUOTA_RESET_NOTE = "12:00 AM IST"
 QUOTA_ERROR_TEXT = "⚠️ Unable to verify your daily quota right now. Please try again shortly."
 
 
-def format_quota_exceeded_text(limit: int) -> str:
-    """Return the exact user-facing English free quota expired message."""
+def format_quota_exceeded_text(limit: int, *, t: Any | None = None) -> str:
+    """Return the localized free quota expired message."""
     safe_limit = max(1, int(limit))
-    return (
+    return tr(
+        t,
+        "quota_exceeded_text",
         "⛔ <b>Your free quota has expired.</b>\n"
-        f"You have used all <b>{safe_limit}/{safe_limit}</b> free requests for today. "
-        f"Please try again tomorrow (resets at {QUOTA_RESET_NOTE}), "
-        "or upgrade to a Premium Plan for more daily searches."
+        "You have used all <b>{limit}/{limit}</b> free requests for today. "
+        "Please try again tomorrow (resets at {reset_note}), "
+        "or upgrade to a Premium Plan for more daily searches.",
+        limit=safe_limit,
+        reset_note=QUOTA_RESET_NOTE,
     )
 
 

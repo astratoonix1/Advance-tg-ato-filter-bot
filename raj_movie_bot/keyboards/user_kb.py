@@ -13,7 +13,7 @@ from typing import Any, Callable, Sequence
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from keyboards.styles import STYLE_BLUE, STYLE_GREEN, STYLE_RED
-from localization.manager import SUPPORTED_LANGUAGES
+from localization.manager import SUPPORTED_LANGUAGES, tr
 from payments.plans import plan_button_label, topup_button_label
 from utils.pagination import PageResult, build_callback_data
 from utils.security import normalize_tg_link
@@ -30,84 +30,88 @@ def main_menu_keyboard(
     support_group: str = "",  # retained for backwards call compatibility; moved to ℹ️ Info
 ) -> InlineKeyboardMarkup:
     """Compact /start menu: Operator 2 channels, Premium, Info, ➕ More (+ Admin Panel)."""
-    del t, support_group
+    del support_group
     movie_url = normalize_tg_link(movie_group)
     update_url = normalize_tg_link(update_channel)
 
     rows: list[list[InlineKeyboardButton]] = []
     row1: list[InlineKeyboardButton] = []
     if movie_url:
-        row1.append(InlineKeyboardButton(text="🎬 Movie Group", url=movie_url, style=STYLE_GREEN))
+        row1.append(InlineKeyboardButton(text=tr(t, "btn_movie_group", "🎬 Movie Group"), url=movie_url, style=STYLE_GREEN))
     if update_url:
-        row1.append(InlineKeyboardButton(text="📢 Update Channel", url=update_url, style=STYLE_BLUE))
+        row1.append(InlineKeyboardButton(text=tr(t, "btn_update_channel", "📢 Update Channel"), url=update_url, style=STYLE_BLUE))
     if row1:
         rows.append(row1)
 
     rows.append(
         [
-            InlineKeyboardButton(text="💎 Premium Plans", callback_data="menu:premium", style=STYLE_GREEN),
-            InlineKeyboardButton(text="ℹ️ Info", callback_data="menu:info", style=STYLE_BLUE),
+            InlineKeyboardButton(text=tr(t, "btn_premium", "💎 Premium Plans"), callback_data="menu:premium", style=STYLE_GREEN),
+            InlineKeyboardButton(text=tr(t, "btn_info", "ℹ️ Info"), callback_data="menu:info", style=STYLE_BLUE),
         ]
     )
-    rows.append([InlineKeyboardButton(text="➕ More", callback_data="menu:more", style=STYLE_BLUE)])
+    rows.append([InlineKeyboardButton(text=tr(t, "btn_more", "➕ More"), callback_data="menu:more", style=STYLE_BLUE)])
 
     if is_admin:
-        rows.append([InlineKeyboardButton(text="🛡 Admin Panel", callback_data="admin:dash", style=STYLE_RED)])
+        rows.append([InlineKeyboardButton(text=tr(t, "btn_admin", "🛡 Admin Panel"), callback_data="admin:dash", style=STYLE_RED)])
 
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def more_menu_keyboard(t: Translator | None = None) -> InlineKeyboardMarkup:
     """Secondary options submenu rendered in place under ➕ More (menu:more)."""
-    del t
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text="🔍 Search Movies", callback_data="menu:search", style=STYLE_BLUE),
-                InlineKeyboardButton(text="🔥 Top Searches", callback_data="menu:top", style=STYLE_GREEN),
+                InlineKeyboardButton(text=tr(t, "btn_search", "🔍 Search Movies"), callback_data="menu:search", style=STYLE_BLUE),
+                InlineKeyboardButton(text=tr(t, "btn_top_searches", "🔥 Top Searches"), callback_data="menu:top", style=STYLE_GREEN),
             ],
             [
-                InlineKeyboardButton(text="📂 Available Movies", callback_data="disc:available:1", style=STYLE_BLUE),
-                InlineKeyboardButton(text="👤 My Account", callback_data="menu:account", style=STYLE_BLUE),
+                InlineKeyboardButton(text=tr(t, "btn_available", "📂 Available Movies"), callback_data="disc:available:1", style=STYLE_BLUE),
+                InlineKeyboardButton(text=tr(t, "btn_account", "👤 My Account"), callback_data="menu:account", style=STYLE_BLUE),
             ],
             [
-                InlineKeyboardButton(text="🕒 Search History", callback_data="menu:history", style=STYLE_BLUE),
-                InlineKeyboardButton(text="❓ Help", callback_data="menu:help", style=STYLE_BLUE),
+                InlineKeyboardButton(text=tr(t, "btn_history", "🕒 Search History"), callback_data="menu:history", style=STYLE_BLUE),
+                InlineKeyboardButton(text=tr(t, "btn_help", "❓ Help"), callback_data="menu:help", style=STYLE_BLUE),
             ],
             [
-                InlineKeyboardButton(text="⬅️ Back to Menu", callback_data="menu:home", style=STYLE_BLUE),
+                InlineKeyboardButton(text=tr(t, "btn_back_to_menu", "⬅️ Back to Menu"), callback_data="menu:home", style=STYLE_BLUE),
             ],
         ]
     )
 
 
-def quota_exceeded_keyboard(*, is_group: bool = False) -> InlineKeyboardMarkup:
+def quota_exceeded_keyboard(*, is_group: bool = False, t: Translator | None = None) -> InlineKeyboardMarkup:
     """Inline keyboard attached to free quota expired messages."""
     rows: list[list[InlineKeyboardButton]] = [
         [
-            InlineKeyboardButton(text="💎 View Premium Plans", callback_data="menu:premium", style=STYLE_GREEN),
-            InlineKeyboardButton(text="⚡ Search Top-Up", callback_data="menu:topup", style=STYLE_BLUE),
+            InlineKeyboardButton(text=tr(t, "btn_view_premium", "💎 View Premium Plans"), callback_data="menu:premium", style=STYLE_GREEN),
+            InlineKeyboardButton(text=tr(t, "btn_topup", "⚡ Search Top-Up"), callback_data="menu:topup", style=STYLE_BLUE),
         ]
     ]
     if is_group:
-        rows.append([InlineKeyboardButton(text="✖️ Close", callback_data="msg:close", style=STYLE_RED)])
+        rows.append([InlineKeyboardButton(text=tr(t, "btn_close", "✖️ Close"), callback_data="msg:close", style=STYLE_RED)])
     else:
         rows.append(
             [
-                InlineKeyboardButton(text="🏠 Home", callback_data="menu:home", style=STYLE_BLUE),
-                InlineKeyboardButton(text="✖️ Close", callback_data="msg:close", style=STYLE_RED),
+                InlineKeyboardButton(text=tr(t, "btn_home_short", "🏠 Home"), callback_data="menu:home", style=STYLE_BLUE),
+                InlineKeyboardButton(text=tr(t, "btn_close", "✖️ Close"), callback_data="msg:close", style=STYLE_RED),
             ]
         )
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def pm_start_deeplink_keyboard(url: str, *, include_close: bool = True) -> InlineKeyboardMarkup:
+def pm_start_deeplink_keyboard(
+    url: str,
+    *,
+    include_close: bool = True,
+    t: Translator | None = None,
+) -> InlineKeyboardMarkup:
     """Clickable deep-link button guiding group users to start the bot in Private Chat."""
     rows: list[list[InlineKeyboardButton]] = [
-        [InlineKeyboardButton(text="📩 Get File in Private Chat", url=url, style=STYLE_GREEN)]
+        [InlineKeyboardButton(text=tr(t, "btn_get_file_pm", "📩 Get File in Private Chat"), url=url, style=STYLE_GREEN)]
     ]
     if include_close:
-        rows.append([InlineKeyboardButton(text="✖️ Close", callback_data="msg:close", style=STYLE_RED)])
+        rows.append([InlineKeyboardButton(text=tr(t, "btn_close", "✖️ Close"), callback_data="msg:close", style=STYLE_RED)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -117,40 +121,41 @@ def file_delivery_keyboard(
     update_channel: str = "",
     stream_url: str = "",
     stream_callback: str = "",
+    t: Translator | None = None,
 ) -> InlineKeyboardMarkup:
     """Inline keyboard attached below every delivered movie/file message."""
     rows: list[list[InlineKeyboardButton]] = []
     if stream_url:
-        rows.append([InlineKeyboardButton(text="📺 Stream Online", url=stream_url, style=STYLE_GREEN)])
+        rows.append([InlineKeyboardButton(text=tr(t, "btn_stream_online", "📺 Stream Online"), url=stream_url, style=STYLE_GREEN)])
     elif stream_callback:
-        rows.append([InlineKeyboardButton(text="📺 Stream Online", callback_data=stream_callback, style=STYLE_GREEN)])
-    rows.append([InlineKeyboardButton(text="ℹ️ Info", callback_data="info:creator", style=STYLE_BLUE)])
+        rows.append([InlineKeyboardButton(text=tr(t, "btn_stream_online", "📺 Stream Online"), callback_data=stream_callback, style=STYLE_GREEN)])
+    rows.append([InlineKeyboardButton(text=tr(t, "btn_info", "ℹ️ Info"), callback_data="info:creator", style=STYLE_BLUE)])
     ch_row: list[InlineKeyboardButton] = []
     movie_url = normalize_tg_link(movie_group)
     update_url = normalize_tg_link(update_channel)
     if movie_url:
-        ch_row.append(InlineKeyboardButton(text="🎬 Movie Group", url=movie_url, style=STYLE_GREEN))
+        ch_row.append(InlineKeyboardButton(text=tr(t, "btn_movie_group", "🎬 Movie Group"), url=movie_url, style=STYLE_GREEN))
     if update_url:
-        ch_row.append(InlineKeyboardButton(text="📢 Update Channel", url=update_url, style=STYLE_BLUE))
+        ch_row.append(InlineKeyboardButton(text=tr(t, "btn_update_channel", "📢 Update Channel"), url=update_url, style=STYLE_BLUE))
     if ch_row:
         rows.append(ch_row)
-    rows.append([InlineKeyboardButton(text="🎁 Free Credits", callback_data="menu:free_credits", style=STYLE_GREEN)])
+    rows.append([InlineKeyboardButton(text=tr(t, "btn_free_credits", "🎁 Free Credits"), callback_data="menu:free_credits", style=STYLE_GREEN)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def stream_access_keyboard(*, watch_url: str = "") -> InlineKeyboardMarkup:
+def stream_access_keyboard(*, watch_url: str = "", t: Translator | None = None) -> InlineKeyboardMarkup:
     """Inline keyboard for Stream Online unlock prompt or direct player launch."""
     rows: list[list[InlineKeyboardButton]] = []
     if watch_url:
-        rows.append([InlineKeyboardButton(text="📺 Open Stream Player", url=watch_url, style=STYLE_GREEN)])
+        rows.append([InlineKeyboardButton(text=tr(t, "btn_open_stream_player", "📺 Open Stream Player"), url=watch_url, style=STYLE_GREEN)])
     else:
         rows.append(
             [
-                InlineKeyboardButton(text="💎 View Premium Plans", callback_data="menu:premium", style=STYLE_GREEN),
-                InlineKeyboardButton(text="⚡ Search Top-Up", callback_data="menu:topup", style=STYLE_BLUE),
+                InlineKeyboardButton(text=tr(t, "btn_view_premium", "💎 View Premium Plans"), callback_data="menu:premium", style=STYLE_GREEN),
+                InlineKeyboardButton(text=tr(t, "btn_topup", "⚡ Search Top-Up"), callback_data="menu:topup", style=STYLE_BLUE),
             ]
         )
-    rows.append([InlineKeyboardButton(text="✖️ Close", callback_data="msg:close", style=STYLE_RED)])
+    rows.append([InlineKeyboardButton(text=tr(t, "btn_close", "✖️ Close"), callback_data="msg:close", style=STYLE_RED)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -160,47 +165,47 @@ def info_keyboard(
     creator_update_channel: str = "",
     creator_support_group: str = "",
     from_file: bool = False,
+    t: Translator | None = None,
 ) -> InlineKeyboardMarkup:
     """Info / About keyboard exposing locked Original Creator links & Developer photo trigger."""
     dev_cb = "info:developer:file" if from_file else "info:developer"
     rows: list[list[InlineKeyboardButton]] = [
-        [InlineKeyboardButton(text="👨‍💻 Developer", callback_data=dev_cb, style=STYLE_BLUE)]
+        [InlineKeyboardButton(text=tr(t, "btn_developer", "👨‍💻 Developer"), callback_data=dev_cb, style=STYLE_BLUE)]
     ]
     row2: list[InlineKeyboardButton] = []
     c_movie = normalize_tg_link(creator_movie_group)
     c_update = normalize_tg_link(creator_update_channel)
     c_support = normalize_tg_link(creator_support_group)
     if c_movie:
-        row2.append(InlineKeyboardButton(text="🎬 Movie Group", url=c_movie, style=STYLE_GREEN))
+        row2.append(InlineKeyboardButton(text=tr(t, "btn_movie_group", "🎬 Movie Group"), url=c_movie, style=STYLE_GREEN))
     if c_update:
-        row2.append(InlineKeyboardButton(text="📢 Update Channel", url=c_update, style=STYLE_BLUE))
+        row2.append(InlineKeyboardButton(text=tr(t, "btn_update_channel", "📢 Update Channel"), url=c_update, style=STYLE_BLUE))
     if row2:
         rows.append(row2)
     if c_support:
-        rows.append([InlineKeyboardButton(text="💬 Support Group", url=c_support, style=STYLE_BLUE)])
+        rows.append([InlineKeyboardButton(text=tr(t, "btn_support_group", "💬 Support Group"), url=c_support, style=STYLE_BLUE)])
     if from_file:
-        rows.append([InlineKeyboardButton(text="✖️ Close", callback_data="msg:close", style=STYLE_RED)])
+        rows.append([InlineKeyboardButton(text=tr(t, "btn_close", "✖️ Close"), callback_data="msg:close", style=STYLE_RED)])
     else:
-        rows.append([InlineKeyboardButton(text="⬅️ Back to Menu", callback_data="menu:home", style=STYLE_BLUE)])
+        rows.append([InlineKeyboardButton(text=tr(t, "btn_back_to_menu", "⬅️ Back to Menu"), callback_data="menu:home", style=STYLE_BLUE)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def top_searches_keyboard(t: Translator) -> InlineKeyboardMarkup:
     """Dedicated 🔥 Top Searches inline submenu."""
-    del t
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text="🔥 Trending Movies", callback_data="disc:trending:1", style=STYLE_GREEN),
-                InlineKeyboardButton(text="🎬 Popular Movies", callback_data="disc:popular:1", style=STYLE_BLUE),
+                InlineKeyboardButton(text=tr(t, "btn_trending", "🔥 Trending Movies"), callback_data="disc:trending:1", style=STYLE_GREEN),
+                InlineKeyboardButton(text=tr(t, "btn_popular", "🎬 Popular Movies"), callback_data="disc:popular:1", style=STYLE_BLUE),
             ],
             [
-                InlineKeyboardButton(text="🆕 Latest Movies", callback_data="disc:latest:1", style=STYLE_GREEN),
-                InlineKeyboardButton(text="⭐ Top Rated Movies", callback_data="disc:top:1", style=STYLE_BLUE),
+                InlineKeyboardButton(text=tr(t, "btn_latest", "🆕 Latest Movies"), callback_data="disc:latest:1", style=STYLE_GREEN),
+                InlineKeyboardButton(text=tr(t, "btn_top", "⭐ Top Rated Movies"), callback_data="disc:top:1", style=STYLE_BLUE),
             ],
             [
-                InlineKeyboardButton(text="⬅️ Back", callback_data="menu:more", style=STYLE_BLUE),
-                InlineKeyboardButton(text="🏠 Home", callback_data="menu:home", style=STYLE_BLUE),
+                InlineKeyboardButton(text=tr(t, "btn_back", "⬅️ Back"), callback_data="menu:more", style=STYLE_BLUE),
+                InlineKeyboardButton(text=tr(t, "btn_home_short", "🏠 Home"), callback_data="menu:home", style=STYLE_BLUE),
             ],
         ]
     )
@@ -208,40 +213,39 @@ def top_searches_keyboard(t: Translator) -> InlineKeyboardMarkup:
 
 def account_menu_keyboard(t: Translator) -> InlineKeyboardMarkup:
     """Clean Account card footer with compact Free Credits hub, History, Language & Premium."""
-    del t
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text="🎁 Free Credits", callback_data="menu:free_credits", style=STYLE_GREEN),
-                InlineKeyboardButton(text="🕒 Search History", callback_data="menu:history", style=STYLE_BLUE),
+                InlineKeyboardButton(text=tr(t, "btn_free_credits", "🎁 Free Credits"), callback_data="menu:free_credits", style=STYLE_GREEN),
+                InlineKeyboardButton(text=tr(t, "btn_history", "🕒 Search History"), callback_data="menu:history", style=STYLE_BLUE),
             ],
             [
-                InlineKeyboardButton(text="🌐 Language Settings", callback_data="menu:language", style=STYLE_BLUE),
-                InlineKeyboardButton(text="💎 Premium Plans", callback_data="menu:premium", style=STYLE_GREEN),
+                InlineKeyboardButton(text=tr(t, "btn_language", "🌐 Language Settings"), callback_data="menu:language", style=STYLE_BLUE),
+                InlineKeyboardButton(text=tr(t, "btn_premium", "💎 Premium Plans"), callback_data="menu:premium", style=STYLE_GREEN),
             ],
             [
-                InlineKeyboardButton(text="⬅️ Back", callback_data="menu:more", style=STYLE_BLUE),
+                InlineKeyboardButton(text=tr(t, "btn_back", "⬅️ Back"), callback_data="menu:more", style=STYLE_BLUE),
             ],
         ]
     )
 
 
-def free_credits_keyboard(*, from_file: bool = False) -> InlineKeyboardMarkup:
+def free_credits_keyboard(*, from_file: bool = False, t: Translator | None = None) -> InlineKeyboardMarkup:
     """Compact 1-row earning hub keyboard: [Invite] [Bonus] [Redeem] + Info & Rules + Back/Close."""
     footer_btn = (
-        InlineKeyboardButton(text="✖️ Close", callback_data="msg:close", style=STYLE_RED)
+        InlineKeyboardButton(text=tr(t, "btn_close", "✖️ Close"), callback_data="msg:close", style=STYLE_RED)
         if from_file
-        else InlineKeyboardButton(text="⬅️ Back to Account", callback_data="menu:account", style=STYLE_BLUE)
+        else InlineKeyboardButton(text=tr(t, "btn_back_to_account", "⬅️ Back to Account"), callback_data="menu:account", style=STYLE_BLUE)
     )
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text="🎁 Invite", callback_data="menu:referral", style=STYLE_GREEN),
-                InlineKeyboardButton(text="📅 Bonus", callback_data="menu:claim", style=STYLE_GREEN),
-                InlineKeyboardButton(text="🎟 Redeem", callback_data="menu:redeem", style=STYLE_BLUE),
+                InlineKeyboardButton(text=tr(t, "btn_invite", "🎁 Invite"), callback_data="menu:referral", style=STYLE_GREEN),
+                InlineKeyboardButton(text=tr(t, "btn_bonus", "📅 Bonus"), callback_data="menu:claim", style=STYLE_GREEN),
+                InlineKeyboardButton(text=tr(t, "btn_redeem", "🎟 Redeem"), callback_data="menu:redeem", style=STYLE_BLUE),
             ],
             [
-                InlineKeyboardButton(text="ℹ️ Info & Rules", callback_data="menu:free_credits_info", style=STYLE_BLUE),
+                InlineKeyboardButton(text=tr(t, "btn_info_rules", "ℹ️ Info & Rules"), callback_data="menu:free_credits_info", style=STYLE_BLUE),
             ],
             [footer_btn],
         ]
@@ -250,12 +254,11 @@ def free_credits_keyboard(*, from_file: bool = False) -> InlineKeyboardMarkup:
 
 def help_about_keyboard(t: Translator) -> InlineKeyboardMarkup:
     """Help screen footer linking to ℹ️ Info and ➕ More."""
-    del t
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text="ℹ️ Info", callback_data="menu:info", style=STYLE_GREEN),
-                InlineKeyboardButton(text="⬅️ Back", callback_data="menu:more", style=STYLE_BLUE),
+                InlineKeyboardButton(text=tr(t, "btn_info", "ℹ️ Info"), callback_data="menu:info", style=STYLE_GREEN),
+                InlineKeyboardButton(text=tr(t, "btn_back", "⬅️ Back"), callback_data="menu:more", style=STYLE_BLUE),
             ]
         ]
     )
@@ -279,14 +282,14 @@ def developer_profile_keyboard(
     c_support = normalize_tg_link(creator_support_group)
     row1: list[InlineKeyboardButton] = []
     if c_movie:
-        row1.append(InlineKeyboardButton(text="🎬 Movie Group", url=c_movie, style=STYLE_GREEN))
+        row1.append(InlineKeyboardButton(text=tr(t, "btn_movie_group", "🎬 Movie Group"), url=c_movie, style=STYLE_GREEN))
     if c_update:
-        row1.append(InlineKeyboardButton(text="📢 Update Channel", url=c_update, style=STYLE_BLUE))
+        row1.append(InlineKeyboardButton(text=tr(t, "btn_update_channel", "📢 Update Channel"), url=c_update, style=STYLE_BLUE))
     if row1:
         rows.append(row1)
     if c_support:
-        rows.append([InlineKeyboardButton(text="💬 Support Group", url=c_support, style=STYLE_BLUE)])
-    rows.append([InlineKeyboardButton(text="⬅️ Back to Info", callback_data=back_callback, style=STYLE_BLUE)])
+        rows.append([InlineKeyboardButton(text=tr(t, "btn_support_group", "💬 Support Group"), url=c_support, style=STYLE_BLUE)])
+    rows.append([InlineKeyboardButton(text=tr(t, "btn_back_to_info", "⬅️ Back to Info"), callback_data=back_callback, style=STYLE_BLUE)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -334,7 +337,7 @@ def search_results_keyboard(
     qual_row: list[InlineKeyboardButton] = []
     for q in ("all", "480p", "720p", "1080p", "2160p"):
         mark = "• " if quality_filter == q else ""
-        label = "All" if q == "all" else q
+        label = tr(t, "btn_all_quality", "All") if q == "all" else q
         qual_row.append(
             InlineKeyboardButton(
                 text=f"{mark}{label}",
@@ -348,7 +351,7 @@ def search_results_keyboard(
     if page_result.has_prev:
         nav_row.append(
             InlineKeyboardButton(
-                text=t("btn_prev"),
+                text=tr(t, "btn_prev", "◀ Prev"),
                 callback_data=build_callback_data("sq", query_token, quality_filter, page_result.page - 1),
                 style=STYLE_BLUE,
             )
@@ -359,16 +362,16 @@ def search_results_keyboard(
     if page_result.has_next:
         nav_row.append(
             InlineKeyboardButton(
-                text=t("btn_next"),
+                text=tr(t, "btn_next", "Next ▶"),
                 callback_data=build_callback_data("sq", query_token, quality_filter, page_result.page + 1),
                 style=STYLE_BLUE,
             )
         )
     rows.append(nav_row)
     if is_group:
-        rows.append([InlineKeyboardButton(text="✖️ Close", callback_data="msg:close", style=STYLE_RED)])
+        rows.append([InlineKeyboardButton(text=tr(t, "btn_close", "✖️ Close"), callback_data="msg:close", style=STYLE_RED)])
     else:
-        rows.append([InlineKeyboardButton(text="⬅️ Back to Menu", callback_data="menu:home", style=STYLE_BLUE)])
+        rows.append([InlineKeyboardButton(text=tr(t, "btn_back_to_menu", "⬅️ Back to Menu"), callback_data="menu:home", style=STYLE_BLUE)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -421,7 +424,7 @@ def discovery_pagination_keyboard(
     if page > 1:
         nav.append(
             InlineKeyboardButton(
-                text=t("btn_prev"),
+                text=tr(t, "btn_prev", "◀ Prev"),
                 callback_data=build_callback_data("disc", category, page - 1),
                 style=STYLE_BLUE,
             )
@@ -430,7 +433,7 @@ def discovery_pagination_keyboard(
     if page < total_pages:
         nav.append(
             InlineKeyboardButton(
-                text=t("btn_next"),
+                text=tr(t, "btn_next", "Next ▶"),
                 callback_data=build_callback_data("disc", category, page + 1),
                 style=STYLE_BLUE,
             )
@@ -438,20 +441,25 @@ def discovery_pagination_keyboard(
     rows.append(nav)
     rows.append(
         [
-            InlineKeyboardButton(text="⬅️ Back", callback_data="menu:more", style=STYLE_BLUE),
-            InlineKeyboardButton(text="🏠 Home", callback_data="menu:home", style=STYLE_BLUE),
+            InlineKeyboardButton(text=tr(t, "btn_back", "⬅️ Back"), callback_data="menu:more", style=STYLE_BLUE),
+            InlineKeyboardButton(text=tr(t, "btn_home_short", "🏠 Home"), callback_data="menu:home", style=STYLE_BLUE),
         ]
     )
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def force_sub_keyboard(missing_channels: Sequence[dict[str, Any]], verify_label: str) -> InlineKeyboardMarkup:
+def force_sub_keyboard(
+    missing_channels: Sequence[dict[str, Any]],
+    verify_label: str,
+    *,
+    t: Translator | None = None,
+) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
     for idx, ch in enumerate(missing_channels, start=1):
         title = str(ch.get("title") or f"Channel {idx}")[:30]
         link = ch.get("resolved_link") or normalize_tg_link(ch.get("invite_link", ""))
         if link:
-            rows.append([InlineKeyboardButton(text=f"Join {title}", url=link, style=STYLE_BLUE)])
+            rows.append([InlineKeyboardButton(text=tr(t, "btn_join_channel", "Join {title}", title=title), url=link, style=STYLE_BLUE)])
     rows.append([InlineKeyboardButton(text=verify_label, callback_data="fsub:verify", style=STYLE_GREEN)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -474,7 +482,7 @@ def language_keyboard(current_lang: str, t: Translator) -> InlineKeyboardMarkup:
             pair = []
     if pair:
         rows.append(pair)
-    rows.append([InlineKeyboardButton(text="⬅️ Back to Menu", callback_data="menu:home", style=STYLE_BLUE)])
+    rows.append([InlineKeyboardButton(text=tr(t, "btn_back_to_menu", "⬅️ Back to Menu"), callback_data="menu:home", style=STYLE_BLUE)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -484,6 +492,7 @@ def movie_poster_keyboard(
     tmdb_id: int = 0,
     movie_token: str = "",
     back_callback: str = "disc:available:1",
+    t: Translator | None = None,
 ) -> InlineKeyboardMarkup:
     """Poster action keyboard showing prominent 📥 Get File when indexed files exist."""
     rows: list[list[InlineKeyboardButton]] = []
@@ -493,18 +502,18 @@ def movie_poster_keyboard(
             if tmdb_id
             else build_callback_data("getfile", "k", movie_token)
         )
-        rows.append([InlineKeyboardButton(text="📥 Get File", callback_data=target_cb, style=STYLE_GREEN)])
+        rows.append([InlineKeyboardButton(text=tr(t, "btn_get_file", "📥 Get File"), callback_data=target_cb, style=STYLE_GREEN)])
     else:
         req_cb = (
             build_callback_data("reqmv", int(tmdb_id))
             if tmdb_id
             else build_callback_data("reqmv", "k", movie_token)
         )
-        rows.append([InlineKeyboardButton(text="📩 Request Movie", callback_data=req_cb, style=STYLE_BLUE)])
+        rows.append([InlineKeyboardButton(text=tr(t, "btn_request_movie", "📩 Request Movie"), callback_data=req_cb, style=STYLE_BLUE)])
     rows.append(
         [
-            InlineKeyboardButton(text="⬅️ Back", callback_data=back_callback, style=STYLE_BLUE),
-            InlineKeyboardButton(text="✖️ Close", callback_data="msg:close", style=STYLE_RED),
+            InlineKeyboardButton(text=tr(t, "btn_back", "⬅️ Back"), callback_data=back_callback, style=STYLE_BLUE),
+            InlineKeyboardButton(text=tr(t, "btn_close", "✖️ Close"), callback_data="msg:close", style=STYLE_RED),
         ]
     )
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -535,7 +544,7 @@ def file_selector_keyboard(
         if page_result.has_prev:
             nav.append(
                 InlineKeyboardButton(
-                    text=t("btn_prev"),
+                    text=tr(t, "btn_prev", "◀ Prev"),
                     callback_data=build_callback_data("getpg", selector_token, page_result.page - 1),
                     style=STYLE_BLUE,
                 )
@@ -546,7 +555,7 @@ def file_selector_keyboard(
         if page_result.has_next:
             nav.append(
                 InlineKeyboardButton(
-                    text=t("btn_next"),
+                    text=tr(t, "btn_next", "Next ▶"),
                     callback_data=build_callback_data("getpg", selector_token, page_result.page + 1),
                     style=STYLE_BLUE,
                 )
@@ -555,15 +564,14 @@ def file_selector_keyboard(
 
     rows.append(
         [
-            InlineKeyboardButton(text="⬅️ Back", callback_data=back_callback, style=STYLE_BLUE),
-            InlineKeyboardButton(text="✖️ Close", callback_data="msg:close", style=STYLE_RED),
+            InlineKeyboardButton(text=tr(t, "btn_back", "⬅️ Back"), callback_data=back_callback, style=STYLE_BLUE),
+            InlineKeyboardButton(text=tr(t, "btn_close", "✖️ Close"), callback_data="msg:close", style=STYLE_RED),
         ]
     )
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def plans_keyboard(plans: Sequence[dict[str, Any]], t: Translator) -> InlineKeyboardMarkup:
-    del t
     rows: list[list[InlineKeyboardButton]] = []
     for plan in plans:
         pid = str(plan["plan_id"])
@@ -576,13 +584,13 @@ def plans_keyboard(plans: Sequence[dict[str, Any]], t: Translator) -> InlineKeyb
                 )
             ]
         )
-    rows.append([InlineKeyboardButton(text="⚡ Search Top-Up", callback_data="menu:topup", style=STYLE_BLUE)])
-    rows.append([InlineKeyboardButton(text="🎁 Free Credits", callback_data="menu:free_credits", style=STYLE_GREEN)])
-    rows.append([InlineKeyboardButton(text="⬅️ Back to Menu", callback_data="menu:home", style=STYLE_BLUE)])
+    rows.append([InlineKeyboardButton(text=tr(t, "btn_topup", "⚡ Search Top-Up"), callback_data="menu:topup", style=STYLE_BLUE)])
+    rows.append([InlineKeyboardButton(text=tr(t, "btn_free_credits", "🎁 Free Credits"), callback_data="menu:free_credits", style=STYLE_GREEN)])
+    rows.append([InlineKeyboardButton(text=tr(t, "btn_back_to_menu", "⬅️ Back to Menu"), callback_data="menu:home", style=STYLE_BLUE)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def topup_keyboard(packs: Sequence[dict[str, Any]]) -> InlineKeyboardMarkup:
+def topup_keyboard(packs: Sequence[dict[str, Any]], *, t: Translator | None = None) -> InlineKeyboardMarkup:
     """Inline keyboard listing Search Top-Up Wallet packs with a Back button."""
     rows: list[list[InlineKeyboardButton]] = []
     for pack in packs:
@@ -596,43 +604,43 @@ def topup_keyboard(packs: Sequence[dict[str, Any]]) -> InlineKeyboardMarkup:
                 )
             ]
         )
-    rows.append([InlineKeyboardButton(text="⬅️ Back", callback_data="menu:premium", style=STYLE_BLUE)])
+    rows.append([InlineKeyboardButton(text=tr(t, "btn_back", "⬅️ Back"), callback_data="menu:premium", style=STYLE_BLUE)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def payment_qr_keyboard(plan_id: str) -> InlineKeyboardMarkup:
+def payment_qr_keyboard(plan_id: str, *, t: Translator | None = None) -> InlineKeyboardMarkup:
     """Action keyboard under the INR payment QR code card."""
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
                 InlineKeyboardButton(
-                    text="✅ I've Paid — Submit Proof",
+                    text=tr(t, "btn_ive_paid", "✅ I've Paid — Submit Proof"),
                     callback_data=build_callback_data("payproof", plan_id),
                     style=STYLE_GREEN,
                 )
             ],
             [
-                InlineKeyboardButton(text="⬅️ Back to Plans", callback_data="menu:premium", style=STYLE_BLUE),
-                InlineKeyboardButton(text="✖️ Close", callback_data="msg:close", style=STYLE_RED),
+                InlineKeyboardButton(text=tr(t, "btn_back_to_plans", "⬅️ Back to Plans"), callback_data="menu:premium", style=STYLE_BLUE),
+                InlineKeyboardButton(text=tr(t, "btn_close", "✖️ Close"), callback_data="msg:close", style=STYLE_RED),
             ],
         ]
     )
 
 
-def topup_qr_keyboard(pack_id: str) -> InlineKeyboardMarkup:
+def topup_qr_keyboard(pack_id: str, *, t: Translator | None = None) -> InlineKeyboardMarkup:
     """Action keyboard under the Search Top-Up QR code card."""
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
                 InlineKeyboardButton(
-                    text="✅ I've Paid — Submit Proof",
+                    text=tr(t, "btn_ive_paid", "✅ I've Paid — Submit Proof"),
                     callback_data=build_callback_data("topupproof", pack_id),
                     style=STYLE_GREEN,
                 )
             ],
             [
-                InlineKeyboardButton(text="⬅️ Back", callback_data="menu:topup", style=STYLE_BLUE),
-                InlineKeyboardButton(text="✖️ Close", callback_data="msg:close", style=STYLE_RED),
+                InlineKeyboardButton(text=tr(t, "btn_back", "⬅️ Back"), callback_data="menu:topup", style=STYLE_BLUE),
+                InlineKeyboardButton(text=tr(t, "btn_close", "✖️ Close"), callback_data="msg:close", style=STYLE_RED),
             ],
         ]
     )
@@ -641,16 +649,15 @@ def topup_qr_keyboard(pack_id: str) -> InlineKeyboardMarkup:
 def history_keyboard(t: Translator, *, has_items: bool) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
     if has_items:
-        rows.append([InlineKeyboardButton(text=t("btn_clear_history"), callback_data="hist:clear", style=STYLE_RED)])
-    rows.append([InlineKeyboardButton(text="⬅️ Back", callback_data="menu:more", style=STYLE_BLUE)])
+        rows.append([InlineKeyboardButton(text=tr(t, "btn_clear_history", "🗑 Clear History"), callback_data="hist:clear", style=STYLE_RED)])
+    rows.append([InlineKeyboardButton(text=tr(t, "btn_back", "⬅️ Back"), callback_data="menu:more", style=STYLE_BLUE)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def back_home_keyboard(t: Translator) -> InlineKeyboardMarkup:
     """Single colorful Main Menu button so users never get stuck on sub-pages."""
-    del t
     return InlineKeyboardMarkup(
-        inline_keyboard=[[InlineKeyboardButton(text="⬅️ Back to Menu", callback_data="menu:home", style=STYLE_BLUE)]]
+        inline_keyboard=[[InlineKeyboardButton(text=tr(t, "btn_back_to_menu", "⬅️ Back to Menu"), callback_data="menu:home", style=STYLE_BLUE)]]
     )
 
 
@@ -659,12 +666,13 @@ def request_admin_keyboard(
     *,
     suggestion: str | None = None,
     is_group: bool = False,
+    t: Translator | None = None,
 ) -> InlineKeyboardMarkup:
     """Keyboard shown when a movie search returns 0 DB hits (callback_data strictly <= 64 bytes)."""
     rows: list[list[InlineKeyboardButton]] = [
         [
             InlineKeyboardButton(
-                text="📩 Request Admin",
+                text=tr(t, "btn_request_admin", "📩 Request Admin"),
                 callback_data=build_callback_data("reqadm", query_token),
                 style=STYLE_GREEN,
             )
@@ -681,9 +689,9 @@ def request_admin_keyboard(
             ]
         )
     if is_group:
-        rows.append([InlineKeyboardButton(text="✖️ Close", callback_data="msg:close", style=STYLE_RED)])
+        rows.append([InlineKeyboardButton(text=tr(t, "btn_close", "✖️ Close"), callback_data="msg:close", style=STYLE_RED)])
     else:
-        rows.append([InlineKeyboardButton(text="⬅️ Back to Menu", callback_data="menu:home", style=STYLE_BLUE)])
+        rows.append([InlineKeyboardButton(text=tr(t, "btn_back_to_menu", "⬅️ Back to Menu"), callback_data="menu:home", style=STYLE_BLUE)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 # ---------------------------------------------------------------------------

@@ -18,6 +18,7 @@ from aiogram.types import LinkPreviewOptions
 from config import Settings
 from database.repositories import DatabaseRepositories
 from keyboards.admin_kb import movie_request_admin_keyboard
+from localization.manager import tr
 from utils.log_channel import LogChannelService
 from utils.security import escape_html
 
@@ -30,12 +31,15 @@ def normalize_request_query(raw_query: str) -> str:
     return " ".join(cleaned.split())[:100]
 
 
-def format_movie_not_found_text(query: str) -> str:
+def format_movie_not_found_text(query: str, *, t: Any | None = None) -> str:
     safe_q = escape_html(query)
-    return (
-        f"Sorry, I couldn't find <b>{safe_q}</b> right now. "
+    return tr(
+        t,
+        "movie_not_found_text",
+        "Sorry, I couldn't find <b>{query}</b> right now. "
         "It probably hasn't been uploaded yet. "
-        "Please submit a request below and our admin will check it."
+        "Please submit a request below and our admin will check it.",
+        query=safe_q,
     )
 
 
@@ -83,17 +87,17 @@ async def submit_movie_request(
     tmdb_id: int | None = None,
     dedup_hours: int = 24,
 ) -> dict[str, Any]:
-    """Persist a user movie request, deduplicate repeats, and notify LOG_CHANNEL_ID safely.
+    """Persist a user movie request, deduplicate repeats, and notify log channel/admins safely.
 
-    Never leaks channel/configuration errors to regular users.
+    Never leaks channel/configuration/DM errors to regular users.
     Returns dict: {"status": "submitted" | "duplicate", "request": doc, "notified": bool}.
     """
     clean_query = (query or "").strip()[:120] or "Unknown Movie"
     norm_query = normalize_request_query(clean_query) or "unknown"
 
     existing = await repos.find_recent_movie_request(
-        int(user_id),
-        norm_query,
+        user_id=int(user_id),
+        normalized_query=norm_query,
         within_hours=dedup_hours,
     )
     if existing:
@@ -113,12 +117,15 @@ async def submit_movie_request(
     )
     request_id = str(doc.get("request_id") or "")
 
-    await repos.log_activity(
-        "movie_request",
-        f"User {user_id} requested '{clean_query}' (request_id={request_id}).",
-        actor_id=int(user_id),
-        metadata={"request_id": request_id, "query": clean_query, "tmdb_id": tmdb_id or 0},
-    )
+    try:
+        await repos.log_activity(
+            "movie_request",
+            f"User {user_id} requested '{clean_query}' (request_id={request_id}).",
+            actor_id=int(user_id),
+            metadata={"request_id": request_id, "query": clean_query, "tmdb_id": tmdb_id or 0},
+        )
+    except Exception as exc:
+        logger.warning("Failed to log activity for movie request %s (%s).", request_id, type(exc).__name__)
 
     alert_text = format_movie_request_alert(
         request_id=request_id,
@@ -132,7 +139,12 @@ async def submit_movie_request(
 
     notified = False
     log_target = int(getattr(settings, "log_channel_id", 0) or 0)
-    if log_channel is not None and not log_target and getattr(log_channel, "channel_id", 0):
+    if (
+        log_channel is not None
+        and not log_target
+        and getattr(log_channel, "enabled", False)
+        and getattr(log_channel, "channel_id", 0)
+    ):
         log_target = int(log_channel.channel_id)
 
     if log_target != 0:
@@ -153,21 +165,35 @@ async def submit_movie_request(
                 exc,
             )
 
-    if not notified and int(getattr(settings, "owner_id", 0) or 0) > 0:
-        try:
-            await bot.send_message(
-                chat_id=int(settings.owner_id),
-                text=alert_text,
-                reply_markup=kb,
-                link_preview_options=_NO_PREVIEW,
-            )
-            notified = True
-        except Exception as exc:
-            logger.warning(
-                "Owner DM fallback failed for movie request %s (%s).",
-                request_id,
-                type(exc).__name__,
-            )
+    if not notified:
+        fallback_targets: list[int] = []
+        owner_id = int(getattr(settings, "owner_id", 0) or 0)
+        if owner_id > 0:
+            fallback_targets.append(owner_id)
+        for aid in (getattr(settings, "all_admin_ids", ()) or ()):
+            try:
+                int_aid = int(aid)
+            except (TypeError, ValueError):
+                continue
+            if int_aid > 0 and int_aid not in fallback_targets:
+                fallback_targets.append(int_aid)
+
+        for target_id in fallback_targets:
+            try:
+                await bot.send_message(
+                    chat_id=target_id,
+                    text=alert_text,
+                    reply_markup=kb,
+                    link_preview_options=_NO_PREVIEW,
+                )
+                notified = True
+            except Exception as exc:
+                logger.warning(
+                    "Admin/Owner DM fallback failed for movie request %s target=%s (%s).",
+                    request_id,
+                    target_id,
+                    type(exc).__name__,
+                )
 
     return {
         "status": "submitted",

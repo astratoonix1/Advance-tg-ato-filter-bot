@@ -100,12 +100,21 @@ class TestFeaturesV3(unittest.TestCase):
         self.assertIn("send_file_to_pm(", start_py)
 
     def test_poster_get_file_and_request_fallback_wiring(self) -> None:
-        user_kb = (ROOT / "keyboards" / "user_kb.py").read_text(encoding="utf-8")
-        poster_block = user_kb.split("def movie_poster_keyboard", 1)[1].split("\ndef ", 1)[0]
-        self.assertIn('text="📥 Get File"', poster_block)
-        self.assertIn('text="📩 Request Movie"', poster_block)
-        self.assertIn('callback_data="msg:close"', poster_block)
+        from keyboards.user_kb import movie_poster_keyboard
+        from localization.manager import LocalizationManager
 
+        i18n = LocalizationManager("en")
+        en_t = lambda key, **kw: i18n.translate("en", key, **kw)
+        kb_avail = movie_poster_keyboard(file_count=2, tmdb_id=101, t=en_t)
+        avail_btns = [b for row in kb_avail.inline_keyboard for b in row]
+        self.assertTrue(any(b.text == "📥 Get File" for b in avail_btns))
+        self.assertTrue(any(b.callback_data == "msg:close" for b in avail_btns))
+
+        kb_req = movie_poster_keyboard(file_count=0, tmdb_id=101, t=en_t)
+        req_btns = [b for row in kb_req.inline_keyboard for b in row]
+        self.assertTrue(any(b.text == "📩 Request Movie" for b in req_btns))
+
+        user_kb = (ROOT / "keyboards" / "user_kb.py").read_text(encoding="utf-8")
         disc_kb_block = user_kb.split("def discovery_pagination_keyboard", 1)[1].split("\ndef ", 1)[0]
         self.assertIn('build_callback_data("dbmv", movie_id)', disc_kb_block)
 

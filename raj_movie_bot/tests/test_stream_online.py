@@ -601,10 +601,19 @@ class TestStreamOnlineIntegration(unittest.TestCase):
             self.assertIn(f"📺 Stream Online: <b>Up to {limit}/day</b> (uses your daily quota)", line)
 
         # Disclaimer exists on Premium Plans screen & states Free users don't get streaming
-        payments_py = (ROOT / "handlers" / "user" / "payments.py").read_text(encoding="utf-8")
-        self.assertIn("not available for Free users", payments_py)
-        self.assertIn("1 stream = 1 quota", payments_py)
-        self.assertIn("Stream Online: Up to {limit}/day", payments_py)
+        from localization.strings import TRANSLATIONS
+        from handlers.user.payments import _build_payment_caption
+
+        en_plans_hdr = TRANSLATIONS["en"]["plans_header_text"]
+        self.assertIn("not available for Free users", en_plans_hdr)
+        self.assertIn("1 stream = 1 quota", en_plans_hdr)
+        sample_cap = _build_payment_caption(
+            DEFAULT_PLANS[0],
+            upi_id="test@upi",
+            payment_note="",
+            instructions="Pay now",
+        )
+        self.assertIn(f"Stream Online: Up to {DEFAULT_PLANS[0]['daily_search_limit']}/day", sample_cap)
 
         # 2) Full atomic quota metering test
         async def run() -> None:
