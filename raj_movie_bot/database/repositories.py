@@ -58,6 +58,7 @@ class DatabaseRepositories:
                     "daily_searches": 0,
                     "daily_search_date": today_key(now),
                     "total_searches": 0,
+                    "extra_searches": 0,
                     "joined_at": now,
                 },
             },
@@ -85,6 +86,7 @@ class DatabaseRepositories:
                     "daily_searches": 0,
                     "daily_search_date": today_key(now),
                     "total_searches": 0,
+                    "extra_searches": 0,
                     "joined_at": now,
                 },
             },
@@ -126,6 +128,7 @@ class DatabaseRepositories:
                     "daily_searches": 0,
                     "daily_search_date": today_key(now),
                     "total_searches": 0,
+                    "extra_searches": 0,
                     "joined_at": now,
                 },
             },
@@ -243,6 +246,62 @@ class DatabaseRepositories:
             {"$set": {"daily_searches": new_count}},
         )
         return new_count
+
+    async def get_extra_searches(self, user_id: int) -> int:
+        """Read persistent non-expiring Search Top-Up balance from users.extra_searches."""
+        doc = await self.db[Collections.USERS].find_one(
+            {"user_id": int(user_id)},
+            {"extra_searches": 1},
+        )
+        if not doc:
+            return 0
+        try:
+            return max(0, int(doc.get("extra_searches", 0) or 0))
+        except (TypeError, ValueError):
+            return 0
+
+    async def add_extra_searches(self, user_id: int, amount: int) -> int:
+        """Atomically credit purchased top-up searches (never reset at midnight IST)."""
+        safe_amount = max(0, int(amount))
+        if safe_amount <= 0:
+            return await self.get_extra_searches(user_id)
+        now = utc_now()
+        updated = await self.db[Collections.USERS].find_one_and_update(
+            {"user_id": int(user_id)},
+            {
+                "$inc": {"extra_searches": safe_amount},
+                "$set": {"last_active_at": now},
+                "$setOnInsert": {
+                    "user_id": int(user_id),
+                    "first_name": "User",
+                    "last_name": "",
+                    "username": "",
+                    "language": "en",
+                    "is_banned": False,
+                    "ban_reason": "",
+                    "daily_searches": 0,
+                    "daily_search_date": today_key(now),
+                    "total_searches": 0,
+                    "joined_at": now,
+                },
+            },
+            upsert=True,
+            return_document=ReturnDocument.AFTER,
+        )
+        return max(0, int((updated or {}).get("extra_searches", safe_amount) or 0))
+
+    async def try_consume_extra_search(self, user_id: int) -> tuple[bool, int]:
+        """Atomically decrement extra_searches by 1 if balance >= 1."""
+        now = utc_now()
+        updated = await self.db[Collections.USERS].find_one_and_update(
+            {"user_id": int(user_id), "extra_searches": {"$gte": 1}},
+            {"$inc": {"extra_searches": -1, "total_searches": 1}, "$set": {"last_active_at": now}},
+            return_document=ReturnDocument.AFTER,
+        )
+        if updated is None:
+            current = await self.get_extra_searches(user_id)
+            return False, current
+        return True, max(0, int(updated.get("extra_searches", 0) or 0))
 
     async def increment_user_search(self, user_id: int) -> int:
         """Atomically increment daily & total searches, resetting on a new IST day."""
@@ -680,12 +739,16 @@ class DatabaseRepositories:
         currency: str,
         reference_id: str,
         proof_file_id: str = "",
+        payment_type: str = "premium",
+        topup_searches: int = 0,
     ) -> dict[str, Any]:
         payment_id = f"PAY-{uuid.uuid4().hex[:10].upper()}"
         doc = {
             "payment_id": payment_id,
             "user_id": user_id,
             "plan_id": plan_id,
+            "payment_type": str(payment_type or "premium"),
+            "topup_searches": max(0, int(topup_searches or 0)),
             "duration_days": duration_days,
             "amount": amount,
             "currency": currency,

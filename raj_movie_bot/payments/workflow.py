@@ -15,7 +15,7 @@ from __future__ import annotations
 from enum import Enum
 from typing import TYPE_CHECKING, Any
 
-from payments.plans import resolve_plan_daily_limit
+from payments.plans import get_topup_pack, resolve_plan_daily_limit
 from utils.security import is_valid_payment_reference
 
 if TYPE_CHECKING:
@@ -59,10 +59,45 @@ class PaymentWorkflow:
         plan_id: str,
         reference_id: str,
         proof_file_id: str = "",
+        payment_type: str = "premium",
     ) -> dict[str, Any]:
         clean_ref = reference_id.strip()
         if not is_valid_payment_reference(clean_ref):
             raise ValueError("Reference ID must be 4-64 valid characters (letters, digits, -._:/@).")
+
+        is_topup = payment_type == "topup" or get_topup_pack(plan_id) is not None
+        if is_topup:
+            pack = get_topup_pack(plan_id)
+            if not pack:
+                raise ValueError("Selected search top-up pack is not available.")
+            amount = int(pack.get("price", 0))
+            total_searches = int(pack.get("total_searches", 0))
+            if amount <= 0 or total_searches <= 0:
+                raise ValueError("Selected search top-up pack has invalid pricing configuration.")
+            payment = await self._repos.create_payment_request(
+                user_id=user_id,
+                plan_id=str(pack["pack_id"]),
+                duration_days=0,
+                amount=amount,
+                currency=str(pack.get("currency", "INR")),
+                reference_id=clean_ref,
+                proof_file_id=proof_file_id,
+                payment_type="topup",
+                topup_searches=total_searches,
+            )
+            await self._repos.log_activity(
+                "payment_submitted",
+                f"Top-up payment {payment['payment_id']} submitted for {pack['pack_id']} by user {user_id}.",
+                actor_id=user_id,
+                metadata={
+                    "payment_id": payment["payment_id"],
+                    "amount": payment["amount"],
+                    "payment_type": "topup",
+                    "topup_searches": total_searches,
+                },
+            )
+            return payment
+
         plan = await self._repos.get_plan(plan_id)
         if not plan or not plan.get("active"):
             raise ValueError("Selected subscription plan is not available.")
@@ -79,6 +114,8 @@ class PaymentWorkflow:
             currency=str(plan.get("currency", "INR")),
             reference_id=clean_ref,
             proof_file_id=proof_file_id,
+            payment_type="premium",
+            topup_searches=0,
         )
         await self._repos.log_activity(
             "payment_submitted",
@@ -113,6 +150,28 @@ class PaymentWorkflow:
         )
         if not updated:
             raise ValueError("Payment was already processed concurrently.")
+
+        pack = get_topup_pack(str(updated["plan_id"]))
+        if str(updated.get("payment_type") or "") == "topup" or pack is not None:
+            total_searches = int(pack["total_searches"]) if pack else int(updated.get("topup_searches", 0))
+            if total_searches <= 0:
+                raise ValueError("Invalid top-up search amount.")
+            new_balance = await self._repos.add_extra_searches(int(updated["user_id"]), total_searches)
+            await self._repos.log_activity(
+                "topup_approved",
+                f"Admin {admin_id} approved top-up {payment_id} (+{total_searches} searches) for user {updated['user_id']}.",
+                actor_id=admin_id,
+                metadata={
+                    "payment_id": payment_id,
+                    "added_searches": total_searches,
+                    "extra_searches": new_balance,
+                },
+            )
+            return updated, {
+                "payment_type": "topup",
+                "added_searches": total_searches,
+                "extra_searches": new_balance,
+            }
 
         plan = await self._repos.get_plan(str(updated["plan_id"]))
         daily_limit = resolve_plan_daily_limit(plan, plan_id=str(updated["plan_id"]))

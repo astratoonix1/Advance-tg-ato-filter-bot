@@ -71,6 +71,7 @@ def _fail_closed_info(limit: int = 3) -> dict[str, Any]:
         "plan_id": "free",
         "reset_note": QUOTA_RESET_NOTE,
         "history_limit": 0,
+        "extra_searches": 0,
         "error": True,
     }
 
@@ -121,6 +122,7 @@ class PremiumService:
         free_limit, default_premium_limit = await self._get_limits()
         day = today_key()
         used = await self._repos.get_daily_usage(int(user_id), day)
+        extra_searches = await self._repos.get_extra_searches(int(user_id))
 
         if self._is_privileged(user_id, is_admin=is_admin):
             return {
@@ -131,6 +133,7 @@ class PremiumService:
                 "daily_limit": 999999,
                 "used_today": used,
                 "remaining": 999999,
+                "extra_searches": extra_searches,
                 "expires_at": None,
                 "plan_id": "admin",
                 "reset_note": QUOTA_RESET_NOTE,
@@ -148,6 +151,7 @@ class PremiumService:
                 "daily_limit": limit,
                 "used_today": used,
                 "remaining": max(0, limit - used),
+                "extra_searches": extra_searches,
                 "expires_at": prem.get("expires_at"),
                 "plan_id": prem.get("plan_id", "premium"),
                 "reset_note": QUOTA_RESET_NOTE,
@@ -162,6 +166,7 @@ class PremiumService:
             "daily_limit": free_limit,
             "used_today": used,
             "remaining": max(0, free_limit - used),
+            "extra_searches": extra_searches,
             "expires_at": None,
             "plan_id": "free",
             "reset_note": QUOTA_RESET_NOTE,
@@ -181,7 +186,7 @@ class PremiumService:
             info = await self.get_user_tier_info(user_id, is_admin=is_admin)
             is_priv = info["tier"] == "admin"
             is_bot_prem = info["tier"] == "premium"
-            allowed = True if info.get("is_exempt") else (info["remaining"] > 0)
+            allowed = True if info.get("is_exempt") else (info["remaining"] > 0 or info.get("extra_searches", 0) > 0)
             _log_quota_decision(
                 user_id=int(user_id),
                 is_owner_or_admin=is_priv,
@@ -244,6 +249,13 @@ class PremiumService:
                 updated = dict(info)
                 updated["used_today"] = int(new_count)
                 updated["remaining"] = max(0, int(info["daily_limit"]) - int(new_count))
+                updated["used_from_extra"] = False
+                if not allowed:
+                    extra_ok, new_extra = await self._repos.try_consume_extra_search(int(user_id))
+                    updated["extra_searches"] = int(new_extra)
+                    if extra_ok:
+                        allowed = True
+                        updated["used_from_extra"] = True
                 _log_quota_decision(
                     user_id=int(user_id),
                     is_owner_or_admin=False,
@@ -264,6 +276,13 @@ class PremiumService:
             updated = dict(info)
             updated["used_today"] = int(new_count)
             updated["remaining"] = max(0, int(info["daily_limit"]) - int(new_count))
+            updated["used_from_extra"] = False
+            if not allowed:
+                extra_ok, new_extra = await self._repos.try_consume_extra_search(int(user_id))
+                updated["extra_searches"] = int(new_extra)
+                if extra_ok:
+                    allowed = True
+                    updated["used_from_extra"] = True
             _log_quota_decision(
                 user_id=int(user_id),
                 is_owner_or_admin=False,

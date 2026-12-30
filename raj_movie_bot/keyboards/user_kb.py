@@ -14,7 +14,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from keyboards.styles import STYLE_BLUE, STYLE_GREEN, STYLE_RED
 from localization.manager import SUPPORTED_LANGUAGES
-from payments.plans import plan_button_label
+from payments.plans import plan_button_label, topup_button_label
 from utils.pagination import PageResult, build_callback_data
 from utils.security import normalize_tg_link
 
@@ -84,7 +84,10 @@ def more_menu_keyboard(t: Translator | None = None) -> InlineKeyboardMarkup:
 def quota_exceeded_keyboard(*, is_group: bool = False) -> InlineKeyboardMarkup:
     """Inline keyboard attached to free quota expired messages."""
     rows: list[list[InlineKeyboardButton]] = [
-        [InlineKeyboardButton(text="💎 View Premium Plans", callback_data="menu:premium", style=STYLE_GREEN)]
+        [
+            InlineKeyboardButton(text="💎 View Premium Plans", callback_data="menu:premium", style=STYLE_GREEN),
+            InlineKeyboardButton(text="⚡ Search Top-Up", callback_data="menu:topup", style=STYLE_BLUE),
+        ]
     ]
     if is_group:
         rows.append([InlineKeyboardButton(text="✖️ Close", callback_data="msg:close", style=STYLE_RED)])
@@ -526,7 +529,26 @@ def plans_keyboard(plans: Sequence[dict[str, Any]], t: Translator) -> InlineKeyb
                 )
             ]
         )
+    rows.append([InlineKeyboardButton(text="⚡ Search Top-Up", callback_data="menu:topup", style=STYLE_BLUE)])
     rows.append([InlineKeyboardButton(text="⬅️ Back to Menu", callback_data="menu:home", style=STYLE_BLUE)])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def topup_keyboard(packs: Sequence[dict[str, Any]]) -> InlineKeyboardMarkup:
+    """Inline keyboard listing Search Top-Up Wallet packs with a Back button."""
+    rows: list[list[InlineKeyboardButton]] = []
+    for pack in packs:
+        pack_id = str(pack["pack_id"])
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text=topup_button_label(pack),
+                    callback_data=build_callback_data("topup", pack_id),
+                    style=STYLE_GREEN,
+                )
+            ]
+        )
+    rows.append([InlineKeyboardButton(text="⬅️ Back", callback_data="menu:premium", style=STYLE_BLUE)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -543,6 +565,25 @@ def payment_qr_keyboard(plan_id: str) -> InlineKeyboardMarkup:
             ],
             [
                 InlineKeyboardButton(text="⬅️ Back to Plans", callback_data="menu:premium", style=STYLE_BLUE),
+                InlineKeyboardButton(text="✖️ Close", callback_data="msg:close", style=STYLE_RED),
+            ],
+        ]
+    )
+
+
+def topup_qr_keyboard(pack_id: str) -> InlineKeyboardMarkup:
+    """Action keyboard under the Search Top-Up QR code card."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="✅ I've Paid — Submit Proof",
+                    callback_data=build_callback_data("topupproof", pack_id),
+                    style=STYLE_GREEN,
+                )
+            ],
+            [
+                InlineKeyboardButton(text="⬅️ Back", callback_data="menu:topup", style=STYLE_BLUE),
                 InlineKeyboardButton(text="✖️ Close", callback_data="msg:close", style=STYLE_RED),
             ],
         ]

@@ -22,10 +22,13 @@ from aiogram.types import CallbackQuery, FSInputFile, LinkPreviewOptions, Messag
 from config import Settings
 from database.repositories import DatabaseRepositories
 from keyboards.admin_kb import admin_payment_review_keyboard
-from keyboards.user_kb import payment_qr_keyboard, plans_keyboard
+from keyboards.user_kb import payment_qr_keyboard, plans_keyboard, topup_keyboard, topup_qr_keyboard
 from payments.plans import (
+    TOPUP_PACKS,
     format_amount,
     format_plan_line,
+    format_topup_line,
+    get_topup_pack,
     plan_per_day_text,
     resolve_plan_benefits,
     resolve_plan_daily_limit,
@@ -94,6 +97,40 @@ def _build_payment_caption(
         "<b>Benefits Included:</b>",
         f"• {limit} Searches/Day",
         *[f"• {escape_html(benefit)}" for benefit in benefits],
+    ]
+    if upi_id:
+        lines.append(f"\n📲 <b>UPI ID (tap to copy):</b> <code>{escape_html(upi_id)}</code>")
+    if payment_note:
+        lines.append(f"📝 <i>{escape_html(payment_note)}</i>")
+
+    lines.append(f"\n{escape_html(instructions)}")
+    lines.append(
+        "\nAfter paying, tap <b>✅ I've Paid — Submit Proof</b> or reply directly with your "
+        "<b>UTR / Transaction Reference ID</b> (screenshot optional).\n"
+        "Send /cancel to abort."
+    )
+    return "\n".join(lines)
+
+
+def _build_topup_caption(
+    pack: dict,
+    *,
+    upi_id: str,
+    payment_note: str,
+    instructions: str,
+) -> str:
+    """Build clean HTML caption for the Search Top-Up INR QR code card."""
+    base = int(pack.get("base_searches", 0))
+    bonus = int(pack.get("bonus_searches", 0))
+    total = int(pack.get("total_searches", base + bonus))
+    amount_text = escape_html(format_amount(int(pack.get("price", 0)), str(pack.get("currency", "INR"))))
+    bonus_line = f" (+{bonus} Free bonus)" if bonus > 0 else ""
+
+    lines = [
+        f"⚡ <b>Search Top-Up — {escape_html(pack.get('label', ''))}</b>",
+        f"• Searches Credited: <b>{total} searches</b>{escape_html(bonus_line)}",
+        f"• Exact Amount: <b>{amount_text}</b>",
+        "• Validity: <b>Never expires</b> (used after your daily quota resets)",
     ]
     if upi_id:
         lines.append(f"\n📲 <b>UPI ID (tap to copy):</b> <code>{escape_html(upi_id)}</code>")
@@ -197,6 +234,110 @@ async def cb_premium_menu(
     await callback.answer()
 
 
+@router.callback_query(F.data == "menu:topup")
+async def cb_topup_menu(
+    callback: CallbackQuery,
+    settings: Settings,
+    repos: DatabaseRepositories,
+    t: Translator,
+) -> None:
+    balance = await repos.get_extra_searches(callback.from_user.id)
+    pay_cfg = await repos.get_setting("payment_config", {}) or {}
+    upi_display = str(settings.upi_id or pay_cfg.get("upi_id") or "").strip()
+
+    lines = [
+        "<b>⚡ Search Top-Up Wallet</b>\n",
+        f"• Extra Top-Up Balance: <b>{balance}</b> searches\n",
+        "Extra searches never reset at midnight IST and are automatically used only after your daily quota ends.\n",
+    ]
+    for pack in TOPUP_PACKS:
+        lines.append(format_topup_line(pack))
+    lines.append("")
+    lines.append(f"<i>{escape_html(t('payment_pending_note'))}</i>")
+    if upi_display:
+        lines.append(f"\n📲 UPI ID: <code>{escape_html(upi_display)}</code>")
+    await render_screen(
+        callback,
+        text="\n".join(lines),
+        reply_markup=topup_keyboard(TOPUP_PACKS),
+        photo=None,
+        preserve_media=True,
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("topup:"))
+async def cb_select_topup(
+    callback: CallbackQuery,
+    state: FSMContext,
+    settings: Settings,
+    repos: DatabaseRepositories,
+) -> None:
+    parts = parse_callback_data(callback.data, "topup")
+    if not parts:
+        await callback.answer()
+        return
+    pack = get_topup_pack(parts[0])
+    if not pack:
+        await callback.answer("Top-up pack is unavailable.", show_alert=True)
+        return
+
+    pay_cfg = await repos.get_setting("payment_config", {}) or {}
+    upi_id = str(settings.upi_id or pay_cfg.get("upi_id") or "").strip()
+    payment_note = str(settings.payment_note or "").strip()
+    instructions = str(
+        pay_cfg.get("instructions")
+        or settings.payment_instructions
+        or "Scan the QR code and pay the exact amount, then submit your UTR/screenshot for manual verification."
+    ).strip()
+
+    await state.set_state(PaymentForm.waiting_reference)
+    await state.update_data(plan_id=pack["pack_id"], payment_type="topup")
+
+    caption = _build_topup_caption(
+        pack,
+        upi_id=upi_id,
+        payment_note=payment_note,
+        instructions=instructions,
+    )
+    kb = topup_qr_keyboard(str(pack["pack_id"]))
+    await _send_payment_qr_card(
+        callback,
+        caption=caption,
+        reply_markup=kb,
+        payment_qr_url=settings.payment_qr_url,
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("topupproof:"))
+async def cb_submit_topup_proof(
+    callback: CallbackQuery,
+    state: FSMContext,
+) -> None:
+    parts = parse_callback_data(callback.data, "topupproof")
+    if not parts:
+        await callback.answer()
+        return
+    pack = get_topup_pack(parts[0])
+    if not pack:
+        await callback.answer("Top-up pack not found. Please select a pack again.", show_alert=True)
+        return
+
+    await state.set_state(PaymentForm.waiting_reference)
+    await state.update_data(plan_id=pack["pack_id"], payment_type="topup")
+    await callback.answer()
+    if callback.message:
+        await callback.message.answer(
+            f"📤 <b>Submit Payment Proof — {escape_html(pack['label'])}</b>\n\n"
+            f"Exact Amount: <b>{escape_html(format_amount(pack['price'], pack.get('currency', 'INR')))}</b>\n"
+            f"Searches Credited: <b>{int(pack['total_searches'])} searches</b>\n"
+            "Send your <b>12-digit UTR / Transaction Reference ID</b> or upload a payment screenshot with the UTR in caption.\n"
+            "Send /cancel to abort.",
+            link_preview_options=_NO_PREVIEW,
+        )
+
+
 @router.callback_query(F.data.startswith("plan:"))
 
 # --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
@@ -226,7 +367,7 @@ async def cb_select_plan(
     ).strip()
 
     await state.set_state(PaymentForm.waiting_reference)
-    await state.update_data(plan_id=plan["plan_id"])
+    await state.update_data(plan_id=plan["plan_id"], payment_type="premium")
 
     caption = _build_payment_caption(
         plan,
@@ -260,7 +401,7 @@ async def cb_submit_payment_proof(
         return
 
     await state.set_state(PaymentForm.waiting_reference)
-    await state.update_data(plan_id=plan["plan_id"])
+    await state.update_data(plan_id=plan["plan_id"], payment_type="premium")
     await callback.answer()
     if callback.message:
         await callback.message.answer(
@@ -291,6 +432,7 @@ async def handle_payment_reference(
 ) -> None:
     data = await state.get_data()
     plan_id = str(data.get("plan_id", ""))
+    payment_type = str(data.get("payment_type", "premium"))
     ref_text = (message.caption or message.text or "").strip()
     proof_id = message.photo[-1].file_id if message.photo else ""
 
@@ -300,6 +442,7 @@ async def handle_payment_reference(
             plan_id=plan_id,
             reference_id=ref_text,
             proof_file_id=proof_id,
+            payment_type=payment_type,
         )
     except ValueError as exc:
         await message.answer(
@@ -315,11 +458,17 @@ async def handle_payment_reference(
     )
 
     amount_text = escape_html(format_amount(payment["amount"], payment.get("currency", "INR")))
+    if payment.get("payment_type") == "topup":
+        detail_line = (
+            f"• Type: <b>Search Top-Up</b> (+{int(payment.get('topup_searches', 0))} searches)\n"
+        )
+    else:
+        detail_line = f"• Plan: <b>{escape_html(plan_id)}</b> ({payment['duration_days']} days)\n"
     admin_alert = (
         f"💳 <b>New Payment Verification Request</b>\n\n"
         f"• Request ID: <code>{payment['payment_id']}</code>\n"
         f"• User ID: <code>{message.from_user.id}</code>\n"
-        f"• Plan: <b>{escape_html(plan_id)}</b> ({payment['duration_days']} days)\n"
+        f"{detail_line}"
         f"• Amount: <b>{amount_text}</b>\n"
         f"• Reference: <code>{escape_html(payment['reference_id'])}</code>\n"
         f"• Status: <b>PENDING MANUAL REVIEW</b>"

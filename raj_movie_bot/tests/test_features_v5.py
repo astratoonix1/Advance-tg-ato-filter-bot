@@ -232,6 +232,8 @@ class _InMemoryCollection:
                 for op, target in cond.items():
                     if op == "$lt" and not (val is not None and val < target):
                         return False
+                    if op == "$gte" and not (val is not None and val >= target):
+                        return False
                     if op == "$gt" and not (val is not None and val > target):
                         return False
                     if op == "$exists" and (key in doc) != bool(target):
@@ -276,12 +278,17 @@ class _InMemoryCollection:
             return types.SimpleNamespace(matched_count=0, modified_count=0)
         return types.SimpleNamespace(matched_count=0, modified_count=0)
 
-    async def find_one_and_update(self, filt: dict, update: dict, return_document=None):
+    async def find_one_and_update(self, filt: dict, update: dict, upsert: bool = False, return_document=None):
         del return_document
         for doc in self.docs:
             if self._matches(doc, filt):
                 self._apply(doc, update, is_insert=False)
                 return dict(doc)
+        if upsert:
+            new_doc = {k: v for k, v in filt.items() if not isinstance(v, dict)}
+            self._apply(new_doc, update, is_insert=True)
+            self.docs.append(new_doc)
+            return dict(new_doc)
         return None
 
     async def update_many(self, filt: dict, update: dict):
@@ -1168,6 +1175,94 @@ class TestFeaturesV5(unittest.TestCase):
             ok21, info21 = await premium.consume_request(920, handler="monthly_test")
             self.assertFalse(ok21)
             self.assertEqual(info21["used_today"], 20)
+
+        asyncio.run(_run())
+
+    def test_search_topup_wallet_consumption_account_and_menu(self) -> None:
+        from handlers.user.account import _build_account_text
+        from handlers.user.payments import cb_topup_menu
+
+        async def _run() -> None:
+            db = _InMemoryDB()
+            repos = _QuotaRepos(db)
+
+            async def _get_prem(uid: int):
+                if uid == 950:
+                    return {"user_id": 950, "plan_id": "plan_7d", "daily_search_limit": 15}
+                return None
+
+            repos.get_premium = _get_prem  # type: ignore[method-assign]
+            settings = _make_settings()
+            premium = PremiumService(repos, settings)
+
+            # Free user 940: 3 daily + 2 extra top-up searches
+            await repos.add_extra_searches(940, 2)
+            for i in range(3):
+                ok, info = await premium.consume_request(940, handler="wallet_free")
+                self.assertTrue(ok, f"Daily #{i + 1} should succeed")
+                self.assertFalse(info.get("used_from_extra"))
+            self.assertEqual(await repos.get_extra_searches(940), 2)
+
+            # Exhausted daily quota -> allowed check stays True due to wallet
+            allowed, info_chk = await premium.check_search_allowed(940, handler="wallet_chk")
+            self.assertTrue(allowed)
+            self.assertEqual(info_chk["extra_searches"], 2)
+
+            # Concurrent requests when 2 wallet searches left -> strictly 2 allowed, 0 negative
+            results = await asyncio.gather(*[premium.consume_request(940, handler="wallet_conc") for _ in range(4)])
+            self.assertEqual(sum(1 for ok, _ in results if ok), 2)
+            self.assertEqual(sum(1 for ok, info in results if ok and info.get("used_from_extra")), 2)
+            self.assertEqual(await repos.get_extra_searches(940), 0)
+
+            # Blocked once both daily quota AND extra_searches are exhausted
+            ok_blk, info_blk = await premium.consume_request(940, handler="wallet_blk")
+            self.assertFalse(ok_blk)
+            self.assertEqual(info_blk["extra_searches"], 0)
+            allowed_blk, _ = await premium.check_search_allowed(940, handler="wallet_chk_blk")
+            self.assertFalse(allowed_blk)
+
+            # Extra balance persists across IST midnight rollover
+            await repos.add_extra_searches(941, 5)
+            with patch("services.premium.today_key", return_value="2026-12-29"):
+                for _ in range(4):
+                    ok, _ = await premium.consume_request(941, handler="day1")
+                    self.assertTrue(ok)
+            self.assertEqual(await repos.get_extra_searches(941), 4)
+            with patch("services.premium.today_key", return_value="2026-12-30"):
+                ok_d2, info_d2 = await premium.consume_request(941, handler="day2")
+                self.assertTrue(ok_d2)
+                self.assertFalse(info_d2.get("used_from_extra"))
+                self.assertEqual(info_d2["extra_searches"], 4)
+
+            # Premium user 950: 15 daily + 1 extra top-up search
+            await repos.add_extra_searches(950, 1)
+            for _ in range(15):
+                ok, _ = await premium.consume_request(950, handler="prem_daily")
+                self.assertTrue(ok)
+            ok16, info16 = await premium.consume_request(950, handler="prem_extra")
+            self.assertTrue(ok16)
+            self.assertTrue(info16.get("used_from_extra"))
+            self.assertEqual(info16["extra_searches"], 0)
+            ok17, _ = await premium.consume_request(950, handler="prem_blk")
+            self.assertFalse(ok17)
+
+            # My Account shows Extra Top-Up Balance
+            acc_text = await _build_account_text(941, "Raj", "raj_user", "en", premium, is_admin=False)
+            self.assertIn("Extra Top-Up Balance: <b>4</b> searches", acc_text)
+
+            # cb_topup_menu renders single-page in place with render_screen
+            cb = MagicMock(from_user=types.SimpleNamespace(id=941), answer=AsyncMock())
+            with patch("handlers.user.payments.render_screen", new=AsyncMock()) as mock_render:
+                await cb_topup_menu(cb, settings, repos, _fake_t)
+            mock_render.assert_awaited_once()
+            kwargs = mock_render.call_args.kwargs
+            self.assertIn("Extra Top-Up Balance: <b>4</b> searches", kwargs["text"])
+            self.assertIn("5 Searches", kwargs["text"])
+            self.assertIn("100 Searches", kwargs["text"])
+            kb_rows = kwargs["reply_markup"].inline_keyboard
+            self.assertEqual(len(kb_rows), 8)
+            self.assertEqual(kb_rows[-1][0].callback_data, "menu:premium")
+            cb.answer.assert_awaited_once()
 
         asyncio.run(_run())
 

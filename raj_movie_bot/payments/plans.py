@@ -27,6 +27,104 @@ _DEFAULT_PLANS_BY_DAYS: dict[int, dict[str, Any]] = {
     int(p["duration_days"]): p for p in DEFAULT_PLANS
 }
 
+TOPUP_PACKS: list[dict[str, Any]] = [
+    {
+        "pack_id": "topup_5",
+        "base_searches": 5,
+        "bonus_searches": 0,
+        "total_searches": 5,
+        "price": 5,
+        "currency": "INR",
+        "label": "5 Searches — ₹5",
+    },
+    {
+        "pack_id": "topup_10",
+        "base_searches": 10,
+        "bonus_searches": 1,
+        "total_searches": 11,
+        "price": 10,
+        "currency": "INR",
+        "label": "10 Searches — ₹10 (+1 Free)",
+    },
+    {
+        "pack_id": "topup_20",
+        "base_searches": 20,
+        "bonus_searches": 2,
+        "total_searches": 22,
+        "price": 20,
+        "currency": "INR",
+        "label": "20 Searches — ₹20 (+2 Free)",
+    },
+    {
+        "pack_id": "topup_30",
+        "base_searches": 30,
+        "bonus_searches": 3,
+        "total_searches": 33,
+        "price": 29,
+        "currency": "INR",
+        "label": "30 Searches — ₹29 (+3 Free)",
+    },
+    {
+        "pack_id": "topup_50",
+        "base_searches": 50,
+        "bonus_searches": 5,
+        "total_searches": 55,
+        "price": 49,
+        "currency": "INR",
+        "label": "50 Searches — ₹49 (+5 Free)",
+    },
+    {
+        "pack_id": "topup_80",
+        "base_searches": 80,
+        "bonus_searches": 8,
+        "total_searches": 88,
+        "price": 79,
+        "currency": "INR",
+        "label": "80 Searches — ₹79 (+8 Free)",
+    },
+    {
+        "pack_id": "topup_100",
+        "base_searches": 100,
+        "bonus_searches": 10,
+        "total_searches": 110,
+        "price": 99,
+        "currency": "INR",
+        "label": "100 Searches — ₹99 (+10 Free)",
+    },
+]
+_TOPUP_PACKS_BY_ID: dict[str, dict[str, Any]] = {
+    str(p["pack_id"]): p for p in TOPUP_PACKS
+}
+
+
+def get_topup_pack(pack_id: str | None) -> dict[str, Any] | None:
+    """Lookup an authoritative Search Top-Up pack by pack_id."""
+    if not pack_id:
+        return None
+    return _TOPUP_PACKS_BY_ID.get(str(pack_id).strip())
+
+
+def topup_button_label(pack: dict[str, Any]) -> str:
+    """Return exact button label for a Search Top-Up pack."""
+    if pack.get("label"):
+        return str(pack["label"])
+    base = int(pack.get("base_searches", 0))
+    bonus = int(pack.get("bonus_searches", 0))
+    price = int(pack.get("price", 0))
+    currency = str(pack.get("currency", "INR"))
+    suffix = f" (+{bonus} Free)" if bonus > 0 else ""
+    return f"{base} Searches — {format_amount(price, currency)}{suffix}"
+
+
+def format_topup_line(pack: dict[str, Any]) -> str:
+    """Format a Search Top-Up pack line for inline listing."""
+    base = int(pack.get("base_searches", 0))
+    bonus = int(pack.get("bonus_searches", 0))
+    total = int(pack.get("total_searches", base + bonus))
+    amount_text = escape_html(format_amount(int(pack.get("price", 0)), str(pack.get("currency", "INR"))))
+    bonus_note = f" (+{bonus} Free)" if bonus > 0 else ""
+    return f"⚡ <b>{base} Searches</b> — <b>{amount_text}</b>{escape_html(bonus_note)} · <i>{total} total</i>"
+
 
 def get_default_plan(plan_id: str = "", duration_days: int | None = None) -> dict[str, Any] | None:
     """Lookup canonical plan defaults by plan_id or duration_days."""

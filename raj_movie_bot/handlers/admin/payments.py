@@ -35,10 +35,14 @@ async def cb_pending_payments(callback: CallbackQuery, repos: DatabaseRepositori
         )
         return
     for pay in pending:
+        if pay.get("payment_type") == "topup":
+            plan_line = f"• Type: <b>Search Top-Up</b> (+{int(pay.get('topup_searches', 0))} searches)\n"
+        else:
+            plan_line = f"• Plan: <b>{escape_html(pay['plan_id'])}</b> ({pay['duration_days']}d)\n"
         text = (
             f"💳 <b>{escape_html(pay['payment_id'])}</b>\n"
             f"• User: <code>{pay['user_id']}</code>\n"
-            f"• Plan: <b>{escape_html(pay['plan_id'])}</b> ({pay['duration_days']}d)\n"
+            f"{plan_line}"
             f"• Amount: <b>{escape_html(pay['currency'])} {pay['amount']}</b>\n"
             f"• Reference: <code>{escape_html(pay.get('reference_id', ''))}</code>\n"
             f"• Status: <b>PENDING</b>"
@@ -68,26 +72,45 @@ async def cb_review_payment(
 
     try:
         if decision == "ok":
-            updated, premium = await payment_workflow.approve_payment(
+            updated, result = await payment_workflow.approve_payment(
                 payment_id=payment_id,
                 admin_id=admin_id,
             )
-            expiry = format_datetime(premium.get("expires_at"))
             await callback.answer("Payment approved.")
-            await safe_edit_caption_or_text(
-                callback,
-                f"✅ Approved <code>{payment_id}</code> for user <code>{updated['user_id']}</code>.\n"
-                f"Premium active until <b>{expiry}</b>.",
-                reply_markup=admin_back_keyboard(),
-            )
-            try:
-                await bot.send_message(
-                    int(updated["user_id"]),
-                    f"🎉 Your payment <b>{payment_id}</b> has been verified and approved!\n"
-                    f"Premium is now active until <b>{expiry}</b>.",
+            if result.get("payment_type") == "topup":
+                added = int(result.get("added_searches", 0))
+                new_balance = int(result.get("extra_searches", 0))
+                await safe_edit_caption_or_text(
+                    callback,
+                    f"✅ Approved top-up <code>{payment_id}</code> for user <code>{updated['user_id']}</code>.\n"
+                    f"Added <b>+{added}</b> searches (new balance: <b>{new_balance}</b>).",
+                    reply_markup=admin_back_keyboard(),
                 )
-            except TelegramAPIError:
-                pass
+                try:
+                    await bot.send_message(
+                        int(updated["user_id"]),
+                        f"🎉 Your payment <b>{payment_id}</b> has been verified and approved!\n"
+                        f"Added <b>+{added}</b> searches to your wallet.\n"
+                        f"• Extra Top-Up Balance: <b>{new_balance}</b> searches",
+                    )
+                except TelegramAPIError:
+                    pass
+            else:
+                expiry = format_datetime(result.get("expires_at"))
+                await safe_edit_caption_or_text(
+                    callback,
+                    f"✅ Approved <code>{payment_id}</code> for user <code>{updated['user_id']}</code>.\n"
+                    f"Premium active until <b>{expiry}</b>.",
+                    reply_markup=admin_back_keyboard(),
+                )
+                try:
+                    await bot.send_message(
+                        int(updated["user_id"]),
+                        f"🎉 Your payment <b>{payment_id}</b> has been verified and approved!\n"
+                        f"Premium is now active until <b>{expiry}</b>.",
+                    )
+                except TelegramAPIError:
+                    pass
         else:
             updated = await payment_workflow.reject_payment(
                 payment_id=payment_id,

@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import unittest
 
-from payments.plans import format_plan_line
+from payments.plans import TOPUP_PACKS, format_plan_line, topup_button_label
 from payments.workflow import PaymentStatus, PaymentWorkflow, can_transition
 
 
@@ -82,6 +82,7 @@ class FakeRepos:
         }
         self.payments: dict[str, dict] = {}
         self.premium: dict[int, dict] = {}
+        self.extra_searches: dict[int, int] = {}
         self.logs: list[dict] = []
 
     async def is_admin(self, user_id: int) -> bool:
@@ -111,6 +112,11 @@ class FakeRepos:
     async def grant_premium(self, **kwargs):
         self.premium[kwargs["user_id"]] = kwargs
         return kwargs
+
+    async def add_extra_searches(self, user_id: int, amount: int) -> int:
+        uid = int(user_id)
+        self.extra_searches[uid] = self.extra_searches.get(uid, 0) + int(amount)
+        return self.extra_searches[uid]
 
     async def log_activity(self, event_type: str, message: str, **kwargs):
         self.logs.append({"event_type": event_type, "message": message, **kwargs})
@@ -216,6 +222,79 @@ class TestPaymentsWorkflow(unittest.TestCase):
         self.assertIn("Popular · Save ~21%", line)
         self.assertIn("Daily Quota: <b>20</b> searches/day · Fast Delivery · Priority Requests · Admin Support", line)
         self.assertEqual(plan_button_label(plan), "🔥 30 Days — ₹119")
+
+    def test_topup_packs_and_approval_flow(self) -> None:
+        from keyboards.user_kb import plans_keyboard, quota_exceeded_keyboard, topup_keyboard
+
+        expected = [
+            ("topup_5", 5, 0, 5, 5, "5 Searches — ₹5"),
+            ("topup_10", 10, 1, 11, 10, "10 Searches — ₹10 (+1 Free)"),
+            ("topup_20", 20, 2, 22, 20, "20 Searches — ₹20 (+2 Free)"),
+            ("topup_30", 30, 3, 33, 29, "30 Searches — ₹29 (+3 Free)"),
+            ("topup_50", 50, 5, 55, 49, "50 Searches — ₹49 (+5 Free)"),
+            ("topup_80", 80, 8, 88, 79, "80 Searches — ₹79 (+8 Free)"),
+            ("topup_100", 100, 10, 110, 99, "100 Searches — ₹99 (+10 Free)"),
+        ]
+        self.assertEqual(len(TOPUP_PACKS), 7)
+        for pack, (pid, base, bonus, total, price, label) in zip(TOPUP_PACKS, expected):
+            self.assertEqual(pack["pack_id"], pid)
+            self.assertEqual(pack["base_searches"], base)
+            self.assertEqual(pack["bonus_searches"], bonus)
+            self.assertEqual(pack["total_searches"], total)
+            self.assertEqual(pack["price"], price)
+            self.assertEqual(topup_button_label(pack), label)
+
+        plans_kb = plans_keyboard([], lambda k, **kw: k)
+        plans_cbs = [(b.text, b.callback_data) for row in plans_kb.inline_keyboard for b in row]
+        self.assertIn(("⚡ Search Top-Up", "menu:topup"), plans_cbs)
+
+        quota_kb = quota_exceeded_keyboard(is_group=False)
+        self.assertEqual(
+            [(b.text, b.callback_data) for b in quota_kb.inline_keyboard[0]],
+            [("💎 View Premium Plans", "menu:premium"), ("⚡ Search Top-Up", "menu:topup")],
+        )
+
+        tu_kb = topup_keyboard(TOPUP_PACKS)
+        tu_buttons = [(b.text, b.callback_data) for row in tu_kb.inline_keyboard for b in row]
+        self.assertEqual(len(tu_buttons), 8)
+        self.assertEqual(tu_buttons[-1], ("⬅️ Back", "menu:premium"))
+
+        async def run() -> None:
+            repos = FakeRepos()
+            wf = PaymentWorkflow(repos)  # type: ignore[arg-type]
+
+            with self.assertRaises(ValueError):
+                await wf.submit_request(user_id=5001, plan_id="topup_999", reference_id="UPITOPBAD1", payment_type="topup")
+
+            # Submit & approve 10 (+1 Free) -> credits 11 total, no premium subscription
+            p1 = await wf.submit_request(
+                user_id=5001,
+                plan_id="topup_10",
+                reference_id="UPITOP0010",
+                payment_type="topup",
+            )
+            self.assertEqual(p1["payment_type"], "topup")
+            self.assertEqual(p1["amount"], 10)
+            self.assertEqual(p1["duration_days"], 0)
+            self.assertEqual(p1["topup_searches"], 11)
+            self.assertEqual(repos.extra_searches.get(5001, 0), 0)
+
+            updated1, res1 = await wf.approve_payment(payment_id=p1["payment_id"], admin_id=1001)
+            self.assertEqual(updated1["status"], "approved")
+            self.assertEqual(res1, {"payment_type": "topup", "added_searches": 11, "extra_searches": 11})
+            self.assertNotIn(5001, repos.premium)
+
+            # Submit & approve 100 (+10 Free) -> stacks cumulatively to 121
+            p2 = await wf.submit_request(
+                user_id=5001,
+                plan_id="topup_100",
+                reference_id="UPITOP0100",
+                payment_type="topup",
+            )
+            _, res2 = await wf.approve_payment(payment_id=p2["payment_id"], admin_id=1001)
+            self.assertEqual(res2, {"payment_type": "topup", "added_searches": 110, "extra_searches": 121})
+
+        asyncio.run(run())
 
 
 if __name__ == "__main__":

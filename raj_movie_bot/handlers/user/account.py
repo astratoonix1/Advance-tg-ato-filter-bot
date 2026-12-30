@@ -53,6 +53,7 @@ async def _build_account_text(
         f"• Plan Tier: <b>{tier['badge']}</b>\n"
         f"• Used Today: <b>{tier['used_today']} / {tier['daily_limit']}</b>\n"
         f"• Remaining: <b>{tier['remaining']}</b>\n"
+        f"• Extra Top-Up Balance: <b>{tier.get('extra_searches', 0)}</b> searches\n"
         f"{reset_line}"
         f"• Premium Expiry: <b>{expiry}</b>\n"
         f"• Language: <b>{SUPPORTED_LANGUAGES.get(lang, 'English')}</b>"
