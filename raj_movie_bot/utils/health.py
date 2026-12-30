@@ -50,6 +50,7 @@ class HealthServer:
         started_at: datetime,
         readiness_probe: HealthProbe,
         stream_proxy_url: str = "",
+        stream_status_reason: str = "",
     ) -> None:
         self._host = host
         self._port = port
@@ -58,6 +59,7 @@ class HealthServer:
         self._started_at = started_at
         self._readiness_probe = readiness_probe
         self._stream_proxy_url = stream_proxy_url.strip().rstrip("/")
+        self._stream_status_reason = stream_status_reason.strip()
         self._runner: web.AppRunner | None = None
         self._site: web.TCPSite | None = None
         self._proxy_session: ClientSession | None = None
@@ -92,9 +94,16 @@ class HealthServer:
 
     async def _handle_stream_proxy(self, request: web.Request) -> web.StreamResponse:
         if not self._stream_proxy_url or self._proxy_session is None:
-            return web.Response(status=503, text="Stream server is not running.")
+            detail = f" ({self._stream_status_reason})" if self._stream_status_reason else ""
+            return web.Response(
+                status=503,
+                text=(
+                    "Stream player is currently unavailable on this server"
+                    f"{detail}. Check server configuration/logs and redeploy."
+                ),
+            )
 
-        token = request.match_info.get("token", "")
+        token = request.match_info.get("token", "").strip("/")
         if not token or not _SAFE_TOKEN_RE.match(token):
             return web.Response(status=400, text="Invalid stream token.")
 
@@ -147,10 +156,21 @@ class HealthServer:
                 timeout=ClientTimeout(total=None, connect=10, sock_read=120),
                 auto_decompress=False,
             )
-            for route in ("/watch/{token}", "/stream/{token}", "/dl/{token}", "/heartbeat/{token}", "/livecount/{token}"):
-                app.router.add_route("GET", route, self._handle_stream_proxy)
-                app.router.add_route("HEAD", route, self._handle_stream_proxy)
-                app.router.add_route("OPTIONS", route, self._handle_stream_proxy)
+        for route in (
+            "/watch/{token}",
+            "/watch/{token}/",
+            "/stream/{token}",
+            "/stream/{token}/",
+            "/dl/{token}",
+            "/dl/{token}/",
+            "/heartbeat/{token}",
+            "/heartbeat/{token}/",
+            "/livecount/{token}",
+            "/livecount/{token}/",
+        ):
+            app.router.add_route("GET", route, self._handle_stream_proxy)
+            app.router.add_route("HEAD", route, self._handle_stream_proxy)
+            app.router.add_route("OPTIONS", route, self._handle_stream_proxy)
 
         self._runner = web.AppRunner(app, access_log=None)
         await self._runner.setup()

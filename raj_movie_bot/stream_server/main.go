@@ -1047,16 +1047,22 @@ func main() {
 	}
 
 	mtPool := newMTProtoPool(ctx, cfg.APIID, cfg.APIHash, cfg.BotTokens, logger)
-	for i := 0; i < 15; i++ {
-		if mtPool.isAnyReady() {
-			logger.Info("MTProto ready — large files (up to 4GB+) supported")
-			break
+	go func() {
+		for i := 0; i < 15; i++ {
+			if mtPool.isAnyReady() {
+				logger.Info("MTProto ready — large files (up to 4GB+) supported")
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(1 * time.Second):
+			}
 		}
-		time.Sleep(1 * time.Second)
-	}
-	if !mtPool.isAnyReady() {
-		logger.Warn("MTProto still connecting — retrying in background")
-	}
+		if !mtPool.isAnyReady() {
+			logger.Warn("MTProto still connecting — retrying in background")
+		}
+	}()
 
 	live := newLiveTracker()
 	go func() {

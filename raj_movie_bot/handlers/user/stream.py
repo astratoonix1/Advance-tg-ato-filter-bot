@@ -56,6 +56,7 @@ async def cb_stream_online(
     repos: DatabaseRepositories,
     settings: Settings,
     is_admin: bool = False,
+    stream_status_reason: str = "",
 ) -> None:
     """Re-verify paid status on tap and return either a signed stream link or upgrade prompt."""
     if not callback.from_user or not callback.message:
@@ -86,6 +87,7 @@ async def cb_stream_online(
         owner_id = int(getattr(settings, "owner_id", 0) or 0)
         all_admins = {int(aid) for aid in (getattr(settings, "all_admin_ids", ()) or ())}
         if is_admin or (owner_id > 0 and user_id == owner_id) or user_id in all_admins:
+            reason = str(stream_status_reason or "").strip()
             missing: list[str] = []
             if not str(getattr(settings, "stream_base_url", "") or "").strip():
                 missing.append("STREAM_BASE_URL")
@@ -97,10 +99,20 @@ async def cb_stream_online(
                 if int(getattr(settings, "api_id", 0) or 0) > 0 and str(getattr(settings, "api_hash", "") or "").strip():
                     missing.append("STREAM_SECRET (16+ chars)")
             missing_text = ", ".join(missing) if missing else "STREAM_BASE_URL / API_ID / API_HASH"
+            reason_line = f"Sidecar reason: <code>{escape_html(reason)}</code>\n" if reason else ""
+            docker_tip = (
+                "\n⚠️ <b>Tip:</b> Go binary (<code>stream_server/raj</code>) missing — "
+                "deploy on Render/Koyeb/Railway using <b>Docker runtime</b> (not Python runtime), "
+                "then redeploy.\n"
+                if "binary" in reason.lower()
+                else ""
+            )
             await callback.answer("Stream setup incomplete.", show_alert=False)
             await callback.message.answer(
                 "⚙️ <b>Stream Online Setup Incomplete (Admin Only)</b>\n\n"
-                f"Missing env var(s): <code>{escape_html(missing_text)}</code>\n\n"
+                f"{reason_line}"
+                f"Missing env var(s): <code>{escape_html(missing_text)}</code>\n"
+                f"{docker_tip}\n"
                 "Single-container deploy (Render / Koyeb / Railway / Docker): "
                 "set <code>API_ID</code> and <code>API_HASH</code> from my.telegram.org "
                 "and redeploy — the built-in Go stream engine starts automatically!\n"

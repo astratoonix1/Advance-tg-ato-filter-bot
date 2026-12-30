@@ -404,6 +404,167 @@ class TestStreamOnlineIntegration(unittest.TestCase):
         self.assertIn("/watch/{token}", health_py)
         self.assertIn("/stream/{token}", health_py)
 
+    def test_same_host_stream_base_url_uses_embedded_sidecar_and_no_404(self) -> None:
+        import os
+        from pathlib import Path
+        from unittest.mock import patch
+        from services.stream_sidecar import StreamSidecar
+
+        fake_proc = SimpleNamespace(returncode=None, terminate=lambda: None, kill=lambda: None)
+
+        async def _fake_exec(*_args, **_kwargs):
+            return fake_proc
+
+        # 1) Same host as RENDER_EXTERNAL_URL MUST start embedded sidecar instead of skipping it!
+        same_host_settings = _make_settings(
+            bot_token="123456:TESTTOKEN",
+            api_id=12345,
+            api_hash="testhashvalue12345",
+            port=8000,
+            stream_internal_port=8080,
+            stream_base_url="https://tonny-bot.onrender.com/",
+            stream_base_url_explicit=True,
+            stream_secret=TEST_SECRET,
+        )
+        with (
+            patch.dict(os.environ, {"RENDER_EXTERNAL_URL": "https://tonny-bot.onrender.com"}, clear=False),
+            patch("services.stream_sidecar.find_stream_server_binary", return_value=Path("/app/stream_server/raj")),
+            patch("services.stream_sidecar.asyncio.create_subprocess_exec", side_effect=_fake_exec) as mock_exec,
+            patch("services.stream_sidecar.asyncio.sleep", new=AsyncMock()),
+        ):
+            sc = StreamSidecar(same_host_settings)
+            url, secret, proxy = asyncio.run(sc.start())
+            mock_exec.assert_awaited_once()
+            self.assertEqual(sc.mode, "embedded")
+            self.assertEqual(url, "https://tonny-bot.onrender.com")
+            self.assertEqual(secret, TEST_SECRET)
+            self.assertEqual(proxy, "http://127.0.0.1:8080")
+            self.assertEqual(sc.inactive_reason, "")
+
+        # 2) Loopback STREAM_BASE_URL with RENDER_EXTERNAL_URL upgrades public URL & uses embedded mode
+        local_settings = _make_settings(
+            bot_token="123456:TESTTOKEN",
+            api_id=12345,
+            api_hash="testhashvalue12345",
+            port=8000,
+            stream_internal_port=8080,
+            stream_base_url="http://127.0.0.1:8080",
+            stream_base_url_explicit=True,
+            stream_secret=TEST_SECRET,
+        )
+        with (
+            patch.dict(os.environ, {"RENDER_EXTERNAL_URL": "https://tonny-bot.onrender.com"}, clear=False),
+            patch("services.stream_sidecar.find_stream_server_binary", return_value=Path("/app/stream_server/raj")),
+            patch("services.stream_sidecar.asyncio.create_subprocess_exec", side_effect=_fake_exec) as mock_exec,
+            patch("services.stream_sidecar.asyncio.sleep", new=AsyncMock()),
+        ):
+            sc_local = StreamSidecar(local_settings)
+            url, _secret, proxy = asyncio.run(sc_local.start())
+            mock_exec.assert_awaited_once()
+            self.assertEqual(sc_local.mode, "embedded")
+            self.assertEqual(url, "https://tonny-bot.onrender.com")
+            self.assertEqual(proxy, "http://127.0.0.1:8080")
+
+        # 3) Different external host MUST stay external (no local subprocess spawned)
+        ext_settings = _make_settings(
+            bot_token="123456:TESTTOKEN",
+            api_id=12345,
+            api_hash="testhashvalue12345",
+            stream_base_url="https://other-stream.example.com",
+            stream_base_url_explicit=True,
+            stream_secret=TEST_SECRET,
+        )
+        with (
+            patch.dict(os.environ, {"RENDER_EXTERNAL_URL": "https://tonny-bot.onrender.com"}, clear=False),
+            patch("services.stream_sidecar.asyncio.create_subprocess_exec", side_effect=_fake_exec) as mock_exec,
+        ):
+            sc_ext = StreamSidecar(ext_settings)
+            url, _secret, proxy = asyncio.run(sc_ext.start())
+            mock_exec.assert_not_awaited()
+            self.assertEqual(sc_ext.mode, "external")
+            self.assertEqual(url, "https://other-stream.example.com")
+            self.assertEqual(proxy, "")
+
+        # 4) Inactive embedded sidecar records non-secret reason & HealthServer returns 503 (never silent 404)
+        missing_settings = _make_settings(
+            bot_token="123456:TESTTOKEN",
+            api_id=0,
+            api_hash="",
+            stream_base_url="https://tonny-bot.onrender.com",
+            stream_base_url_explicit=True,
+            stream_secret="",
+        )
+        with (
+            patch.dict(os.environ, {"RENDER_EXTERNAL_URL": "https://tonny-bot.onrender.com"}, clear=False),
+            patch("services.stream_sidecar.find_stream_server_binary", return_value=None),
+        ):
+            sc_off = StreamSidecar(missing_settings)
+            url, secret, proxy = asyncio.run(sc_off.start())
+            self.assertEqual((url, secret, proxy), ("", "", ""))
+            self.assertEqual(sc_off.mode, "inactive")
+            self.assertIn("API_ID", sc_off.inactive_reason)
+            self.assertIn("API_HASH", sc_off.inactive_reason)
+            self.assertIn("stream_server/raj binary", sc_off.inactive_reason)
+
+        # Verify HealthServer handles /watch/{token} with 503 instead of 404 when proxy is disabled
+        try:
+            from utils.health import HealthServer
+            from datetime import datetime, timezone
+
+            hs = HealthServer(
+                host="127.0.0.1",
+                port=0,
+                bot_name="test",
+                bot_version="1.0",
+                started_at=datetime.now(timezone.utc),
+                readiness_probe=AsyncMock(return_value={"database_ok": True}),
+                stream_proxy_url="",
+                stream_status_reason="missing: API_ID",
+            )
+            fake_req = SimpleNamespace(match_info={"token": "abc.def"}, path="/watch/abc.def")
+            resp = asyncio.run(hs._handle_stream_proxy(fake_req))
+            self.assertEqual(resp.status, 503)
+            self.assertIn("missing: API_ID", resp.text or "")
+        except ModuleNotFoundError:
+            health_py = (ROOT / "utils" / "health.py").read_text(encoding="utf-8")
+            self.assertIn("'/watch/{token}/'", health_py.replace('"', "'"))
+            self.assertIn("status=503", health_py)
+
+    def test_inactive_sidecar_clears_stale_settings_and_shows_docker_tip(self) -> None:
+        # Ensure bot.py clears stale stream_base_url / stream_secret when sidecar does not start
+        bot_py = (ROOT / "bot.py").read_text(encoding="utf-8")
+        self.assertIn(
+            'stream_base_url=active_stream_url if (active_stream_url and active_stream_secret) else ""',
+            bot_py,
+        )
+        self.assertIn(
+            'stream_secret=active_stream_secret if (active_stream_url and active_stream_secret) else ""',
+            bot_py,
+        )
+        self.assertIn('dp.workflow_data["stream_status_reason"] = stream_sidecar.inactive_reason', bot_py)
+
+        # Admin sees sidecar reason + Docker tip when Go binary is missing (no dead 404 URL)
+        cleared_settings = _make_settings(stream_base_url="", stream_secret="", api_id=12345, api_hash="hash123")
+        cb_admin = SimpleNamespace(
+            from_user=SimpleNamespace(id=100),
+            data="stream:fp_abc123def456",
+            answer=AsyncMock(),
+            message=SimpleNamespace(answer=AsyncMock()),
+        )
+        asyncio.run(
+            cb_stream_online(
+                cb_admin,
+                _make_repos(file_doc=_make_doc()),
+                cleared_settings,
+                is_admin=True,
+                stream_status_reason="missing: stream_server/raj binary",
+            )
+        )
+        cb_admin.message.answer.assert_awaited_once()
+        admin_text = cb_admin.message.answer.call_args.args[0]
+        self.assertIn("missing: stream_server/raj binary", admin_text)
+        self.assertIn("Docker runtime", admin_text)
+
 
 if __name__ == "__main__":
     unittest.main()

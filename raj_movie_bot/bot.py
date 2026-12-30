@@ -299,13 +299,20 @@ async def main() -> None:
     # 6. Background scheduler, optional embedded Go MTProto sidecar & HTTP server
     stream_sidecar = StreamSidecar(settings)
     active_stream_url, active_stream_secret, stream_proxy_target = await stream_sidecar.start()
-    if active_stream_url and active_stream_secret:
-        settings = replace(
-            settings,
-            stream_base_url=active_stream_url,
-            stream_secret=active_stream_secret,
-        )
-        dp.workflow_data["settings"] = settings
+    settings = replace(
+        settings,
+        stream_base_url=active_stream_url if (active_stream_url and active_stream_secret) else "",
+        stream_secret=active_stream_secret if (active_stream_url and active_stream_secret) else "",
+    )
+    dp.workflow_data["settings"] = settings
+    dp.workflow_data["stream_status_reason"] = stream_sidecar.inactive_reason
+    logger.info(
+        "Stream server status: mode=%s active=%s proxy=%s reason=%s",
+        stream_sidecar.mode,
+        bool(active_stream_url and active_stream_secret),
+        bool(stream_proxy_target),
+        stream_sidecar.inactive_reason or "ok",
+    )
 
     scheduler = BotScheduler(
         bot=bot,
@@ -326,6 +333,9 @@ async def main() -> None:
             "cache_backend": cache_h.get("backend"),
             "tmdb_configured": tmdb.is_configured,
             "stream_server_active": bool(active_stream_url and active_stream_secret),
+            "stream_mode": stream_sidecar.mode,
+            "stream_proxy_enabled": bool(stream_proxy_target),
+            "stream_status_reason": stream_sidecar.inactive_reason or "ok",
         }
 
     health_server = HealthServer(
@@ -336,6 +346,7 @@ async def main() -> None:
         started_at=started_at,
         readiness_probe=readiness_probe,
         stream_proxy_url=stream_proxy_target,
+        stream_status_reason=stream_sidecar.inactive_reason,
     )
     await health_server.start()
 
