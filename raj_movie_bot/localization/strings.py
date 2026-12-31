@@ -28,6 +28,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "btn_history": "🕒 Search History",
         "btn_language": "🌐 Language Settings",
         "btn_help": "❓ Help",
+        "btn_font_style": "🔤 Font Style",
+        "btn_convert_another": "🔄 Convert Another Text",
         "btn_about": "ℹ️ About",
         "btn_info": "ℹ️ Info",
         "btn_more": "➕ More",
@@ -75,11 +77,21 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "greeting_evening": "GOOD EVENING",
         "greeting_night": "GOOD NIGHT",
         "start_default_body": (
-            "<b>JAI SHRI RAM</b>\n\n"
-            "<b>HEY {user_name}, {time_greeting}</b>\n\n"
-            "<b>I AM {bot_name}, THE MOST POWERFUL AUTO FILTER BOT WITH\n"
-            "PREMIUM FEATURES.</b>"
+            "<b>🚩 𝐉𝐀𝐈 𝐒𝐇𝐑𝐈 𝐑𝐀𝐌 🚩</b>\n"
+            "<b>👋 𝐇𝐞𝐲 {user_name}, {time_greeting} {time_emoji}</b>\n"
+            "<b>⚡ 𝐈 𝐚𝐦 {bot_name} — 𝐭𝐡𝐞 𝐦𝐨𝐬𝐭 𝐩𝐨𝐰𝐞𝐫𝐟𝐮𝐥 𝐚𝐮𝐭𝐨-𝐟𝐢𝐥𝐭𝐞𝐫 𝐛𝐨𝐭.</b>"
         ),
+        "font_prompt_text": (
+            "<b>🔤 Font Style Generator</b>\n\n"
+            "Send any text (name, bio, caption, etc.) to convert it into stylish fonts.\n"
+            "Send /cancel or tap Back to exit."
+        ),
+        "font_result_header": (
+            "<b>🔤 Stylish Fonts for:</b> <code>{source}</code>\n"
+            "<i>Tap any style below to copy instantly.</i>\n"
+        ),
+        "font_empty_text": "Please send some text (letters or numbers) to convert, or send /cancel.",
+        "font_cancelled_text": "Font Style generator closed.",
         "start_bot_status": "• <b>Bot Status:</b> {status}",
         "status_online": "Online",
         "status_maintenance": "Maintenance",
@@ -511,6 +523,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "btn_history": "🕒 खोज इतिहास",
         "btn_language": "🌐 भाषा सेटिंग्स",
         "btn_help": "❓ सहायता",
+        "btn_font_style": "🔤 फ़ॉन्ट स्टाइल",
+        "btn_convert_another": "🔄 दूसरा टेक्स्ट बदलें",
         "btn_about": "ℹ️ जानकारी",
         "btn_info": "ℹ️ जानकारी",
         "btn_more": "➕ और विकल्प",
@@ -558,11 +572,21 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "greeting_evening": "शुभ संध्या",
         "greeting_night": "शुभ रात्रि",
         "start_default_body": (
-            "<b>जय श्री राम</b>\n\n"
-            "<b>नमस्ते {user_name}, {time_greeting}</b>\n\n"
-            "<b>मैं {bot_name} हूँ, प्रीमियम फ़ीचर्स वाला सबसे शक्तिशाली\n"
-            "ऑटो फ़िल्टर बॉट।</b>"
+            "<b>🚩 जय श्री राम 🚩</b>\n"
+            "<b>👋 नमस्ते {user_name}, {time_greeting} {time_emoji}</b>\n"
+            "<b>⚡ मैं {bot_name} — सबसे शक्तिशाली ऑटो-फ़िल्टर बॉट हूँ।</b>"
         ),
+        "font_prompt_text": (
+            "<b>🔤 फ़ॉन्ट स्टाइल जनरेटर</b>\n\n"
+            "कोई भी टेक्स्ट (नाम, बायो, कैप्शन आदि) भेजें और उसे स्टाइलिश फ़ॉन्ट में बदलें।\n"
+            "बाहर निकलने के लिए /cancel भेजें या Back दबाएं।"
+        ),
+        "font_result_header": (
+            "<b>🔤 स्टाइलिश फ़ॉन्ट्स:</b> <code>{source}</code>\n"
+            "<i>कॉपी करने के लिए किसी भी स्टाइल पर टैप करें।</i>\n"
+        ),
+        "font_empty_text": "कृपया बदलने के लिए कुछ टेक्स्ट (अक्षर या अंक) भेजें, या /cancel भेजें।",
+        "font_cancelled_text": "फ़ॉन्ट स्टाइल जनरेटर बंद किया गया।",
         "start_bot_status": "• <b>बॉट स्थिति:</b> {status}",
         "status_online": "ऑनलाइन",
         "status_maintenance": "रखरखाव",
@@ -994,6 +1018,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "btn_history": "🕒 সার্চ ইতিহাস",
         "btn_language": "🌐 ভাষা সেটিংস",
         "btn_help": "❓ সাহায্য",
+        "btn_font_style": "🔤 ফন্ট স্টাইল",
+        "btn_convert_another": "🔄 অন্য টেক্সট বদলান",
         "btn_about": "ℹ️ সম্পর্কে",
         "btn_info": "ℹ️ তথ্য",
         "btn_more": "➕ আরও",
@@ -1041,11 +1067,21 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "greeting_evening": "শুভ সন্ধ্যা",
         "greeting_night": "শুভ রাত্রি",
         "start_default_body": (
-            "<b>জয় শ্রী রাম</b>\n\n"
-            "<b>হ্যালো {user_name}, {time_greeting}</b>\n\n"
-            "<b>আমি {bot_name}, প্রিমিয়াম ফিচারসহ সবচেয়ে শক্তিশালী\n"
-            "অটো ফিল্টার বট।</b>"
+            "<b>🚩 জয় শ্রী রাম 🚩</b>\n"
+            "<b>👋 হ্যালো {user_name}, {time_greeting} {time_emoji}</b>\n"
+            "<b>⚡ আমি {bot_name} — সবচেয়ে শক্তিশালী অটো-ফিল্টার বট।</b>"
         ),
+        "font_prompt_text": (
+            "<b>🔤 ফন্ট স্টাইল জেনারেটর</b>\n\n"
+            "যেকোনো টেক্সট (নাম, বায়ো, ক্যাপশন ইত্যাদি) পাঠান এবং স্টাইলিশ ফন্টে রূপান্তর করুন।\n"
+            "বন্ধ করতে /cancel পাঠান বা Back চাপুন।"
+        ),
+        "font_result_header": (
+            "<b>🔤 স্টাইলিশ ফন্ট:</b> <code>{source}</code>\n"
+            "<i>কপি করতে নিচের যেকোনো স্টাইলে ট্যাপ করুন।</i>\n"
+        ),
+        "font_empty_text": "অনুগ্রহ করে রূপান্তরের জন্য কিছু টেক্সট পাঠান, অথবা /cancel পাঠান।",
+        "font_cancelled_text": "ফন্ট স্টাইল জেনারেটর বন্ধ করা হয়েছে।",
         "start_bot_status": "• <b>বট স্ট্যাটাস:</b> {status}",
         "status_online": "অনলাইন",
         "status_maintenance": "রক্ষণাবেক্ষণ",
@@ -1477,6 +1513,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "btn_history": "🕒 অনুসন্ধান ইতিহাস",
         "btn_language": "🌐 ভাষা ছেটিংছ",
         "btn_help": "❓ সহায়",
+        "btn_font_style": "🔤 ফণ্ট ষ্টাইল",
+        "btn_convert_another": "🔄 আন টেক্সট সলনি কৰক",
         "btn_about": "ℹ️ বিষয়ে",
         "btn_info": "ℹ️ তথ্য",
         "btn_more": "➕ অধিক",
@@ -1524,11 +1562,21 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "greeting_evening": "শুভ সন্ধিয়া",
         "greeting_night": "শুভ ৰাত্ৰি",
         "start_default_body": (
-            "<b>জয় শ্ৰী ৰাম</b>\n\n"
-            "<b>নমস্কাৰ {user_name}, {time_greeting}</b>\n\n"
-            "<b>মই {bot_name}, প্ৰিমিয়াম ফিচাৰসহ আটাইতকৈ শক্তিশালী\n"
-            "অটো ফিল্টাৰ বট।</b>"
+            "<b>🚩 জয় শ্ৰী ৰাম 🚩</b>\n"
+            "<b>👋 নমস্কাৰ {user_name}, {time_greeting} {time_emoji}</b>\n"
+            "<b>⚡ মই {bot_name} — আটাইতকৈ শক্তিশালী অটো-ফিল্টাৰ বট।</b>"
         ),
+        "font_prompt_text": (
+            "<b>🔤 ফণ্ট ষ্টাইল জেনেৰেটৰ</b>\n\n"
+            "যিকোনো টেক্সট (নাম, বায়', কেপচন আদি) পঠিয়াওক আৰু ষ্টাইলিছ ফণ্টলৈ ৰূপান্তৰ কৰক।\n"
+            "বন্ধ কৰিবলৈ /cancel পঠিয়াওক বা Back টিপক।"
+        ),
+        "font_result_header": (
+            "<b>🔤 ষ্টাইলিছ ফণ্টসমূহ:</b> <code>{source}</code>\n"
+            "<i>কপি কৰিবলৈ তলৰ যিকোনো ষ্টাইলত টেপ কৰক।</i>\n"
+        ),
+        "font_empty_text": "অনুগ্ৰহ কৰি ৰূপান্তৰ কৰিবলৈ কিছু টেক্সট পঠিয়াওক, নতুবা /cancel পঠিয়াওক।",
+        "font_cancelled_text": "ফণ্ট ষ্টাইল জেনেৰেটৰ বন্ধ কৰা হৈছে।",
         "start_bot_status": "• <b>বট স্থিতি:</b> {status}",
         "status_online": "অনলাইন",
         "status_maintenance": "মেইণ্টেনেন্স",

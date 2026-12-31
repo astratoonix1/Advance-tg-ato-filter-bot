@@ -71,9 +71,10 @@ def more_menu_keyboard(t: Translator | None = None) -> InlineKeyboardMarkup:
             ],
             [
                 InlineKeyboardButton(text=tr(t, "btn_history", "🕒 Search History"), callback_data="menu:history", style=STYLE_BLUE),
-                InlineKeyboardButton(text=tr(t, "btn_help", "❓ Help"), callback_data="menu:help", style=STYLE_BLUE),
+                InlineKeyboardButton(text=tr(t, "btn_font_style", "🔤 Font Style"), callback_data="menu:fonts", style=STYLE_GREEN),
             ],
             [
+                InlineKeyboardButton(text=tr(t, "btn_help", "❓ Help"), callback_data="menu:help", style=STYLE_BLUE),
                 InlineKeyboardButton(text=tr(t, "btn_back_to_menu", "⬅️ Back to Menu"), callback_data="menu:home", style=STYLE_BLUE),
             ],
         ]
@@ -690,6 +691,27 @@ def request_admin_keyboard(
     else:
         rows.append([InlineKeyboardButton(text=tr(t, "btn_back_to_menu", "⬅️ Back to Menu"), callback_data="menu:home", style=STYLE_BLUE)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def font_style_prompt_keyboard(t: Translator | None = None) -> InlineKeyboardMarkup:
+    """Keyboard shown while waiting for text to convert into stylish Unicode fonts."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text=tr(t, "btn_back", "🔙 Back"), callback_data="menu:more", style=STYLE_BLUE)]
+        ]
+    )
+
+
+def font_style_result_keyboard(t: Translator | None = None) -> InlineKeyboardMarkup:
+    """Keyboard shown below converted Unicode font styles."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text=tr(t, "btn_convert_another", "🔄 Convert Another Text"), callback_data="menu:fonts", style=STYLE_GREEN),
+                InlineKeyboardButton(text=tr(t, "btn_back", "🔙 Back"), callback_data="menu:more", style=STYLE_BLUE),
+            ]
+        ]
+    )
 
 # ---------------------------------------------------------------------------
 # End of file — Original Creator & Author : Raj Dev (@raj_dev_01)

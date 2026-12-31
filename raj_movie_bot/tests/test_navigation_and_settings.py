@@ -69,7 +69,7 @@ class TestNavigationAndSettings(unittest.TestCase):
         self.assertNotIn("Update Channel:", fn_block)
         self.assertNotIn("Support Group:", fn_block)
         self.assertNotIn("https://t.me/", fn_block)
-        self.assertIn("get_ist_greeting_key", fn_block)
+        self.assertIn("get_ist_greeting_info", fn_block)
         self.assertIn("start_default_body", fn_block)
         self.assertNotIn("start_bot_status", fn_block)
 

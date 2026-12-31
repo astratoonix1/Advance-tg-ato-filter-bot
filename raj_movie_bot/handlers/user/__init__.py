@@ -10,12 +10,13 @@ from __future__ import annotations
 
 from aiogram import Router
 
-from handlers.user import account, discovery, growth, payments, search, start, stream
+from handlers.user import account, discovery, fonts, growth, payments, search, start, stream
 
 user_router = Router(name="user_root")
 user_router.include_router(start.router)
 user_router.include_router(discovery.router)
 user_router.include_router(account.router)
+user_router.include_router(fonts.router)
 user_router.include_router(growth.router)
 user_router.include_router(payments.router)
 user_router.include_router(stream.router)

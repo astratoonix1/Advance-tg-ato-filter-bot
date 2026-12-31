@@ -413,25 +413,27 @@ class TestMenuRearrangementAndProfileUI(unittest.TestCase):
 class TestDynamicStartGreeting(unittest.TestCase):
     def test_ist_greeting_windows(self) -> None:
         from datetime import datetime
-        from handlers.user.start import get_ist_greeting_key
+        from handlers.user.start import get_ist_greeting_info, get_ist_greeting_key
         from utils.time_utils import IST_TZ
 
         cases = [
-            (datetime(2026, 12, 31, 5, 0, tzinfo=IST_TZ), "greeting_morning"),
-            (datetime(2026, 12, 31, 11, 59, tzinfo=IST_TZ), "greeting_morning"),
-            (datetime(2026, 12, 31, 12, 0, tzinfo=IST_TZ), "greeting_afternoon"),
-            (datetime(2026, 12, 31, 16, 59, tzinfo=IST_TZ), "greeting_afternoon"),
-            (datetime(2026, 12, 31, 17, 0, tzinfo=IST_TZ), "greeting_evening"),
-            (datetime(2026, 12, 31, 20, 59, tzinfo=IST_TZ), "greeting_evening"),
-            (datetime(2026, 12, 31, 21, 0, tzinfo=IST_TZ), "greeting_night"),
-            (datetime(2026, 12, 31, 4, 59, tzinfo=IST_TZ), "greeting_night"),
+            (datetime(2026, 12, 31, 5, 0, tzinfo=IST_TZ), "greeting_morning", "☀️"),
+            (datetime(2026, 12, 31, 11, 59, tzinfo=IST_TZ), "greeting_morning", "☀️"),
+            (datetime(2026, 12, 31, 12, 0, tzinfo=IST_TZ), "greeting_afternoon", "🌤"),
+            (datetime(2026, 12, 31, 16, 59, tzinfo=IST_TZ), "greeting_afternoon", "🌤"),
+            (datetime(2026, 12, 31, 17, 0, tzinfo=IST_TZ), "greeting_evening", "🌆"),
+            (datetime(2026, 12, 31, 20, 59, tzinfo=IST_TZ), "greeting_evening", "🌆"),
+            (datetime(2026, 12, 31, 21, 0, tzinfo=IST_TZ), "greeting_night", "🌙"),
+            (datetime(2026, 12, 31, 4, 59, tzinfo=IST_TZ), "greeting_night", "🌙"),
         ]
-        for dt, expected in cases:
-            self.assertEqual(get_ist_greeting_key(dt), expected)
+        for dt, expected_key, expected_emoji in cases:
+            self.assertEqual(get_ist_greeting_key(dt), expected_key)
+            self.assertEqual(get_ist_greeting_info(dt), (expected_key, expected_emoji))
 
     def test_start_caption_short_format_all_languages(self) -> None:
         from datetime import datetime
         from handlers.user.start import _render_start_caption
+        from utils.fonts import to_bold_serif
         from utils.time_utils import IST_TZ
 
         async def _run() -> None:
@@ -451,14 +453,77 @@ class TestDynamicStartGreeting(unittest.TestCase):
                     user_name="raj",
                     now=morning_dt,
                 )
-                self.assertIn("RAJ", caption)
-                self.assertIn("TONNY BOT", caption)
+                self.assertIn(to_bold_serif("RAJ"), caption)
+                self.assertIn(to_bold_serif("TONNY BOT"), caption)
+                self.assertIn("☀️", caption)
+                self.assertIn("🚩", caption)
+                self.assertNotIn("\n\n", caption)
+                self.assertNotIn("PREMIUM FEATURES", caption.upper())
                 self.assertNotIn("•", caption)
                 if lang == "en":
-                    self.assertIn("JAI SHRI RAM", caption)
-                    self.assertIn("HEY RAJ, GOOD MORNING", caption)
-                    self.assertIn("I AM TONNY BOT, THE MOST POWERFUL AUTO FILTER BOT WITH", caption)
-                    self.assertIn("PREMIUM FEATURES.", caption)
+                    self.assertEqual(
+                        caption,
+                        f"<b>🚩 𝐉𝐀𝐈 𝐒𝐇𝐑𝐈 𝐑𝐀𝐌 🚩</b>\n"
+                        f"<b>👋 𝐇𝐞𝐲 {to_bold_serif('RAJ')}, {to_bold_serif('GOOD MORNING')} ☀️</b>\n"
+                        f"<b>⚡ 𝐈 𝐚𝐦 {to_bold_serif('TONNY BOT')} — 𝐭𝐡𝐞 𝐦𝐨𝐬𝐭 𝐩𝐨𝐰𝐞𝐫𝐟𝐮𝐥 𝐚𝐮𝐭𝐨-𝐟𝐢𝐥𝐭𝐞𝐫 𝐛𝐨𝐭.</b>",
+                    )
+
+        asyncio.run(_run())
+
+
+class TestFontStyleGenerator(unittest.TestCase):
+    def test_convert_all_fonts_returns_14_styles(self) -> None:
+        from utils.fonts import convert_all_fonts
+
+        styles = convert_all_fonts("Raj Dev 01")
+        self.assertEqual(len(styles), 14)
+        labels = [label for label, _ in styles]
+        self.assertIn("Bold Serif", labels)
+        self.assertIn("Small Caps", labels)
+        self.assertIn("Double-Struck", labels)
+        self.assertIn("Monospace", labels)
+        self.assertIn("Bubble / Circled", labels)
+        self.assertIn("Squared", labels)
+        self.assertIn("Wide / Fullwidth", labels)
+        for _, converted in styles:
+            self.assertTrue(len(converted) > 0)
+
+    def test_fonts_menu_fsm_and_reply_formatting(self) -> None:
+        from handlers.user.fonts import FontStyleForm, cb_fonts_menu, format_font_styles_reply, msg_fonts_convert
+
+        async def _run() -> None:
+            i18n = LocalizationManager("en")
+            t_en = lambda key, **kw: i18n.translate("en", key, **kw)
+            state = _FakeFSMContext()
+
+            # Button exists in More menu
+            more_kb = more_menu_keyboard(t_en)
+            more_cbs = [b.callback_data for row in more_kb.inline_keyboard for b in row if getattr(b, "callback_data", None)]
+            self.assertIn("menu:fonts", more_cbs)
+
+            # Entering menu sets FSM state
+            cb = _FakeCallback("menu:fonts")
+            await cb_fonts_menu(cb, state, t_en)
+            self.assertEqual(state.state, FontStyleForm.waiting_text)
+            self.assertIn("Font Style", cb.message.replies[-1])
+
+            # Empty input keeps waiting
+            empty_msg = _FakeMessage("   ")
+            await msg_fonts_convert(empty_msg, state, t_en)
+            self.assertEqual(state.state, FontStyleForm.waiting_text)
+
+            # Valid text replies with 14 <code> blocks and clears FSM
+            txt_msg = _FakeMessage("Tonny")
+            await msg_fonts_convert(txt_msg, state, t_en)
+            self.assertIsNone(state.state)
+            reply = txt_msg.replies[-1]
+            self.assertGreaterEqual(reply.count("<code>"), 14)
+
+            # Formatting works in all 4 languages
+            for lang in ("en", "hi", "bn", "as"):
+                t_fn = lambda key, _l=lang, **kw: i18n.translate(_l, key, **kw)
+                out = format_font_styles_reply("Hello", t_fn)
+                self.assertGreaterEqual(out.count("<code>"), 14)
 
         asyncio.run(_run())
 

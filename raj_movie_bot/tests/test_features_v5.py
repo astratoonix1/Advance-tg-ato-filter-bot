@@ -418,6 +418,7 @@ class TestFeaturesV5(unittest.TestCase):
                 "📂 Available Movies",
                 "ℹ️ Info",
                 "🕒 Search History",
+                "🔤 Font Style",
                 "❓ Help",
                 "⬅️ Back to Menu",
             ],

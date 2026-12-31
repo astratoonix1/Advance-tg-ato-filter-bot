@@ -42,6 +42,7 @@ from localization.manager import tr
 from services.file_delivery import send_file_to_pm
 from services.force_sub import ForceSubscribeService
 from services.premium import format_quota_exceeded_text
+from utils.fonts import to_bold_serif
 from utils.security import escape_html
 from utils.telegram_ui import is_media_message, safe_edit_or_send
 from utils.time_utils import IST_TZ, ensure_utc, format_uptime, ist_now
@@ -73,17 +74,22 @@ _ADMIN_HELP_SECTION = (
 )
 
 
-def get_ist_greeting_key(now: datetime | None = None) -> str:
-    """Return localization key based on current IST (Asia/Kolkata) hour."""
+def get_ist_greeting_info(now: datetime | None = None) -> tuple[str, str]:
+    """Return (localization_key, emoji) based on current IST (Asia/Kolkata) hour."""
     current_ist = ensure_utc(now).astimezone(IST_TZ) if now is not None else ist_now()
     hour = current_ist.hour
     if 5 <= hour <= 11:
-        return "greeting_morning"
+        return "greeting_morning", "☀️"
     if 12 <= hour <= 16:
-        return "greeting_afternoon"
+        return "greeting_afternoon", "🌤"
     if 17 <= hour <= 20:
-        return "greeting_evening"
-    return "greeting_night"
+        return "greeting_evening", "🌆"
+    return "greeting_night", "🌙"
+
+
+def get_ist_greeting_key(now: datetime | None = None) -> str:
+    """Return localization key based on current IST (Asia/Kolkata) hour."""
+    return get_ist_greeting_info(now)[0]
 
 
 async def _render_start_caption(
@@ -95,7 +101,7 @@ async def _render_start_caption(
     user_name: str = "",
     now: datetime | None = None,
 ) -> tuple[str, dict[str, str]]:
-    """Build clean minimal short dynamic IST /start caption with zero raw URLs or Owner lines."""
+    """Build compact single-newline Bold Serif dynamic IST /start caption."""
     del db_manager
     profile = await repos.get_setting("bot_profile", {}) or {}
     ident = resolve_operator_identity(settings, profile)
@@ -105,27 +111,30 @@ async def _render_start_caption(
         return escape_html(custom_welcome), ident
 
     clean_user = (user_name or "").strip().upper() or "FRIEND"
-    safe_user = escape_html(clean_user)
-    greeting_key = get_ist_greeting_key(now)
+    greeting_key, time_emoji = get_ist_greeting_info(now)
     default_greeting = {
         "greeting_morning": "GOOD MORNING",
         "greeting_afternoon": "GOOD AFTERNOON",
         "greeting_evening": "GOOD EVENING",
         "greeting_night": "GOOD NIGHT",
     }[greeting_key]
-    time_greeting = tr(t, greeting_key, default_greeting)
-    bot_name_upper = escape_html((settings.bot_name or "Advance Auto-Filter Movie Bot").strip().upper())
+    raw_greeting = tr(t, greeting_key, default_greeting)
+    raw_bot_name = (settings.bot_name or "Advance Auto-Filter Movie Bot").strip().upper()
+
+    safe_user = escape_html(to_bold_serif(clean_user))
+    styled_greeting = escape_html(to_bold_serif(raw_greeting))
+    styled_bot_name = escape_html(to_bold_serif(raw_bot_name))
 
     caption = tr(
         t,
         "start_default_body",
-        "<b>JAI SHRI RAM</b>\n\n"
-        "<b>HEY {user_name}, {time_greeting}</b>\n\n"
-        "<b>I AM {bot_name}, THE MOST POWERFUL AUTO FILTER BOT WITH\n"
-        "PREMIUM FEATURES.</b>",
+        "<b>🚩 𝐉𝐀𝐈 𝐒𝐇𝐑𝐈 𝐑𝐀𝐌 🚩</b>\n"
+        "<b>👋 𝐇𝐞𝐲 {user_name}, {time_greeting} {time_emoji}</b>\n"
+        "<b>⚡ 𝐈 𝐚𝐦 {bot_name} — 𝐭𝐡𝐞 𝐦𝐨𝐬𝐭 𝐩𝐨𝐰𝐞𝐫𝐟𝐮𝐥 𝐚𝐮𝐭𝐨-𝐟𝐢𝐥𝐭𝐞𝐫 𝐛𝐨𝐭.</b>",
         user_name=safe_user,
-        time_greeting=time_greeting,
-        bot_name=bot_name_upper,
+        time_greeting=styled_greeting,
+        time_emoji=time_emoji,
+        bot_name=styled_bot_name,
     )
     return caption, ident
 
@@ -461,8 +470,13 @@ async def cb_home(
 # --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
 @router.callback_query(F.data == "menu:more")
-async def cb_more_menu(callback: CallbackQuery, t: Translator) -> None:
+async def cb_more_menu(callback: CallbackQuery, t: Translator, state=None) -> None:
     """Render secondary options submenu cleanly in place without stacking messages."""
+    if state is not None:
+        try:
+            await state.clear()
+        except Exception:
+            pass
     text = tr(t, "more_menu_text")
     await render_screen(
         callback,
