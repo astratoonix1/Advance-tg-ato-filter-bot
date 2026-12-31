@@ -48,7 +48,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "btn_close": "✖️ Close",
         "btn_prev": "◀ Prev",
         "btn_next": "Next ▶",
-        "btn_verify_join": "✅ Verify Joined",
+        "btn_verify_join": "🔄 Verify / Try Again",
         "btn_join_channel": "Join {title}",
         "btn_clear_history": "🗑 Clear History",
         "btn_select_plan": "Select Plan",

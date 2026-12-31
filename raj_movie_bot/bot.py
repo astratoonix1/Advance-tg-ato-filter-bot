@@ -48,6 +48,7 @@ from handlers import build_root_router
 from indexing.worker import IndexingWorker
 from keyboards.styles import apply_button_style_mode, set_button_style_mode
 from localization.manager import LocalizationManager
+from middlewares.anti_link import AntiLinkMiddleware
 from middlewares.auth import AuthContextMiddleware
 from middlewares.error_handler import ErrorLoggingMiddleware
 from middlewares.force_sub import ForceSubscribeMiddleware
@@ -194,10 +195,19 @@ async def main() -> None:
             "Run /setlimit free 3 or re-check Migration 005.",
             _effective_free_limit,
         )
+    _fsub_enabled = bool(_rt_flags.get("force_sub_enabled", False))
+    if settings.default_force_sub_channels and not _fsub_enabled:
+        logger.warning(
+            "FORCE_SUB_CHANNELS env var is set (%s), but MongoDB runtime_flags.force_sub_enabled is OFF! "
+            "Turn Force-Sub ON in Admin Panel → Settings to enforce it.",
+            settings.default_force_sub_channels,
+        )
     logger.info(
-        "Effective runtime flags: free_daily_search_limit=%s protect_content=%s",
+        "Effective runtime flags: free_daily_search_limit=%s protect_content=%s force_sub_enabled=%s "
+        "(NOTE: Owner/Admin bypass is enabled for Force-Sub — test with a non-admin user).",
         _effective_free_limit,
         _protect_on,
+        _fsub_enabled,
     )
 
     # 2. Cache (Redis with bounded memory fallback)
@@ -212,7 +222,7 @@ async def main() -> None:
     # 4. External API & domain services
     tmdb = TMDBClient(settings, cache)
     await tmdb.start()
-    force_sub = ForceSubscribeService(repos, cache)
+    force_sub = ForceSubscribeService(repos, cache, settings=settings)
     premium = PremiumService(repos, settings)
     payment_workflow = PaymentWorkflow(repos)
     indexer = IndexingWorker(repos, tmdb)
@@ -299,16 +309,28 @@ async def main() -> None:
 
     error_mw = ErrorLoggingMiddleware(repos, i18n)
     auth_mw = AuthContextMiddleware(repos, settings, i18n, cache=cache, log_channel=log_channel)
+    anti_link_mw = AntiLinkMiddleware(settings, log_channel, is_edited=False)
+    anti_link_edited_mw = AntiLinkMiddleware(settings, log_channel, is_edited=True)
     i18n_mw = I18nMiddleware(i18n)
     throttle_mw = ThrottleMiddleware(cache, settings, i18n)
     fsub_mw = ForceSubscribeMiddleware(force_sub, i18n)
 
-    for observer in (dp.message, dp.callback_query):
-        observer.outer_middleware(error_mw)
-        observer.outer_middleware(auth_mw)
-        observer.outer_middleware(i18n_mw)
-        observer.outer_middleware(throttle_mw)
-        observer.outer_middleware(fsub_mw)
+    dp.message.outer_middleware(error_mw)
+    dp.message.outer_middleware(auth_mw)
+    dp.message.outer_middleware(anti_link_mw)
+    dp.message.outer_middleware(i18n_mw)
+    dp.message.outer_middleware(throttle_mw)
+    dp.message.outer_middleware(fsub_mw)
+
+    dp.edited_message.outer_middleware(error_mw)
+    dp.edited_message.outer_middleware(auth_mw)
+    dp.edited_message.outer_middleware(anti_link_edited_mw)
+
+    dp.callback_query.outer_middleware(error_mw)
+    dp.callback_query.outer_middleware(auth_mw)
+    dp.callback_query.outer_middleware(i18n_mw)
+    dp.callback_query.outer_middleware(throttle_mw)
+    dp.callback_query.outer_middleware(fsub_mw)
 
     async def _global_error_handler(event: ErrorEvent) -> bool:
         """Catch any unhandled Dispatcher error silently without leaking internals to users."""

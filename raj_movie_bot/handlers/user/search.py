@@ -29,6 +29,7 @@ from keyboards.user_kb import (
     SEARCH_LANG_CODE_TO_VALUE,
     back_home_keyboard,
     filter_empty_keyboard,
+    force_sub_keyboard,
     language_filter_keyboard,
     pm_start_deeplink_keyboard,
     quota_exceeded_keyboard,
@@ -44,6 +45,7 @@ from services.ai_support import GeminiSupportService, is_bot_help_query
 from services.auto_delete import schedule_message_deletion
 from services.cache import CacheService
 from services.file_delivery import send_file_to_pm
+from services.force_sub import ForceSubscribeService
 from services.movie_requests import submit_movie_request
 from services.premium import PremiumService, format_quota_exceeded_text
 from services.search_tracker import (
@@ -75,6 +77,60 @@ _QCNT_LOCK = asyncio.Lock()
 
 def _is_group_chat(chat: Any) -> bool:
     return getattr(chat, "type", "") in ("group", "supergroup")
+
+
+async def _enforce_force_sub_guard(
+    event: Message | CallbackQuery,
+    *,
+    bot: Bot,
+    force_sub: ForceSubscribeService | None,
+    user_id: int,
+    is_admin: bool,
+    t: Translator,
+) -> bool:
+    """Return True if allowed, or send Join Channel + Verify keyboard and return False."""
+    if is_admin:
+        if force_sub is not None:
+            logger.debug(
+                "Force-sub bypassed for admin/owner user_id=%s (test with a non-admin user).",
+                user_id,
+            )
+        return True
+    if force_sub is None:
+        return True
+
+    missing = await force_sub.missing_channels(bot, user_id)
+    if not missing:
+        return True
+
+    prompt = tr(
+        t,
+        "force_sub_title",
+        "<b>Join Required Channels</b>\n\nPlease join the required channel(s) below first, then tap <b>🔄 Verify / Try Again</b>.",
+    )
+    verify_label = tr(t, "btn_verify_join", "🔄 Verify / Try Again")
+    kb = force_sub_keyboard(missing, verify_label, t=t)
+
+    if isinstance(event, CallbackQuery) or hasattr(event, "data"):
+        try:
+            await event.answer(
+                tr(t, "force_sub_missing", "Please join all required channels before verifying."),
+                show_alert=True,
+            )
+        except Exception:
+            pass
+        msg_obj = getattr(event, "message", None)
+        if msg_obj is not None:
+            try:
+                await msg_obj.answer(prompt, reply_markup=kb, link_preview_options=_NO_PREVIEW)
+            except (TelegramForbiddenError, TelegramBadRequest):
+                pass
+    else:
+        try:
+            await event.answer(prompt, reply_markup=kb, link_preview_options=_NO_PREVIEW)
+        except (TelegramForbiddenError, TelegramBadRequest):
+            pass
+    return False
 
 
 def _query_token(raw_query: str) -> str:
@@ -670,8 +726,18 @@ async def cmd_search(
     tmdb: TMDBClient,
     t: Translator,
     is_admin: bool = False,
+    force_sub: ForceSubscribeService | None = None,
 ) -> None:
     is_group = _is_group_chat(message.chat)
+    if message.from_user and not await _enforce_force_sub_guard(
+        message,
+        bot=bot,
+        force_sub=force_sub,
+        user_id=message.from_user.id,
+        is_admin=is_admin,
+        t=t,
+    ):
+        return
     bot_uname = await _get_bot_username(bot) if is_group else ""
     parts = (message.text or "").split(maxsplit=1)
     if len(parts) < 2:
@@ -1265,10 +1331,21 @@ async def handle_file_delivery_callback(
     t: Translator,
     q_token: str = "",
     is_admin: bool = False,
+    force_sub: ForceSubscribeService | None = None,
 ) -> None:
-    """Shared strictly-PM file delivery enforcing atomic quota and deep-link fallback."""
+    """Shared strictly-PM file delivery enforcing Force-Sub, atomic quota, and deep-link fallback."""
     uid = int(callback.from_user.id)
     is_group = _is_group_chat(getattr(callback.message, "chat", None))
+
+    if not await _enforce_force_sub_guard(
+        callback,
+        bot=bot,
+        force_sub=force_sub,
+        user_id=uid,
+        is_admin=is_admin,
+        t=t,
+    ):
+        return
 
     already_counted = False
     qcnt_key = f"qcnt:{q_token}:{uid}" if q_token else ""
@@ -1413,10 +1490,20 @@ async def cb_send_file(
     premium: PremiumService,
     t: Translator,
     is_admin: bool = False,
+    force_sub: ForceSubscribeService | None = None,
 ) -> None:
     parts = parse_callback_data(callback.data, "file")
     if not parts:
         await callback.answer()
+        return
+    if not await _enforce_force_sub_guard(
+        callback,
+        bot=bot,
+        force_sub=force_sub,
+        user_id=int(callback.from_user.id),
+        is_admin=is_admin,
+        t=t,
+    ):
         return
     fp_prefix = parts[0]
     q_token = parts[1] if len(parts) >= 2 else ""
@@ -1439,6 +1526,7 @@ async def cb_send_file(
         t=t,
         q_token=q_token,
         is_admin=is_admin,
+        force_sub=force_sub,
     )
 
 
@@ -1454,12 +1542,23 @@ async def handle_plain_text_search(
     t: Translator,
     is_admin: bool = False,
     ai_support: GeminiSupportService | None = None,
+    force_sub: ForceSubscribeService | None = None,
 ) -> None:
     """Handle movie searches across Private, Group, and Supergroup chats (never channels)."""
     if getattr(message.chat, "type", "") not in ("private", "group", "supergroup"):
         return
     user = getattr(message, "from_user", None)
     if user is None or getattr(user, "is_bot", False):
+        return
+
+    if not await _enforce_force_sub_guard(
+        message,
+        bot=bot,
+        force_sub=force_sub,
+        user_id=int(user.id),
+        is_admin=is_admin,
+        t=t,
+    ):
         return
 
     raw_text = message.text or ""

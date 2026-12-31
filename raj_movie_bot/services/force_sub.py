@@ -4,7 +4,7 @@
 #                             Keep original copyright & creator credit intact.
 # ---------------------------------------------------------------------------
 
-"""Multi-channel force-subscribe verification service."""
+"""Multi-channel force-subscribe verification service (fail-closed on API errors)."""
 
 from __future__ import annotations
 
@@ -12,7 +12,9 @@ import logging
 from typing import Any
 
 from aiogram import Bot
-from aiogram.exceptions import TelegramAPIError
+from aiogram import exceptions as _aiogram_exceptions
+
+TelegramAPIError = getattr(_aiogram_exceptions, "TelegramAPIError", Exception)
 
 from database.repositories import DatabaseRepositories
 from services.cache import CacheService
@@ -28,16 +30,62 @@ MEMBER_STATUSES = {"member", "administrator", "creator"}
 class ForceSubscribeService:
     """Checks membership across public and private force-subscribe channels."""
 
-    def __init__(self, repos: DatabaseRepositories, cache: CacheService) -> None:
+    def __init__(
+        self,
+        repos: DatabaseRepositories,
+        cache: CacheService,
+        settings: Any | None = None,
+    ) -> None:
         self._repos = repos
         self._cache = cache
+        self._settings = settings
+
+    def _env_channel_ids(self) -> tuple[int, ...]:
+        raw = getattr(self._settings, "default_force_sub_channels", ()) if self._settings else ()
+        out: list[int] = []
+        for ch in raw or ():
+            try:
+                val = int(ch)
+                if val != 0 and val not in out:
+                    out.append(val)
+            except (TypeError, ValueError):
+                continue
+        return tuple(out)
 
     async def is_enabled(self) -> bool:
         flags = await self._repos.get_setting("runtime_flags", {}) or {}
-        return bool(flags.get("force_sub_enabled", False))
+        if "force_sub_enabled" in flags:
+            return bool(flags.get("force_sub_enabled", False))
+        # Fall back to env FORCE_SUB_CHANNELS when DB flag hasn't been explicitly saved yet
+        return bool(self._env_channel_ids())
 
     async def get_required_channels(self) -> list[dict[str, Any]]:
-        return await self._repos.list_channels(channel_type="force_sub", enabled_only=True)
+        db_channels = list(await self._repos.list_channels(channel_type="force_sub", enabled_only=True) or [])
+        seen: set[int] = set()
+        merged: list[dict[str, Any]] = []
+        for ch in db_channels:
+            try:
+                cid = int(ch["channel_id"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if cid in seen:
+                continue
+            seen.add(cid)
+            merged.append(ch)
+        for env_cid in self._env_channel_ids():
+            if env_cid not in seen:
+                seen.add(env_cid)
+                merged.append(
+                    {
+                        "channel_id": env_cid,
+                        "title": f"Required Channel",
+                        "username": "",
+                        "invite_link": "",
+                        "channel_type": "force_sub",
+                        "enabled": True,
+                    }
+                )
+        return merged
 
     async def missing_channels(
         self,
@@ -46,7 +94,7 @@ class ForceSubscribeService:
         *,
         bypass_cache: bool = False,
     ) -> list[dict[str, Any]]:
-        """Return list of force-subscribe channels the user has not joined yet."""
+        """Return list of force-subscribe channels the user has not joined yet (fail-closed)."""
         if not await self.is_enabled():
             return []
 
@@ -65,7 +113,7 @@ class ForceSubscribeService:
             channel_id = int(ch["channel_id"])
             try:
                 member = await bot.get_chat_member(chat_id=channel_id, user_id=user_id)
-                status = getattr(member, "status", "")
+                status = str(getattr(member, "status", "") or "").lower()
                 if status in MEMBER_STATUSES:
                     continue
                 # Restricted users who are still members pass check
@@ -73,9 +121,24 @@ class ForceSubscribeService:
                     continue
                 missing.append(await self._attach_invite_link(bot, ch))
             except TelegramAPIError as exc:
-                logger.warning("Force-sub check error for channel %d: %s", channel_id, exc)
-                # Do not lock out users permanently if bot lost admin rights on a channel
-                continue
+                logger.warning(
+                    "Force-sub check failed for channel_id=%d user_id=%d (%s: %s). "
+                    "Ensure the bot is an Admin in this FORCE_SUB channel — blocking access (fail-closed).",
+                    channel_id,
+                    user_id,
+                    type(exc).__name__,
+                    exc,
+                )
+                missing.append(await self._attach_invite_link(bot, ch))
+            except Exception as exc:
+                logger.warning(
+                    "Force-sub unexpected check error for channel_id=%d user_id=%d (%s: %s) — blocking access (fail-closed).",
+                    channel_id,
+                    user_id,
+                    type(exc).__name__,
+                    exc,
+                )
+                missing.append(await self._attach_invite_link(bot, ch))
 
         if not missing:
             await self._cache.set_json(cache_key, True, ttl=90)
@@ -90,13 +153,19 @@ class ForceSubscribeService:
         if not link:
             try:
                 chat = await bot.get_chat(int(ch["channel_id"]))
-                if chat.username:
+                if getattr(chat, "username", None):
                     link = f"https://t.me/{chat.username}"
-                elif chat.invite_link:
+                elif getattr(chat, "invite_link", None):
                     link = chat.invite_link
                 else:
                     link = await bot.export_chat_invite_link(int(ch["channel_id"]))
-            except TelegramAPIError:
+            except Exception as exc:
+                logger.warning(
+                    "Could not resolve invite link for FORCE_SUB channel_id=%s (%s: %s).",
+                    ch.get("channel_id"),
+                    type(exc).__name__,
+                    exc,
+                )
                 link = ""
         return {**ch, "resolved_link": link}
 

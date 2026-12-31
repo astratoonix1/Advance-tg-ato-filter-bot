@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Awaitable, Callable, Dict
 
 from aiogram import BaseMiddleware, Bot
@@ -16,6 +17,8 @@ from aiogram.types import CallbackQuery, Message, TelegramObject
 from keyboards.user_kb import force_sub_keyboard
 from localization.manager import LocalizationManager
 from services.force_sub import ForceSubscribeService
+
+logger = logging.getLogger(__name__)
 
 
 # --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
@@ -31,7 +34,12 @@ class ForceSubscribeMiddleware(BaseMiddleware):
         event: TelegramObject,
         data: Dict[str, Any],
     ) -> Any:
+        user = getattr(event, "from_user", None)
         if data.get("is_admin"):
+            logger.info(
+                "Force-sub bypassed for admin/owner user_id=%s (test with a non-admin user to verify Force-Sub).",
+                getattr(user, "id", 0),
+            )
             return await handler(event, data)
 
         # Allow verify callback and language picker to run without deadlock
@@ -47,7 +55,6 @@ class ForceSubscribeMiddleware(BaseMiddleware):
             if event.chat.type == "channel":
                 return await handler(event, data)
 
-        user = getattr(event, "from_user", None)
         bot: Bot | None = data.get("bot")
         if user is None or bot is None:
             return await handler(event, data)
@@ -58,7 +65,8 @@ class ForceSubscribeMiddleware(BaseMiddleware):
 
         lang = data.get("user_lang", "en")
         prompt = self._i18n.translate(lang, "force_sub_title")
-        kb = force_sub_keyboard(missing, self._i18n.translate(lang, "btn_verify_join"))
+        verify_label = self._i18n.translate(lang, "btn_verify_join") or "🔄 Verify / Try Again"
+        kb = force_sub_keyboard(missing, verify_label)
 
         if isinstance(event, Message):
             await event.answer(prompt, reply_markup=kb)
