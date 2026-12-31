@@ -16,7 +16,9 @@ from aiogram.types import CallbackQuery, Message, TelegramObject
 
 from keyboards.user_kb import force_sub_keyboard
 from localization.manager import LocalizationManager
+from services.auto_delete import FSUB_PROMPT_AUTO_DELETE_SECONDS, schedule_object_delete
 from services.force_sub import ForceSubscribeService
+from utils.welcome_media import send_local_welcome_asset
 
 logger = logging.getLogger(__name__)
 
@@ -104,12 +106,29 @@ class ForceSubscribeMiddleware(BaseMiddleware):
         verify_label = self._i18n.translate(lang, "btn_verify_join") or "🔄 Verify / Try Again"
         kb = force_sub_keyboard(missing, verify_label)
 
+        sent_prompt = None
         if isinstance(event, Message):
-            await event.answer(prompt, reply_markup=kb)
+            sent_prompt = await send_local_welcome_asset(
+                event,
+                caption=prompt,
+                reply_markup=kb,
+                fallback_to_text=True,
+            )
         elif isinstance(event, CallbackQuery):
-            await event.answer(self._i18n.translate(lang, "force_sub_missing"), show_alert=True)
+            await event.answer(self._i18n.translate(lang, "force_sub_missing"), show_alert=False)
             if event.message:
-                await event.message.answer(prompt, reply_markup=kb)
+                sent_prompt = await send_local_welcome_asset(
+                    event.message,
+                    caption=prompt,
+                    reply_markup=kb,
+                    fallback_to_text=True,
+                )
+        if sent_prompt is not None:
+            schedule_object_delete(
+                sent_prompt,
+                delay_seconds=FSUB_PROMPT_AUTO_DELETE_SECONDS,
+                bot=bot,
+            )
         return None
 
 # ---------------------------------------------------------------------------

@@ -42,7 +42,12 @@ from keyboards.user_kb import (
 from localization.manager import tr
 from services.ai_messages import get_friendly_message
 from services.ai_support import GeminiSupportService, is_bot_help_query
-from services.auto_delete import schedule_message_deletion
+from services.auto_delete import (
+    FSUB_PROMPT_AUTO_DELETE_SECONDS,
+    TEMP_ALERT_AUTO_DELETE_SECONDS,
+    schedule_message_deletion,
+    schedule_object_delete,
+)
 from services.cache import CacheService
 from services.file_delivery import send_file_to_pm
 from services.force_sub import ForceSubscribeService
@@ -62,6 +67,7 @@ from utils.security import escape_html, sanitize_query
 from utils.telegram_ui import react_with_like, safe_edit_or_send
 from utils.time_utils import utc_now
 from utils.ui import render_screen
+from utils.welcome_media import send_local_welcome_asset
 
 logger = logging.getLogger(__name__)
 router = Router(name="user_search")
@@ -149,25 +155,44 @@ async def _enforce_force_sub_guard(
     verify_label = tr(t, "btn_verify_join", "🔄 Verify / Try Again")
     kb = force_sub_keyboard(missing, verify_label, t=t)
 
+    sent_prompt = None
     if isinstance(event, CallbackQuery) or hasattr(event, "data"):
         try:
             await event.answer(
                 tr(t, "force_sub_missing", "Please join all required channels before verifying."),
-                show_alert=True,
+                show_alert=False,
             )
         except Exception:
             pass
         msg_obj = getattr(event, "message", None)
         if msg_obj is not None:
             try:
-                await msg_obj.answer(prompt, reply_markup=kb, link_preview_options=_NO_PREVIEW)
+                sent_prompt = await send_local_welcome_asset(
+                    msg_obj,
+                    caption=prompt,
+                    reply_markup=kb,
+                    link_preview_options=_NO_PREVIEW,
+                    fallback_to_text=True,
+                )
             except (TelegramForbiddenError, TelegramBadRequest):
                 pass
     else:
         try:
-            await event.answer(prompt, reply_markup=kb, link_preview_options=_NO_PREVIEW)
+            sent_prompt = await send_local_welcome_asset(
+                event,
+                caption=prompt,
+                reply_markup=kb,
+                link_preview_options=_NO_PREVIEW,
+                fallback_to_text=True,
+            )
         except (TelegramForbiddenError, TelegramBadRequest):
             pass
+    if sent_prompt is not None:
+        schedule_object_delete(
+            sent_prompt,
+            delay_seconds=FSUB_PROMPT_AUTO_DELETE_SECONDS,
+            bot=bot,
+        )
     return False
 
 
@@ -794,7 +819,8 @@ async def cmd_search(
                 pass
             return
         try:
-            await message.answer(t("search_prompt"), link_preview_options=_NO_PREVIEW)
+            sent_prompt = await message.answer(t("search_prompt"), link_preview_options=_NO_PREVIEW)
+            schedule_object_delete(sent_prompt, delay_seconds=TEMP_ALERT_AUTO_DELETE_SECONDS, bot=bot)
         except (TelegramForbiddenError, TelegramBadRequest):
             pass
         return
@@ -1670,6 +1696,31 @@ async def handle_plain_text_search(
         settings=settings,
         is_group=is_group,
     )
+
+
+@router.message(F.text & F.text.startswith("/"))
+async def handle_unknown_pm_command(
+    message: Message,
+    bot: Bot,
+    t: Translator,
+) -> None:
+    """Auto-clean invalid/unknown slash commands in private chat without disturbing groups."""
+    if getattr(message.chat, "type", "") != "private":
+        return
+    user = getattr(message, "from_user", None)
+    if user is None or getattr(user, "is_bot", False):
+        return
+    alert_text = tr(
+        t,
+        "unknown_command_alert",
+        "⚠️ Invalid command. Please use /start, /help, or type a title to search.",
+    )
+    try:
+        sent_alert = await message.answer(alert_text, link_preview_options=_NO_PREVIEW)
+    except (TelegramForbiddenError, TelegramBadRequest):
+        return
+    schedule_object_delete(sent_alert, delay_seconds=TEMP_ALERT_AUTO_DELETE_SECONDS, bot=bot)
+    schedule_object_delete(message, delay_seconds=TEMP_ALERT_AUTO_DELETE_SECONDS, bot=bot)
 
 # ---------------------------------------------------------------------------
 # End of file — Original Creator & Author : Raj Dev (@raj_dev_01)

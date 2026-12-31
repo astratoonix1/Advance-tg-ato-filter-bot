@@ -40,6 +40,12 @@ from keyboards.user_kb import (
     top_searches_keyboard,
 )
 from localization.manager import tr
+from services.auto_delete import (
+    FSUB_VERIFY_DELETE_SECONDS,
+    START_WELCOME_AUTO_DELETE_SECONDS,
+    TEMP_ALERT_AUTO_DELETE_SECONDS,
+    schedule_object_delete,
+)
 from services.file_delivery import send_file_to_pm
 from services.force_sub import ForceSubscribeService
 from services.premium import format_quota_exceeded_text
@@ -48,6 +54,12 @@ from utils.security import escape_html
 from utils.telegram_ui import is_media_message, safe_edit_or_send
 from utils.time_utils import IST_TZ, ensure_utc, format_uptime, ist_now
 from utils.ui import render_screen
+from utils.welcome_media import (
+    WELCOME_ASSET_FILE_ID_CACHE,
+    clear_welcome_asset_cache,
+    extract_media_file_id,
+    send_local_welcome_asset,
+)
 
 logger = logging.getLogger(__name__)
 router = Router(name="user_start")
@@ -58,26 +70,16 @@ _LAST_BANNER_INDEX_BY_USER: dict[int, int] = {}
 _MAX_ROTATION_TRACK = 5000
 _PAID_LOCK = asyncio.Lock()
 WELCOME_INTRO_SECONDS = 5.0
-_WELCOME_INTRO_FILE_ID_CACHE: dict[str, str] = {}
+_WELCOME_INTRO_FILE_ID_CACHE = WELCOME_ASSET_FILE_ID_CACHE
 
 
 def clear_welcome_intro_cache() -> None:
     """Clear optional in-memory welcome intro file_id cache."""
-    _WELCOME_INTRO_FILE_ID_CACHE.clear()
+    clear_welcome_asset_cache()
 
 
 def _extract_media_file_id(sent_msg: object, *, is_gif: bool) -> str:
-    if sent_msg is None:
-        return ""
-    if is_gif:
-        anim = getattr(sent_msg, "animation", None)
-        fid = getattr(anim, "file_id", "") if anim is not None else ""
-        return fid if isinstance(fid, str) else ""
-    photos = getattr(sent_msg, "photo", None) or ()
-    if isinstance(photos, (list, tuple)) and photos:
-        fid = getattr(photos[-1], "file_id", "")
-        return fid if isinstance(fid, str) else ""
-    return ""
+    return extract_media_file_id(sent_msg, is_gif=is_gif)
 
 
 async def _send_and_delete_welcome_intro(
@@ -91,45 +93,13 @@ async def _send_and_delete_welcome_intro(
         return False
 
     wait_s = WELCOME_INTRO_SECONDS if delay_seconds is None else max(0.0, float(delay_seconds))
-    resolved = intro_path.resolve()
-    cache_key = str(resolved)
-    is_gif = intro_path.suffix.lower() == ".gif"
-    sender_name = "answer_animation" if is_gif else "answer_photo"
-    sender = getattr(target_message, sender_name, None)
-    if sender is None:
-        return False
-
-    sent_intro = None
-    cached_id = _WELCOME_INTRO_FILE_ID_CACHE.get(cache_key, "")
-    if cached_id:
-        try:
-            kwargs = {"animation": cached_id} if is_gif else {"photo": cached_id}
-            sent_intro = await sender(**kwargs)
-        except Exception as exc:
-            logger.debug(
-                "Cached welcome intro file_id failed (%s); re-uploading local file %s.",
-                type(exc).__name__,
-                resolved,
-            )
-            _WELCOME_INTRO_FILE_ID_CACHE.pop(cache_key, None)
-
+    sent_intro = await send_local_welcome_asset(
+        target_message,
+        asset_path=intro_path,
+        fallback_to_text=False,
+    )
     if sent_intro is None:
-        try:
-            local_file = FSInputFile(str(resolved))
-            kwargs = {"animation": local_file} if is_gif else {"photo": local_file}
-            sent_intro = await sender(**kwargs)
-        except Exception as exc:
-            logger.warning(
-                "Local welcome intro send failed (%s: %s) at path=%s; continuing to /start menu.",
-                type(exc).__name__,
-                exc,
-                resolved,
-            )
-            return False
-
-        new_fid = _extract_media_file_id(sent_intro, is_gif=is_gif)
-        if new_fid:
-            _WELCOME_INTRO_FILE_ID_CACHE[cache_key] = new_fid
+        return False
 
     if wait_s > 0:
         await asyncio.sleep(wait_s)
@@ -244,7 +214,7 @@ async def _send_start_banner(
     reply_markup: object,
     settings: Settings,
     user_id: int = 0,
-) -> None:
+) -> Message | None:
     """Send rotating banner: BANNER_URLS -> BANNER_URL -> 5 local banners -> text fallback."""
     # 1. Rotating remote URLs / file_ids (BANNER_URLS)
     if settings.banner_urls:
@@ -253,12 +223,11 @@ async def _send_start_banner(
         try_order = [first_url] + [u for idx, u in enumerate(url_pool) if idx != start_idx]
         for candidate in try_order:
             try:
-                await target_message.answer_photo(
+                return await target_message.answer_photo(
                     photo=str(candidate),
                     caption=caption,
                     reply_markup=reply_markup,
                 )
-                return
             except Exception as exc:
                 logger.warning(
                     "BANNER_URLS photo failed (%s: %s) for %r; trying next banner.",
@@ -271,12 +240,11 @@ async def _send_start_banner(
     # 2. Single BANNER_URL fallback
     if settings.banner_url:
         try:
-            await target_message.answer_photo(
+            return await target_message.answer_photo(
                 photo=settings.banner_url,
                 caption=caption,
                 reply_markup=reply_markup,
             )
-            return
         except Exception as exc:
             logger.warning(
                 "BANNER_URL photo failed (%s: %s) for %r; trying local rotating banners.",
@@ -294,12 +262,11 @@ async def _send_start_banner(
         for banner_path in ordered_paths:
             resolved = banner_path.resolve()
             try:
-                await target_message.answer_photo(
+                return await target_message.answer_photo(
                     photo=FSInputFile(str(resolved)),
                     caption=caption,
                     reply_markup=reply_markup,
                 )
-                return
             except Exception as exc:
                 logger.error(
                     "Local banner photo failed (%s: %s) at path=%s; trying fallback.",
@@ -314,7 +281,7 @@ async def _send_start_banner(
             BANNER_PHOTO_PATH.resolve(),
         )
 
-    await target_message.answer(
+    return await target_message.answer(
         caption,
         reply_markup=reply_markup,
         link_preview_options=_NO_PREVIEW,
@@ -351,10 +318,11 @@ async def cmd_start(
             done_token = payload[5:].strip()
             if cache and done_token:
                 await cache.delete(f"done:{done_token}")
-            await message.answer(
+            sent_done = await message.answer(
                 tr(t, "start_done_above", "✅ Your file has been sent above."),
                 link_preview_options=_NO_PREVIEW,
             )
+            schedule_object_delete(sent_done, delay_seconds=TEMP_ALERT_AUTO_DELETE_SECONDS, bot=bot)
             return
         if payload.startswith("mv_"):
             mv_token = payload[3:].strip()
@@ -365,7 +333,8 @@ async def cmd_start(
             )
             if not allowed:
                 if tier_info.get("error"):
-                    await message.answer(tr(t, "quota_error_text"), link_preview_options=_NO_PREVIEW)
+                    sent_err = await message.answer(tr(t, "quota_error_text"), link_preview_options=_NO_PREVIEW)
+                    schedule_object_delete(sent_err, delay_seconds=TEMP_ALERT_AUTO_DELETE_SECONDS, bot=bot)
                     return
                 await message.answer(
                     format_quota_exceeded_text(tier_info["daily_limit"], t=t),
@@ -396,10 +365,11 @@ async def cmd_start(
                     logger.warning("Deep-link search photo failed (%s); falling back to text.", type(exc).__name__)
                     await render_screen(message, text=text, reply_markup=kb, photo=None)
                 return
-            await message.answer(
+            sent_fb = await message.answer(
                 tr(t, "start_mv_fallback", "Please type the movie name below to search our library."),
                 link_preview_options=_NO_PREVIEW,
             )
+            schedule_object_delete(sent_fb, delay_seconds=TEMP_ALERT_AUTO_DELETE_SECONDS, bot=bot)
             return
         if payload.startswith("movie_"):
             movie_key = payload[6:].strip().lower()
@@ -453,10 +423,11 @@ async def cmd_start(
                     logger.warning("Movie deep-link photo failed (%s); falling back to text.", type(exc).__name__)
                     await render_screen(message, text=text, reply_markup=kb, photo=None)
                 return
-            await message.answer(
+            sent_fb = await message.answer(
                 tr(t, "start_mv_fallback", "Please type the movie name below to search our library."),
                 link_preview_options=_NO_PREVIEW,
             )
+            schedule_object_delete(sent_fb, delay_seconds=TEMP_ALERT_AUTO_DELETE_SECONDS, bot=bot)
             return
         if payload.startswith(("get_", "file_")):
             fp_token = payload.split("_", 1)[1].strip()
@@ -469,7 +440,8 @@ async def cmd_start(
             if not doc and resolved_fp:
                 doc = await repos.db["files"].find_one({"fingerprint": {"$regex": f"^{re.escape(resolved_fp)}"}})
             if not doc:
-                await message.answer(t("file_not_found"), link_preview_options=_NO_PREVIEW)
+                sent_nf = await message.answer(t("file_not_found"), link_preview_options=_NO_PREVIEW)
+                schedule_object_delete(sent_nf, delay_seconds=TEMP_ALERT_AUTO_DELETE_SECONDS, bot=bot)
                 return
 
             paid_key = f"dlpaid:{fp_token}:{uid}"
@@ -488,7 +460,8 @@ async def cmd_start(
                 )
                 if not allowed:
                     if tier_info.get("error"):
-                        await message.answer(tr(t, "quota_error_text"), link_preview_options=_NO_PREVIEW)
+                        sent_err = await message.answer(tr(t, "quota_error_text"), link_preview_options=_NO_PREVIEW)
+                        schedule_object_delete(sent_err, delay_seconds=TEMP_ALERT_AUTO_DELETE_SECONDS, bot=bot)
                         return
                     await message.answer(
                         format_quota_exceeded_text(tier_info["daily_limit"], t=t),
@@ -511,7 +484,8 @@ async def cmd_start(
                         await premium.refund_request(uid, is_admin=is_admin)
                     elif already_paid and cache:
                         await cache.set_json(paid_key, {"ok": True}, ttl=900)
-                await message.answer(t("file_not_found"), link_preview_options=_NO_PREVIEW)
+                sent_nf = await message.answer(t("file_not_found"), link_preview_options=_NO_PREVIEW)
+                schedule_object_delete(sent_nf, delay_seconds=TEMP_ALERT_AUTO_DELETE_SECONDS, bot=bot)
             return
 
     if uid > 0 and hasattr(premium, "maybe_activate_free_trial"):
@@ -533,7 +507,18 @@ async def cmd_start(
         movie_group=ident["movie_group"],
         update_channel=ident["update_channel"],
     )
-    await _send_start_banner(message, caption=caption, reply_markup=kb, settings=settings, user_id=uid)
+    sent_welcome = await _send_start_banner(message, caption=caption, reply_markup=kb, settings=settings, user_id=uid)
+    if sent_welcome is not None:
+        schedule_object_delete(
+            sent_welcome,
+            delay_seconds=START_WELCOME_AUTO_DELETE_SECONDS,
+            bot=bot,
+        )
+    schedule_object_delete(
+        message,
+        delay_seconds=START_WELCOME_AUTO_DELETE_SECONDS,
+        bot=bot,
+    )
 
 
 def _pick_home_banner_photo(settings: Settings, user_id: int) -> object | None:
@@ -826,14 +811,34 @@ async def cb_verify_force_sub(
 ) -> None:
     missing = await force_sub.missing_channels(bot, callback.from_user.id, bypass_cache=True)
     if missing:
-        await callback.answer(t("force_sub_missing"), show_alert=True)
+        await callback.answer(t("force_sub_missing"), show_alert=False)
         return
-    await callback.answer(t("force_sub_verified"), show_alert=True)
+    verified_text = t("force_sub_verified")
+    await callback.answer(verified_text, show_alert=False)
+    if callback.message:
+        schedule_object_delete(
+            callback.message,
+            delay_seconds=FSUB_VERIFY_DELETE_SECONDS,
+            bot=bot,
+        )
+        badge_text = verified_text if verified_text.lstrip().startswith("✅") else f"✅ {verified_text}"
+        try:
+            success_msg = await callback.message.answer(badge_text, link_preview_options=_NO_PREVIEW)
+        except Exception as exc:
+            logger.debug("Force-sub verification success notice skipped (%s).", type(exc).__name__)
+            success_msg = None
+        if success_msg is not None:
+            schedule_object_delete(
+                success_msg,
+                delay_seconds=FSUB_VERIFY_DELETE_SECONDS,
+                bot=bot,
+            )
     caption, ident = await _render_start_caption(
         settings=settings,
         repos=repos,
         db_manager=db_manager,
         t=t,
+        user_name=getattr(callback.from_user, "first_name", "") if callback.from_user else "",
     )
     kb = main_menu_keyboard(
         t,
@@ -842,13 +847,19 @@ async def cb_verify_force_sub(
         update_channel=ident["update_channel"],
     )
     if callback.message:
-        await _send_start_banner(
+        sent_welcome = await _send_start_banner(
             callback.message,
             caption=caption,
             reply_markup=kb,
             settings=settings,
             user_id=callback.from_user.id if callback.from_user else 0,
         )
+        if sent_welcome is not None:
+            schedule_object_delete(
+                sent_welcome,
+                delay_seconds=START_WELCOME_AUTO_DELETE_SECONDS,
+                bot=bot,
+            )
 
 
 async def _send_developer_profile(

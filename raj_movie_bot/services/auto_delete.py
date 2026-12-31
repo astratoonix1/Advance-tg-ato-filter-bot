@@ -18,8 +18,75 @@ from utils.time_utils import utc_now
 logger = logging.getLogger(__name__)
 
 AUDIO_AUTO_DELETE_SECONDS = 180
+FSUB_VERIFY_DELETE_SECONDS = 5
+FSUB_PROMPT_AUTO_DELETE_SECONDS = 30
+START_WELCOME_AUTO_DELETE_SECONDS = 15
+TEMP_ALERT_AUTO_DELETE_SECONDS = 15
 _BACKGROUND_DELETE_TASKS: set[asyncio.Task[None]] = set()
 _PENDING_EPHEMERAL_KEYS: set[tuple[int, int]] = set()
+
+
+def schedule_object_delete(
+    target_message: Any,
+    *,
+    delay_seconds: float,
+    bot: Any | None = None,
+) -> asyncio.Task[None] | None:
+    """Schedule a non-blocking background task to delete a Message object after delay_seconds.
+
+    Tries ``target_message.delete()`` first (works for real aiogram Messages and mocks),
+    and falls back to ``bot.delete_message(chat_id, message_id)`` when available.
+    Safely ignores all Telegram/permission errors so deleted/restricted chats never break flows.
+    """
+    if target_message is None:
+        return None
+    delay = float(delay_seconds or 0)
+    if delay <= 0:
+        return None
+
+    chat_obj = getattr(target_message, "chat", None)
+    cid = int(getattr(chat_obj, "id", 0) or 0) if chat_obj is not None else 0
+    mid = int(getattr(target_message, "message_id", 0) or 0)
+    del_fn = getattr(target_message, "delete", None)
+    can_bot_delete = bot is not None and hasattr(bot, "delete_message") and cid != 0 and mid > 0
+    if not callable(del_fn) and not can_bot_delete:
+        return None
+
+    dedup_key = (cid, mid) if (cid != 0 and mid > 0) else (0, id(target_message))
+    if dedup_key in _PENDING_EPHEMERAL_KEYS:
+        return None
+
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return None
+
+    _PENDING_EPHEMERAL_KEYS.add(dedup_key)
+
+    async def _delete_later() -> None:
+        try:
+            await asyncio.sleep(delay)
+            if callable(del_fn):
+                await del_fn()
+            elif can_bot_delete:
+                await bot.delete_message(chat_id=cid, message_id=mid)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.debug(
+                "Object auto-delete skipped (chat=%s msg=%s): %s: %s",
+                cid,
+                mid,
+                type(exc).__name__,
+                exc,
+            )
+        finally:
+            _PENDING_EPHEMERAL_KEYS.discard(dedup_key)
+
+    task = loop.create_task(_delete_later())
+    _BACKGROUND_DELETE_TASKS.add(task)
+    task.add_done_callback(_BACKGROUND_DELETE_TASKS.discard)
+    return task
 
 
 def schedule_ephemeral_delete(
