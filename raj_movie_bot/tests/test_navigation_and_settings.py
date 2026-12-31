@@ -69,7 +69,9 @@ class TestNavigationAndSettings(unittest.TestCase):
         self.assertNotIn("Update Channel:", fn_block)
         self.assertNotIn("Support Group:", fn_block)
         self.assertNotIn("https://t.me/", fn_block)
-        self.assertIn("Bot Status:", fn_block)
+        self.assertIn("get_ist_greeting_key", fn_block)
+        self.assertIn("start_default_body", fn_block)
+        self.assertNotIn("start_bot_status", fn_block)
 
         # Global link_preview_is_disabled in bot.py + explicit _NO_PREVIEW in telegram_ui.py
         bot_py = (ROOT / "bot.py").read_text(encoding="utf-8")

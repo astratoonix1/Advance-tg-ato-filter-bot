@@ -70,12 +70,15 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         # Start & Core Screens
         "welcome_greeting": "Welcome, <b>{name}</b>!",
         "welcome_subtitle": "Your complete authorized movie discovery, indexing, and auto-filter ecosystem.",
+        "greeting_morning": "GOOD MORNING",
+        "greeting_afternoon": "GOOD AFTERNOON",
+        "greeting_evening": "GOOD EVENING",
+        "greeting_night": "GOOD NIGHT",
         "start_default_body": (
-            "🎬 <b>Hi! I'm Advance Auto-Filter Movie Bot</b>\n"
-            "Just send me any movie or web series name right here, and I'll find it for you in seconds.\n\n"
-            "• Fast Search &amp; Instant Delivery\n"
-            "• Daily New Movies &amp; Series\n"
-            "• Smart Auto-Filter &amp; Suggestions"
+            "<b>JAI SHRI RAM</b>\n\n"
+            "<b>HEY {user_name}, {time_greeting}</b>\n\n"
+            "<b>I AM {bot_name}, THE MOST POWERFUL AUTO FILTER BOT WITH\n"
+            "PREMIUM FEATURES.</b>"
         ),
         "start_bot_status": "• <b>Bot Status:</b> {status}",
         "status_online": "Online",
@@ -550,12 +553,15 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         # Start & Core Screens
         "welcome_greeting": "स्वागत है, <b>{name}</b>!",
         "welcome_subtitle": "आपका अधिकृत मूवी खोज, इंडेक्सिंग और ऑटो-फ़िल्टर प्लेटफ़ॉर्म।",
+        "greeting_morning": "सुप्रभात",
+        "greeting_afternoon": "नमस्कार",
+        "greeting_evening": "शुभ संध्या",
+        "greeting_night": "शुभ रात्रि",
         "start_default_body": (
-            "🎬 <b>नमस्ते! मैं Advance Auto-Filter Movie Bot हूँ</b>\n"
-            "बस किसी भी मूवी या वेब सीरीज़ का नाम यहाँ भेजें, और मैं कुछ ही सेकंड में आपके लिए खोज दूँगा।\n\n"
-            "• तेज़ खोज और तुरंत डिलीवरी\n"
-            "• रोज़ नई फिल्में और सीरीज़\n"
-            "• स्मार्ट ऑटो-फ़िल्टर और सुझाव"
+            "<b>जय श्री राम</b>\n\n"
+            "<b>नमस्ते {user_name}, {time_greeting}</b>\n\n"
+            "<b>मैं {bot_name} हूँ, प्रीमियम फ़ीचर्स वाला सबसे शक्तिशाली\n"
+            "ऑटो फ़िल्टर बॉट।</b>"
         ),
         "start_bot_status": "• <b>बॉट स्थिति:</b> {status}",
         "status_online": "ऑनलाइन",
@@ -1030,12 +1036,15 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         # Start & Core Screens
         "welcome_greeting": "স্বাগতম, <b>{name}</b>!",
         "welcome_subtitle": "আপনার অনুমোদিত সিনেমা অনুসন্ধান, ইনডেক্সিং ও অটো-ফিল্টার সিস্টেম।",
+        "greeting_morning": "সুপ্রভাত",
+        "greeting_afternoon": "শুভ অপরাহ্ণ",
+        "greeting_evening": "শুভ সন্ধ্যা",
+        "greeting_night": "শুভ রাত্রি",
         "start_default_body": (
-            "🎬 <b>হ্যালো! আমি Advance Auto-Filter Movie Bot</b>\n"
-            "যেকোনো সিনেমা বা ওয়েব সিরিজের নাম এখানে পাঠান, কয়েক সেকেন্ডেই আমি খুঁজে দেব।\n\n"
-            "• দ্রুত সার্চ ও তাৎক্ষণিক ডেলিভারি\n"
-            "• প্রতিদিন নতুন সিনেমা ও সিরিজ\n"
-            "• স্মার্ট অটো-ফিল্টার ও সাজেশন"
+            "<b>জয় শ্রী রাম</b>\n\n"
+            "<b>হ্যালো {user_name}, {time_greeting}</b>\n\n"
+            "<b>আমি {bot_name}, প্রিমিয়াম ফিচারসহ সবচেয়ে শক্তিশালী\n"
+            "অটো ফিল্টার বট।</b>"
         ),
         "start_bot_status": "• <b>বট স্ট্যাটাস:</b> {status}",
         "status_online": "অনলাইন",
@@ -1510,12 +1519,15 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         # Start & Core Screens
         "welcome_greeting": "স্বাগতম, <b>{name}</b>!",
         "welcome_subtitle": "আপোনাৰ অনুমোদিত চিনেমা অনুসন্ধান, ইণ্ডেক্সিং আৰু অটো-ফিল্টাৰ ব্যৱস্থা।",
+        "greeting_morning": "সুপ্ৰভাত",
+        "greeting_afternoon": "শুভ আবেলি",
+        "greeting_evening": "শুভ সন্ধিয়া",
+        "greeting_night": "শুভ ৰাত্ৰি",
         "start_default_body": (
-            "🎬 <b>নমস্কাৰ! মই Advance Auto-Filter Movie Bot</b>\n"
-            "যিকোনো চিনেমা বা ৱেব ছিৰিজৰ নাম ইয়াত পঠিয়াওক, কেইছেকেণ্ডমানতে মই বিচাৰি দিম।\n\n"
-            "• দ্ৰুত অনুসন্ধান আৰু তৎক্ষণাত ডেলিভাৰী\n"
-            "• প্ৰতিদিনে নতুন চিনেমা আৰু ছিৰিজ\n"
-            "• স্মাৰ্ট অটো-ফিল্টাৰ আৰু পৰামৰ্শ"
+            "<b>জয় শ্ৰী ৰাম</b>\n\n"
+            "<b>নমস্কাৰ {user_name}, {time_greeting}</b>\n\n"
+            "<b>মই {bot_name}, প্ৰিমিয়াম ফিচাৰসহ আটাইতকৈ শক্তিশালী\n"
+            "অটো ফিল্টাৰ বট।</b>"
         ),
         "start_bot_status": "• <b>বট স্থিতি:</b> {status}",
         "status_online": "অনলাইন",

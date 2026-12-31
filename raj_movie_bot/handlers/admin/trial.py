@@ -8,7 +8,9 @@
 
 from __future__ import annotations
 
-from aiogram import F, Router
+import logging
+
+from aiogram import Bot, F, Router
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
@@ -20,6 +22,7 @@ from utils.log_channel import LogChannelService
 from utils.time_utils import format_duration
 from utils.ui import render_screen
 
+logger = logging.getLogger(__name__)
 router = Router(name="admin_trial")
 
 _VALID_UNITS = ("minutes", "hours", "days")
@@ -125,6 +128,7 @@ async def msg_trial_value(
     message: Message,
     repos: DatabaseRepositories,
     state: FSMContext,
+    bot: Bot | None = None,
     cache=None,
     log_channel: LogChannelService | None = None,
 ) -> None:
@@ -142,7 +146,7 @@ async def msg_trial_value(
     max_val = _UNIT_MAX[unit]
     _, plural = _UNIT_LABELS[unit]
 
-    if not raw.isdigit():
+    if not (raw.isascii() and raw.isdigit()):
         await message.answer(
             f"⚠️ Please send a valid positive whole number of {plural.lower()} (1–{max_val}), or /cancel.",
             reply_markup=admin_trial_cancel_keyboard(),
@@ -156,29 +160,51 @@ async def msg_trial_value(
         )
         return
 
-    existing = await repos.get_free_trial_config()
-    saved = await repos.set_free_trial_config(
-        enabled=True,
-        unit=unit,
-        value=value,
-        daily_limit=int(existing.get("daily_limit") or 0),
-    )
+    actor_id = message.from_user.id if message.from_user else 0
+    try:
+        existing = await repos.get_free_trial_config()
+        saved = await repos.set_free_trial_config(
+            enabled=True,
+            unit=unit,
+            value=value,
+            daily_limit=int(existing.get("daily_limit") or 0),
+        )
+    except Exception:
+        logger.exception("Failed saving Free Trial config (unit=%s, value=%s, actor_id=%s)", unit, value, actor_id)
+        await message.answer(
+            "⚠️ Failed to save Free Trial setting. Please try again.",
+            reply_markup=admin_trial_cancel_keyboard(),
+        )
+        return
+
     if cache is not None:
         try:
             await cache.delete("free_trial_config")
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Failed clearing free_trial_config cache: %s", exc)
     await state.clear()
 
-    actor_id = message.from_user.id if message.from_user else 0
     dur_label = _format_trial_duration_label(unit, value, int(saved["duration_seconds"]))
-    await repos.log_activity(
-        "admin_trial_config",
-        actor_id=actor_id,
-        details={"enabled": True, "unit": unit, "value": value, "duration_seconds": saved["duration_seconds"]},
-    )
-    if log_channel is not None and actor_id:
-        await log_channel.admin_action(actor_id, f"Set Free Trial: ON ({dur_label})")
+    try:
+        await repos.log_activity(
+            "admin_trial_config",
+            f"Admin {actor_id} set Free Trial to {dur_label} (ON).",
+            actor_id=actor_id,
+            metadata={"enabled": True, "unit": unit, "value": value, "duration_seconds": saved["duration_seconds"]},
+        )
+    except Exception as exc:
+        logger.warning("Failed logging admin_trial_config activity: %s", exc)
+    if bot is not None and log_channel is not None and log_channel.enabled:
+        try:
+            await log_channel.log_event(
+                bot,
+                "🎁 Free Trial Updated",
+                duration=dur_label,
+                status="ON",
+                admin_id=actor_id,
+            )
+        except Exception as exc:
+            logger.warning("Failed publishing Free Trial event to log channel: %s", exc)
 
     text, kb = await _render_trial_screen(repos)
     await message.answer(f"✅ Free Trial updated to <b>{dur_label}</b> and enabled.\n\n{text}", reply_markup=kb)
@@ -188,40 +214,59 @@ async def msg_trial_value(
 async def cb_trial_toggle(
     callback: CallbackQuery,
     repos: DatabaseRepositories,
+    bot: Bot | None = None,
     cache=None,
     log_channel: LogChannelService | None = None,
 ) -> None:
-    cfg = await repos.get_free_trial_config()
-    duration_seconds = int(cfg.get("duration_seconds") or 0)
-    currently_enabled = bool(cfg.get("enabled", False))
-    if not currently_enabled and duration_seconds <= 0:
-        await callback.answer(
-            "Please select Minutes, Hours, or Days first to set trial duration.",
-            show_alert=True,
+    actor_id = callback.from_user.id if callback.from_user else 0
+    try:
+        cfg = await repos.get_free_trial_config()
+        duration_seconds = int(cfg.get("duration_seconds") or 0)
+        currently_enabled = bool(cfg.get("enabled", False))
+        if not currently_enabled and duration_seconds <= 0:
+            await callback.answer(
+                "Please select Minutes, Hours, or Days first to set trial duration.",
+                show_alert=True,
+            )
+            return
+
+        new_enabled = not currently_enabled
+        await repos.set_free_trial_config(
+            enabled=new_enabled,
+            unit=str(cfg.get("unit") or "days"),
+            value=int(cfg.get("value") or 0),
+            daily_limit=int(cfg.get("daily_limit") or 0),
         )
+    except Exception:
+        logger.exception("Failed toggling Free Trial (actor_id=%s)", actor_id)
+        await callback.answer("Failed to update Free Trial setting.", show_alert=True)
         return
 
-    new_enabled = not currently_enabled
-    await repos.set_free_trial_config(
-        enabled=new_enabled,
-        unit=str(cfg.get("unit") or "days"),
-        value=int(cfg.get("value") or 0),
-        daily_limit=int(cfg.get("daily_limit") or 0),
-    )
     if cache is not None:
         try:
             await cache.delete("free_trial_config")
-        except Exception:
-            pass
-    actor_id = callback.from_user.id if callback.from_user else 0
+        except Exception as exc:
+            logger.warning("Failed clearing free_trial_config cache: %s", exc)
     state_label = "ON" if new_enabled else "OFF"
-    await repos.log_activity(
-        "admin_trial_toggle",
-        actor_id=actor_id,
-        details={"enabled": new_enabled},
-    )
-    if log_channel is not None and actor_id:
-        await log_channel.admin_action(actor_id, f"Free Trial toggled {state_label}")
+    try:
+        await repos.log_activity(
+            "admin_trial_toggle",
+            f"Admin {actor_id} toggled Free Trial {state_label}.",
+            actor_id=actor_id,
+            metadata={"enabled": new_enabled},
+        )
+    except Exception as exc:
+        logger.warning("Failed logging admin_trial_toggle activity: %s", exc)
+    if bot is not None and log_channel is not None and log_channel.enabled:
+        try:
+            await log_channel.log_event(
+                bot,
+                "🎁 Free Trial Toggled",
+                status=state_label,
+                admin_id=actor_id,
+            )
+        except Exception as exc:
+            logger.warning("Failed publishing Free Trial toggle event to log channel: %s", exc)
 
     text, kb = await _render_trial_screen(repos)
     await render_screen(callback, text=text, reply_markup=kb, photo=None, preserve_media=True)
@@ -233,21 +278,44 @@ async def cb_trial_reset(
     callback: CallbackQuery,
     repos: DatabaseRepositories,
     state: FSMContext | None = None,
+    bot: Bot | None = None,
     cache=None,
     log_channel: LogChannelService | None = None,
 ) -> None:
     if state is not None:
         await state.clear()
-    await repos.set_free_trial_config(enabled=False, unit="days", value=0, daily_limit=0)
+    actor_id = callback.from_user.id if callback.from_user else 0
+    try:
+        await repos.set_free_trial_config(enabled=False, unit="days", value=0, daily_limit=0)
+    except Exception:
+        logger.exception("Failed resetting Free Trial (actor_id=%s)", actor_id)
+        await callback.answer("Failed to reset Free Trial setting.", show_alert=True)
+        return
+
     if cache is not None:
         try:
             await cache.delete("free_trial_config")
-        except Exception:
-            pass
-    actor_id = callback.from_user.id if callback.from_user else 0
-    await repos.log_activity("admin_trial_reset", actor_id=actor_id, details={"enabled": False})
-    if log_channel is not None and actor_id:
-        await log_channel.admin_action(actor_id, "Free Trial disabled and reset")
+        except Exception as exc:
+            logger.warning("Failed clearing free_trial_config cache: %s", exc)
+    try:
+        await repos.log_activity(
+            "admin_trial_reset",
+            f"Admin {actor_id} disabled and reset Free Trial.",
+            actor_id=actor_id,
+            metadata={"enabled": False},
+        )
+    except Exception as exc:
+        logger.warning("Failed logging admin_trial_reset activity: %s", exc)
+    if bot is not None and log_channel is not None and log_channel.enabled:
+        try:
+            await log_channel.log_event(
+                bot,
+                "🎁 Free Trial Reset",
+                status="OFF (Reset)",
+                admin_id=actor_id,
+            )
+        except Exception as exc:
+            logger.warning("Failed publishing Free Trial reset event to log channel: %s", exc)
 
     text, kb = await _render_trial_screen(repos)
     await render_screen(callback, text=text, reply_markup=kb, photo=None, preserve_media=True)

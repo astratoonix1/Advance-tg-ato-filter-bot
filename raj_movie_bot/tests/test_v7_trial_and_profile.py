@@ -128,8 +128,24 @@ class _FakeRepos:
     async def get_plan(self, plan_id: str):
         return None
 
-    async def log_activity(self, action: str, *, actor_id: int = 0, details=None) -> None:
-        self.logs.append({"action": action, "actor_id": actor_id, "details": details})
+    async def log_activity(
+        self,
+        event_type: str,
+        message: str,
+        *,
+        level: str = "INFO",
+        actor_id: int | None = None,
+        metadata: dict | None = None,
+    ) -> None:
+        self.logs.append(
+            {
+                "event_type": event_type,
+                "message": message,
+                "level": level,
+                "actor_id": actor_id,
+                "metadata": metadata or {},
+            }
+        )
 
 
 class _FakeFSMContext:
@@ -193,9 +209,13 @@ class TestAdminFreeTrial(unittest.TestCase):
         self.assertIn("admin:trial:reset", trial_cbs)
 
     def test_fsm_minutes_hours_days_toggle_and_reset(self) -> None:
+        from utils.log_channel import LogChannelService
+
         async def _run() -> None:
             repos = _FakeRepos()
             state = _FakeFSMContext()
+            fake_bot = SimpleNamespace(send_message=AsyncMock())
+            log_ch = LogChannelService(-1001234567890)
 
             # Opening menu initially shows OFF
             cb = _FakeCallback("admin:trial")
@@ -204,50 +224,58 @@ class TestAdminFreeTrial(unittest.TestCase):
 
             # Toggle ON before configuring should alert
             cb_bad_toggle = _FakeCallback("admin:trial:toggle")
-            await cb_trial_toggle(cb_bad_toggle, repos)
+            await cb_trial_toggle(cb_bad_toggle, repos, bot=fake_bot, log_channel=log_ch)
             self.assertTrue(cb_bad_toggle.answers[-1][1])
 
-            # 1 Minute
+            # 1 Minute (with real LogChannelService + real log_activity signature)
             await cb_trial_pick_unit(_FakeCallback("admin:trial:unit:minutes"), state)
             self.assertEqual(state.state, TrialConfigForm.waiting_value)
-            await msg_trial_value(_FakeMessage("1"), repos, state)
+            min_msg = _FakeMessage("1")
+            await msg_trial_value(min_msg, repos, state, bot=fake_bot, log_channel=log_ch)
             cfg = await repos.get_free_trial_config()
             self.assertTrue(cfg["enabled"])
             self.assertEqual(cfg["unit"], "minutes")
             self.assertEqual(cfg["value"], 1)
             self.assertEqual(cfg["duration_seconds"], 60)
+            self.assertIn("Free Trial updated", min_msg.replies[-1])
 
             # 2 Hours
             await cb_trial_pick_unit(_FakeCallback("admin:trial:unit:hours"), state)
-            await msg_trial_value(_FakeMessage("2"), repos, state)
+            hr_msg = _FakeMessage("2")
+            await msg_trial_value(hr_msg, repos, state, bot=fake_bot, log_channel=log_ch)
             cfg = await repos.get_free_trial_config()
             self.assertEqual(cfg["duration_seconds"], 7200)
+            self.assertIn("2 Hours", hr_msg.replies[-1])
 
-            # 3 Days
+            # 3 Days (exact scenario reported by user)
             await cb_trial_pick_unit(_FakeCallback("admin:trial:unit:days"), state)
-            await msg_trial_value(_FakeMessage("3"), repos, state)
+            day_msg = _FakeMessage("3")
+            await msg_trial_value(day_msg, repos, state, bot=fake_bot, log_channel=log_ch)
             cfg = await repos.get_free_trial_config()
             self.assertEqual(cfg["duration_seconds"], 3 * 86400)
+            self.assertIn("3 Days", day_msg.replies[-1])
+            self.assertTrue(any(l["event_type"] == "admin_trial_config" for l in repos.logs))
 
             # Toggle OFF then back ON
-            await cb_trial_toggle(_FakeCallback("admin:trial:toggle"), repos)
+            await cb_trial_toggle(_FakeCallback("admin:trial:toggle"), repos, bot=fake_bot, log_channel=log_ch)
             self.assertFalse((await repos.get_free_trial_config())["enabled"])
-            await cb_trial_toggle(_FakeCallback("admin:trial:toggle"), repos)
+            await cb_trial_toggle(_FakeCallback("admin:trial:toggle"), repos, bot=fake_bot, log_channel=log_ch)
             self.assertTrue((await repos.get_free_trial_config())["enabled"])
 
             # Invalid input rejected without changing config
             await cb_trial_pick_unit(_FakeCallback("admin:trial:unit:minutes"), state)
-            bad_msg = _FakeMessage("abc")
-            await msg_trial_value(bad_msg, repos, state)
+            bad_msg = _FakeMessage("3 Days")
+            await msg_trial_value(bad_msg, repos, state, bot=fake_bot, log_channel=log_ch)
             self.assertIn("valid positive whole number", bad_msg.replies[-1])
             self.assertEqual(state.state, TrialConfigForm.waiting_value)
 
             # Reset disables & clears duration
-            await cb_trial_reset(_FakeCallback("admin:trial:reset"), repos, state)
+            await cb_trial_reset(_FakeCallback("admin:trial:reset"), repos, state, bot=fake_bot, log_channel=log_ch)
             cfg = await repos.get_free_trial_config()
             self.assertFalse(cfg["enabled"])
             self.assertEqual(cfg["duration_seconds"], 0)
             self.assertIsNone(state.state)
+            self.assertGreaterEqual(fake_bot.send_message.await_count, 5)
 
         asyncio.run(_run())
 
@@ -378,6 +406,59 @@ class TestMenuRearrangementAndProfileUI(unittest.TestCase):
                         "Your free daily quota has been exhausted. Please come back tomorrow or purchase credits/upgrade to continue.",
                         exh_txt,
                     )
+
+        asyncio.run(_run())
+
+
+class TestDynamicStartGreeting(unittest.TestCase):
+    def test_ist_greeting_windows(self) -> None:
+        from datetime import datetime
+        from handlers.user.start import get_ist_greeting_key
+        from utils.time_utils import IST_TZ
+
+        cases = [
+            (datetime(2026, 12, 31, 5, 0, tzinfo=IST_TZ), "greeting_morning"),
+            (datetime(2026, 12, 31, 11, 59, tzinfo=IST_TZ), "greeting_morning"),
+            (datetime(2026, 12, 31, 12, 0, tzinfo=IST_TZ), "greeting_afternoon"),
+            (datetime(2026, 12, 31, 16, 59, tzinfo=IST_TZ), "greeting_afternoon"),
+            (datetime(2026, 12, 31, 17, 0, tzinfo=IST_TZ), "greeting_evening"),
+            (datetime(2026, 12, 31, 20, 59, tzinfo=IST_TZ), "greeting_evening"),
+            (datetime(2026, 12, 31, 21, 0, tzinfo=IST_TZ), "greeting_night"),
+            (datetime(2026, 12, 31, 4, 59, tzinfo=IST_TZ), "greeting_night"),
+        ]
+        for dt, expected in cases:
+            self.assertEqual(get_ist_greeting_key(dt), expected)
+
+    def test_start_caption_short_format_all_languages(self) -> None:
+        from datetime import datetime
+        from handlers.user.start import _render_start_caption
+        from utils.time_utils import IST_TZ
+
+        async def _run() -> None:
+            i18n = LocalizationManager("en")
+            repos = _FakeRepos()
+            settings = _make_settings()
+            settings = Settings(**{**settings.__dict__, "bot_name": "Tonny Bot"})
+            morning_dt = datetime(2026, 12, 31, 8, 30, tzinfo=IST_TZ)
+
+            for lang in ("en", "hi", "bn", "as"):
+                t_fn = lambda key, _l=lang, **kw: i18n.translate(_l, key, **kw)
+                caption, _ = await _render_start_caption(
+                    settings=settings,
+                    repos=repos,
+                    db_manager=None,
+                    t=t_fn,
+                    user_name="raj",
+                    now=morning_dt,
+                )
+                self.assertIn("RAJ", caption)
+                self.assertIn("TONNY BOT", caption)
+                self.assertNotIn("•", caption)
+                if lang == "en":
+                    self.assertIn("JAI SHRI RAM", caption)
+                    self.assertIn("HEY RAJ, GOOD MORNING", caption)
+                    self.assertIn("I AM TONNY BOT, THE MOST POWERFUL AUTO FILTER BOT WITH", caption)
+                    self.assertIn("PREMIUM FEATURES.", caption)
 
         asyncio.run(_run())
 

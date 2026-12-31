@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 import asyncio
 import logging
 import re
@@ -43,7 +44,7 @@ from services.force_sub import ForceSubscribeService
 from services.premium import format_quota_exceeded_text
 from utils.security import escape_html
 from utils.telegram_ui import is_media_message, safe_edit_or_send
-from utils.time_utils import format_uptime
+from utils.time_utils import IST_TZ, ensure_utc, format_uptime, ist_now
 from utils.ui import render_screen
 
 logger = logging.getLogger(__name__)
@@ -72,34 +73,60 @@ _ADMIN_HELP_SECTION = (
 )
 
 
+def get_ist_greeting_key(now: datetime | None = None) -> str:
+    """Return localization key based on current IST (Asia/Kolkata) hour."""
+    current_ist = ensure_utc(now).astimezone(IST_TZ) if now is not None else ist_now()
+    hour = current_ist.hour
+    if 5 <= hour <= 11:
+        return "greeting_morning"
+    if 12 <= hour <= 16:
+        return "greeting_afternoon"
+    if 17 <= hour <= 20:
+        return "greeting_evening"
+    return "greeting_night"
+
+
 async def _render_start_caption(
     *,
     settings: Settings,
     repos: DatabaseRepositories,
     db_manager: DatabaseManager,
     t: Translator,
+    user_name: str = "",
+    now: datetime | None = None,
 ) -> tuple[str, dict[str, str]]:
-    """Build clean minimal /start caption with zero raw URLs or Owner lines."""
+    """Build clean minimal short dynamic IST /start caption with zero raw URLs or Owner lines."""
     del db_manager
     profile = await repos.get_setting("bot_profile", {}) or {}
-    flags = await repos.get_setting("runtime_flags", {}) or {}
     ident = resolve_operator_identity(settings, profile)
-
-    maintenance_on = bool(flags.get("maintenance_mode", settings.maintenance_mode_default))
-    bot_status = (
-        tr(t, "status_maintenance", "Maintenance")
-        if maintenance_on
-        else tr(t, "status_online", "Online")
-    )
 
     custom_welcome = str(profile.get("welcome_message") or "").strip()
     if custom_welcome:
-        body = escape_html(custom_welcome)
-    else:
-        body = tr(t, "start_default_body")
+        return escape_html(custom_welcome), ident
 
-    status_line = tr(t, "start_bot_status", "• <b>Bot Status:</b> {status}", status=bot_status)
-    caption = f"{body}\n\n{status_line}"
+    clean_user = (user_name or "").strip().upper() or "FRIEND"
+    safe_user = escape_html(clean_user)
+    greeting_key = get_ist_greeting_key(now)
+    default_greeting = {
+        "greeting_morning": "GOOD MORNING",
+        "greeting_afternoon": "GOOD AFTERNOON",
+        "greeting_evening": "GOOD EVENING",
+        "greeting_night": "GOOD NIGHT",
+    }[greeting_key]
+    time_greeting = tr(t, greeting_key, default_greeting)
+    bot_name_upper = escape_html((settings.bot_name or "Advance Auto-Filter Movie Bot").strip().upper())
+
+    caption = tr(
+        t,
+        "start_default_body",
+        "<b>JAI SHRI RAM</b>\n\n"
+        "<b>HEY {user_name}, {time_greeting}</b>\n\n"
+        "<b>I AM {bot_name}, THE MOST POWERFUL AUTO FILTER BOT WITH\n"
+        "PREMIUM FEATURES.</b>",
+        user_name=safe_user,
+        time_greeting=time_greeting,
+        bot_name=bot_name_upper,
+    )
     return caption, ident
 
 
@@ -346,6 +373,7 @@ async def cmd_start(
         repos=repos,
         db_manager=db_manager,
         t=t,
+        user_name=getattr(message.from_user, "first_name", "") if message.from_user else "",
     )
     kb = main_menu_keyboard(
         t,
@@ -383,6 +411,7 @@ async def cb_home(
         repos=repos,
         db_manager=db_manager,
         t=t,
+        user_name=getattr(callback.from_user, "first_name", "") if callback.from_user else "",
     )
     kb = main_menu_keyboard(
         t,
