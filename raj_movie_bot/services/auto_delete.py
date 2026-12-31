@@ -17,6 +17,62 @@ from utils.time_utils import utc_now
 
 logger = logging.getLogger(__name__)
 
+AUDIO_AUTO_DELETE_SECONDS = 180
+_BACKGROUND_DELETE_TASKS: set[asyncio.Task[None]] = set()
+_PENDING_EPHEMERAL_KEYS: set[tuple[int, int]] = set()
+
+
+def schedule_ephemeral_delete(
+    bot: Any,
+    chat_id: int,
+    message_id: int,
+    *,
+    delay_seconds: int = AUDIO_AUTO_DELETE_SECONDS,
+) -> asyncio.Task[None] | None:
+    """Schedule a non-blocking background task to delete a message after delay_seconds.
+
+    Safely ignores errors if the user already deleted the message or the bot lacks access.
+    Deduplicates by (chat_id, message_id) so a message is never scheduled twice.
+    """
+    cid = int(chat_id or 0)
+    mid = int(message_id or 0)
+    delay = float(delay_seconds or 0)
+    if bot is None or not hasattr(bot, "delete_message") or cid == 0 or mid <= 0 or delay <= 0:
+        return None
+
+    key = (cid, mid)
+    if key in _PENDING_EPHEMERAL_KEYS:
+        return None
+
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return None
+
+    _PENDING_EPHEMERAL_KEYS.add(key)
+
+    async def _delete_later() -> None:
+        try:
+            await asyncio.sleep(delay)
+            await bot.delete_message(chat_id=cid, message_id=mid)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.debug(
+                "Ephemeral auto-delete skipped (chat=%s msg=%s): %s: %s",
+                cid,
+                mid,
+                type(exc).__name__,
+                exc,
+            )
+        finally:
+            _PENDING_EPHEMERAL_KEYS.discard(key)
+
+    task = loop.create_task(_delete_later())
+    _BACKGROUND_DELETE_TASKS.add(task)
+    task.add_done_callback(_BACKGROUND_DELETE_TASKS.discard)
+    return task
+
 
 def format_auto_delete_notice(minutes: int) -> str:
     """Return the auto-delete warning line, or empty string when disabled (0)."""

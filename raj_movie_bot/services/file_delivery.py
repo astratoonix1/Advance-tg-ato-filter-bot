@@ -21,6 +21,7 @@ from database.repositories import DatabaseRepositories
 from keyboards.user_kb import file_delivery_keyboard
 from services.auto_delete import append_auto_delete_notice, schedule_message_deletion
 from services.stream_links import build_watch_url
+from utils.content_protect import get_protect_content_enabled
 from utils.pagination import build_callback_data
 from utils.security import escape_html
 from utils.telegram_ui import react_with_like
@@ -112,6 +113,7 @@ async def send_file_to_pm(
     )
     caption = build_file_caption(doc, auto_delete_minutes=auto_delete_minutes)
 
+    extra_protect = {"protect_content": True} if get_protect_content_enabled() else {}
     sent_msg: Any = None
     try:
         sent_msg = await bot.copy_message(
@@ -120,6 +122,7 @@ async def send_file_to_pm(
             message_id=int(doc["message_id"]),
             caption=caption,
             reply_markup=delivery_kb,
+            **extra_protect,
         )
     except TelegramForbiddenError:
         logger.info("PM delivery blocked (user=%s has not started bot in PM).", target_uid)
@@ -132,6 +135,7 @@ async def send_file_to_pm(
                     str(doc["file_id"]),
                     caption=caption,
                     reply_markup=delivery_kb,
+                    **extra_protect,
                 )
             else:
                 sent_msg = await bot.send_document(
@@ -139,6 +143,7 @@ async def send_file_to_pm(
                     str(doc["file_id"]),
                     caption=caption,
                     reply_markup=delivery_kb,
+                    **extra_protect,
                 )
         except TelegramForbiddenError:
             logger.info("PM fallback delivery blocked (user=%s has not started bot in PM).", target_uid)

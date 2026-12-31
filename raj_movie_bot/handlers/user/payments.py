@@ -36,6 +36,7 @@ from payments.plans import (
     resolve_plan_daily_limit,
 )
 from payments.workflow import PaymentWorkflow
+from services.auto_delete import AUDIO_AUTO_DELETE_SECONDS, schedule_ephemeral_delete
 from utils.log_channel import LogChannelService
 from utils.pagination import parse_callback_data
 from utils.security import escape_html
@@ -114,6 +115,17 @@ async def _send_promo_audio(
             _VOICE_FILE_ID_CACHE[cache_key] = sent_file_id
         if uid > 0 and cooldown_seconds > 0:
             _VOICE_LAST_SENT_AT[(uid, audio_name)] = time.monotonic()
+        sent_chat = getattr(sent, "chat", None) or getattr(msg, "chat", None)
+        sent_chat_id = int(getattr(sent_chat, "id", 0) or uid or 0)
+        sent_msg_id = int(getattr(sent, "message_id", 0) or 0)
+        bot_ref = getattr(target, "bot", None) or getattr(msg, "bot", None)
+        if sent_chat_id != 0 and sent_msg_id > 0 and bot_ref is not None:
+            schedule_ephemeral_delete(
+                bot_ref,
+                sent_chat_id,
+                sent_msg_id,
+                delay_seconds=AUDIO_AUTO_DELETE_SECONDS,
+            )
     except (TelegramAPIError, OSError) as exc:
         if cached_id:
             _VOICE_FILE_ID_CACHE.pop(cache_key, None)

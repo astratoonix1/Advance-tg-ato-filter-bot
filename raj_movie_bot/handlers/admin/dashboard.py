@@ -169,7 +169,27 @@ async def cb_creator_info(
         update_channel=ident["creator_update_channel"],
         support_group=ident["creator_support_group"],
     )
-    await safe_edit_or_send(callback, text, reply_markup=kb)
+    from aiogram.types import FSInputFile
+    from branding import resolve_developer_photo_path
+    from utils.ui import render_screen
+
+    photo_candidates: list[object] = []
+    if settings.developer_photo_url:
+        photo_candidates.append(settings.developer_photo_url)
+    dev_path = resolve_developer_photo_path()
+    if dev_path is not None:
+        photo_candidates.append(FSInputFile(str(dev_path.resolve())))
+
+    shown = False
+    for candidate in photo_candidates:
+        try:
+            await render_screen(callback, text=text, reply_markup=kb, photo=candidate, preserve_media=True)
+            shown = True
+            break
+        except Exception:
+            continue
+    if not shown:
+        await safe_edit_or_send(callback, text, reply_markup=kb)
     await callback.answer()
 
 

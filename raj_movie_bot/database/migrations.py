@@ -95,6 +95,7 @@ async def _migration_001_seed_settings_and_plans(
             "tmdb_banner_enabled": True,
             "update_channel_autopost": True,
             "button_style_mode": "colorful",
+            "protect_content": False,
         },
         "payment_config": {
             "upi_id": settings.payment_upi_id,

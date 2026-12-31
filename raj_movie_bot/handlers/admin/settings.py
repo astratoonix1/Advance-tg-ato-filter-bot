@@ -20,6 +20,7 @@ from keyboards.styles import (
     normalize_button_style_mode,
     set_button_style_mode,
 )
+from utils.content_protect import set_protect_content_enabled
 from utils.log_channel import LogChannelService
 from utils.pagination import parse_callback_data
 from utils.security import escape_html, sanitize_text_input
@@ -34,6 +35,7 @@ async def _render_settings(repos: DatabaseRepositories) -> tuple[str, object]:
     autopost_on = bool(flags.get("update_channel_autopost", True))
     style_mode = normalize_button_style_mode(flags.get("button_style_mode", BUTTON_STYLE_COLORFUL))
     set_button_style_mode(style_mode)
+    protect_on = set_protect_content_enabled(flags.get("protect_content", False))
     style_label = "Colorful" if style_mode == BUTTON_STYLE_COLORFUL else "Clean White"
     text = (
         "<b>⚙️ Runtime Settings</b>\n\n"
@@ -41,6 +43,7 @@ async def _render_settings(repos: DatabaseRepositories) -> tuple[str, object]:
         f"• Force-Subscribe: <b>{'ON' if flags.get('force_sub_enabled') else 'OFF'}</b>\n"
         f"• Fuzzy Search: <b>{'ON' if flags.get('fuzzy_search_enabled', True) else 'OFF'}</b>\n"
         f"• TMDB Poster: <b>{'ON' if tmdb_banner_on else 'OFF'}</b>\n"
+        f"• Protect Content: <b>{'ON' if protect_on else 'OFF'}</b>\n"
         f"• Button Style: <b>{style_label}</b>\n"
         f"• Update Channel Autopost: <b>{'ON' if autopost_on else 'OFF'}</b>\n"
         f"• Free Daily Limit: <b>{flags.get('free_daily_search_limit', 3)}</b>\n"
@@ -57,6 +60,7 @@ async def _render_settings(repos: DatabaseRepositories) -> tuple[str, object]:
         tmdb_banner_enabled=tmdb_banner_on,
         update_channel_autopost=autopost_on,
         button_style_mode=style_mode,
+        protect_content=protect_on,
     )
     return text, kb
 
@@ -83,6 +87,7 @@ async def cb_toggle_flag(
         "fuzzy_search_enabled": True,
         "tmdb_banner_enabled": True,
         "update_channel_autopost": True,
+        "protect_content": False,
     }
     if flag != "button_style_mode" and flag not in allowed_defaults:
         await callback.answer("Unknown setting.", show_alert=True)
@@ -97,8 +102,14 @@ async def cb_toggle_flag(
         answer_text = f"Buttons: {value_display}"
     else:
         new_val = not bool(flags.get(flag, allowed_defaults[flag]))
+        if flag == "protect_content":
+            set_protect_content_enabled(new_val)
         value_display = "ON" if new_val else "OFF"
-        answer_text = f"TMDB Poster: {value_display}" if flag == "tmdb_banner_enabled" else f"{flag}: {value_display}"
+        answer_text = (
+            f"TMDB Poster: {value_display}"
+            if flag == "tmdb_banner_enabled"
+            else (f"Protect Content: {value_display}" if flag == "protect_content" else f"{flag}: {value_display}")
+        )
 
     await repos.update_setting_field("runtime_flags", flag, new_val)
     if cache is not None:

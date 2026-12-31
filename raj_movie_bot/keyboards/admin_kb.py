@@ -65,6 +65,7 @@ def admin_settings_keyboard(
     tmdb_banner_enabled: bool = True,
     update_channel_autopost: bool = True,
     button_style_mode: str = BUTTON_STYLE_COLORFUL,
+    protect_content: bool = False,
 ) -> InlineKeyboardMarkup:
     maint_label = "Maintenance: ON" if maintenance_mode else "Maintenance: OFF"
     fsub_label = "Force-Sub: ON" if force_sub_enabled else "Force-Sub: OFF"
@@ -77,6 +78,7 @@ def admin_settings_keyboard(
         if update_channel_autopost
         else "📢 Update Channel Autopost: OFF"
     )
+    protect_label = "🔒 Protect Content: ON" if protect_content else "🔓 Protect Content: OFF"
     normalized_style = normalize_button_style_mode(button_style_mode)
     is_colorful = normalized_style == BUTTON_STYLE_COLORFUL
     btn_style_label = "🎨 Buttons: Colorful" if is_colorful else "⚪ Buttons: Clean White"
@@ -108,6 +110,13 @@ def admin_settings_keyboard(
                     text=tmdb_banner_label,
                     callback_data="admin:toggle:tmdb_banner_enabled",
                     style=STYLE_GREEN if tmdb_banner_enabled else STYLE_RED,
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text=protect_label,
+                    callback_data="admin:toggle:protect_content",
+                    style=STYLE_GREEN if protect_content else STYLE_RED,
                 )
             ],
             [

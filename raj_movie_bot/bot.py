@@ -55,6 +55,7 @@ from middlewares.i18n import I18nMiddleware
 from middlewares.throttle import ThrottleMiddleware
 from payments.workflow import PaymentWorkflow
 from services.ai_messages import GeminiMessageService, configure_ai_message_service
+from services.auto_delete import AUDIO_AUTO_DELETE_SECONDS, schedule_ephemeral_delete
 from services.broadcaster import BroadcasterService
 from services.cache import CacheService
 from services.force_sub import ForceSubscribeService
@@ -63,6 +64,7 @@ from services.scheduler import BotScheduler
 from services.stats import StatsService
 from services.stream_sidecar import StreamSidecar
 from tmdb.client import TMDBClient
+from utils.content_protect import apply_protect_content, set_protect_content_enabled
 from utils.health import HealthServer
 from utils.log_channel import LogChannelService
 from utils.logging_setup import configure_logging
@@ -183,6 +185,7 @@ async def main() -> None:
         )
     _rt_flags = await repos.get_setting("runtime_flags", {}) or {}
     set_button_style_mode(_rt_flags.get("button_style_mode", "colorful"))
+    _protect_on = set_protect_content_enabled(_rt_flags.get("protect_content", False))
     _effective_free_limit = int(_rt_flags.get("free_daily_search_limit", settings.free_daily_search_limit or 3) or 3)
     if _effective_free_limit > 3:
         logger.warning(
@@ -190,7 +193,11 @@ async def main() -> None:
             "Run /setlimit free 3 or re-check Migration 005.",
             _effective_free_limit,
         )
-    logger.info("Effective free_daily_search_limit (Asia/Kolkata IST): %s", _effective_free_limit)
+    logger.info(
+        "Effective runtime flags: free_daily_search_limit=%s protect_content=%s",
+        _effective_free_limit,
+        _protect_on,
+    )
 
     # 2. Cache (Redis with bounded memory fallback)
     cache = CacheService(redis_url=settings.redis_url, prefix=settings.redis_key_prefix)
@@ -232,7 +239,7 @@ async def main() -> None:
         ),
     )
 
-    async def _button_style_session_mw(make_request, current_bot, method):
+    async def _outgoing_policy_session_mw(make_request, current_bot, method):
         rm = getattr(method, "reply_markup", None)
         if rm is not None:
             adjusted = apply_button_style_mode(rm)
@@ -241,10 +248,23 @@ async def main() -> None:
                     method = method.model_copy(update={"reply_markup": adjusted})
                 else:
                     setattr(method, "reply_markup", adjusted)
-        return await make_request(current_bot, method)
+        method = apply_protect_content(method)
+        result = await make_request(current_bot, method)
+        if type(method).__name__ in ("SendAudio", "SendVoice"):
+            res_chat = getattr(result, "chat", None)
+            res_chat_id = int(getattr(res_chat, "id", 0) or 0)
+            res_msg_id = int(getattr(result, "message_id", 0) or 0)
+            if res_chat_id != 0 and res_msg_id > 0:
+                schedule_ephemeral_delete(
+                    current_bot,
+                    res_chat_id,
+                    res_msg_id,
+                    delay_seconds=AUDIO_AUTO_DELETE_SECONDS,
+                )
+        return result
 
     if hasattr(getattr(bot, "session", None), "middleware"):
-        bot.session.middleware(_button_style_session_mw)
+        bot.session.middleware(_outgoing_policy_session_mw)
 
     dp = Dispatcher(storage=MemoryStorage())
 
