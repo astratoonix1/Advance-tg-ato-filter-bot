@@ -102,8 +102,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "developer_card_text": (
             "👨‍💻 <b>Developer — Original Creator</b>\n\n"
             "• Creator: {creator_link}\n"
-            "• Bot: <b>{bot_name}</b> v{bot_version}\n"
-            "<i>Use the buttons below to visit the creator's official links.</i>"
+            "• Bot: <b>{bot_name}</b> v{bot_version}\n\n"
+            "⚠️ <b>Disclaimer &amp; License:</b>\n"
+            "This Telegram bot is created strictly for educational purposes only. Please do not stream, share, or upload any pirated or copyrighted content. Anyone who does so does it strictly at their own risk.\n\n"
+            "This repository is released under the MIT License — anyone is free to use it, just don't forget to give proper credit to the original creator ({creator_link}).\n\n"
+            "© 2027 All Rights Reserved."
         ),
         # Search & Delivery
         "search_prompt": "Send any movie title to search (you can include year, quality, or language).\nExample: <code>Inception 2010 1080p hindi</code>",
@@ -222,19 +225,44 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         # Help
         "help_text": (
             "<b>Help &amp; Commands</b>\n\n"
+            "<b>Core</b>\n"
             "/start — Open main menu\n"
-            "/help — Help &amp; search tips\n"
+            "/help — Help &amp; command list\n"
+            "/about — Bot &amp; operator info\n"
+            "/developer — Creator profile &amp; license\n\n"
+            "<b>Search &amp; Discovery</b>\n"
             "/search &lt;title&gt; — Search indexed movies\n"
-            "/top — Trending, popular &amp; top rated\n"
+            "/top — Top searches hub\n"
+            "/trending — Trending movies\n"
+            "/latest — Latest releases\n"
+            "/tmdb &lt;title&gt; — TMDB movie info\n\n"
+            "<b>Account &amp; Plans</b>\n"
             "/account — Profile &amp; daily quota\n"
             "/history — Your search history\n"
-            "/plans — Premium plans &amp; status\n"
+            "/language — Change bot language\n"
+            "/settings — Personal settings\n"
+            "/plans — Premium plans &amp; Top-Up\n"
+            "/myplan — View active plan &amp; plans\n\n"
+            "<b>Free Credits &amp; Rewards</b>\n"
             "/freecredits — Free credits hub\n"
             "/invite — Invite &amp; earn searches\n"
+            "/referral — Referral link &amp; stats\n"
             "/claim — Daily bonus check-in\n"
-            "/redeem &lt;code&gt; — Redeem promo code\n"
-            "/about — Bot &amp; operator info\n\n"
+            "/redeem &lt;code&gt; — Redeem promo code\n\n"
+            "<b>Form Cancel</b>\n"
+            "/cancel — Cancel active payment/redeem form\n\n"
             "Tip: Just send any movie or web series name in chat with optional filters like <code>1080p</code>, <code>hindi</code>, or <code>2024</code>."
+        ),
+        "help_admin_text": (
+            "\n\n<b>Admin Commands</b>\n"
+            "• Panel &amp; Data: /admin, /stats, /exportfiles, /deleteall, /logs\n"
+            "• Indexing &amp; Channels: /index, /reindex, /channels, /addchannel, /removechannel, /setforce, /setupdate\n"
+            "• Users &amp; Premium: /users, /userinfo, /block, /ban, /unblock, /unban, /deleteuser, /addpremium, /removepremium\n"
+            "• Settings &amp; Growth: /maintenance, /setowner, /setwelcome, /setabout, /setprice, /setlimit, /broadcast, /genpromo"
+        ),
+        "help_owner_text": (
+            "\n\n<b>Owner-Only Commands</b>\n"
+            "/addadmin · /removeadmin · /backup · /restore · /resetdb"
         ),
         # Free Credits, Invite & Earn, Daily Bonus, Redeem, Info & Rules
         "free_credits_hub_text": (
@@ -386,6 +414,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "payment_invalid_input": "Invalid input: {error}\nPlease try again or send /cancel.",
         "voice_guide_premium_caption": "🎧 <b>Premium Plans Voice Guide</b> — suniye kaise milega Stream Online aur Daily Quota!",
         "voice_guide_topup_caption": "🎧 <b>Top-Up Wallet Voice Guide</b> — extra searches kabhi expire nahi hote, Stream Online ke sath!",
+        "voice_guide_free_credits_caption": "🎧 <b>Free Credits Voice Guide</b> — suniye kaise kama sakte hain free searches aur bonus!",
         # Stream Online
         "stream_locked_exhausted": (
             "📺 <b>Stream Online Quota Exhausted</b>\n\n"
@@ -516,8 +545,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "developer_card_text": (
             "👨‍💻 <b>डेवलपर — मूल निर्माता</b>\n\n"
             "• निर्माता: {creator_link}\n"
-            "• बॉट: <b>{bot_name}</b> v{bot_version}\n"
-            "<i>निर्माता के आधिकारिक लिंक पर जाने के लिए नीचे दिए बटन दबाएं।</i>"
+            "• बॉट: <b>{bot_name}</b> v{bot_version}\n\n"
+            "⚠️ <b>डिस्क्लेमर और लाइसेंस:</b>\n"
+            "यह टेलीग्राम बॉट केवल एजुकेशनल (शैक्षिक) उद्देश्य के लिए बनाया गया है। कृपया इस पर कोई भी पाइरेटेड या कॉपीराइट सामग्री स्ट्रीम या अपलोड न करें। ऐसा करने वाला व्यक्ति पूरी तरह से अपने खुद के जोखिम (रिस्क) पर करेगा।\n\n"
+            "यह रिपॉजिटरी MIT लाइसेंस के तहत जारी की गई है — सभी लोग इसका उपयोग कर सकते हैं, बस ओरिजिनल क्रिएटर ({creator_link}) को क्रेडिट देना न भूलें।\n\n"
+            "© 2027 All Rights Reserved."
         ),
         # Search & Delivery
         "search_prompt": "किसी भी फिल्म का नाम भेजें (वर्ष, क्वालिटी या भाषा जोड़ सकते हैं)।\nउदाहरण: <code>Inception 2010 1080p hindi</code>",
@@ -636,19 +668,44 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         # Help
         "help_text": (
             "<b>सहायता और कमांड</b>\n\n"
+            "<b>मुख्य (Core)</b>\n"
             "/start — मुख्य मेनू\n"
-            "/help — सहायता और सुझाव\n"
+            "/help — सहायता और कमांड सूची\n"
+            "/about — बॉट और ऑपरेटर जानकारी\n"
+            "/developer — निर्माता प्रोफ़ाइल और लाइसेंस\n\n"
+            "<b>खोज और डिस्कवरी</b>\n"
             "/search &lt;नाम&gt; — फिल्में खोजें\n"
-            "/top — ट्रेंडिंग, लोकप्रिय और टॉप रेटेड\n"
+            "/top — टॉप सर्च हब\n"
+            "/trending — ट्रेंडिंग फिल्में\n"
+            "/latest — नई रिलीज़\n"
+            "/tmdb &lt;नाम&gt; — TMDB मूवी जानकारी\n\n"
+            "<b>अकाउंट और प्लान</b>\n"
             "/account — प्रोफ़ाइल और दैनिक कोटा\n"
             "/history — खोज इतिहास\n"
-            "/plans — प्रीमियम प्लान देखें\n"
+            "/language — भाषा बदलें\n"
+            "/settings — व्यक्तिगत सेटिंग्स\n"
+            "/plans — प्रीमियम प्लान और टॉप-अप\n"
+            "/myplan — अपना प्लान देखें\n\n"
+            "<b>फ़्री क्रेडिट्स और रिवॉर्ड्स</b>\n"
             "/freecredits — फ़्री क्रेडिट्स हब\n"
             "/invite — इनवाइट करके सर्च कमाएं\n"
+            "/referral — रेफ़रल लिंक और आँकड़े\n"
             "/claim — दैनिक बोनस चेक-इन\n"
-            "/redeem &lt;कोड&gt; — प्रोमो कोड रिडीम करें\n"
-            "/about — बॉट और ऑपरेटर जानकारी\n\n"
+            "/redeem &lt;कोड&gt; — प्रोमो कोड रिडीम करें\n\n"
+            "<b>फ़ॉर्म रद्द करें</b>\n"
+            "/cancel — चल रहा पेमेंट/रिडीम फ़ॉर्म रद्द करें\n\n"
             "टिप: चैट में किसी भी फिल्म या वेब सीरीज़ का नाम <code>1080p</code>, <code>hindi</code>, या <code>2024</code> जैसे फ़िल्टर के साथ भेजें।"
+        ),
+        "help_admin_text": (
+            "\n\n<b>एडमिन कमांड</b>\n"
+            "• पैनल और डेटा: /admin, /stats, /exportfiles, /deleteall, /logs\n"
+            "• इंडेक्सिंग और चैनल: /index, /reindex, /channels, /addchannel, /removechannel, /setforce, /setupdate\n"
+            "• यूज़र और प्रीमियम: /users, /userinfo, /block, /ban, /unblock, /unban, /deleteuser, /addpremium, /removepremium\n"
+            "• सेटिंग्स और ग्रोथ: /maintenance, /setowner, /setwelcome, /setabout, /setprice, /setlimit, /broadcast, /genpromo"
+        ),
+        "help_owner_text": (
+            "\n\n<b>केवल ओनर कमांड</b>\n"
+            "/addadmin · /removeadmin · /backup · /restore · /resetdb"
         ),
         # Free Credits, Invite & Earn, Daily Bonus, Redeem, Info & Rules
         "free_credits_hub_text": (
@@ -800,6 +857,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "payment_invalid_input": "अमान्य इनपुट: {error}\nकृपया पुनः प्रयास करें या /cancel भेजें।",
         "voice_guide_premium_caption": "🎧 <b>प्रीमियम प्लान वॉइस गाइड</b> — सुनिए कैसे मिलेगा स्ट्रीम ऑनलाइन और दैनिक कोटा!",
         "voice_guide_topup_caption": "🎧 <b>टॉप-अप वॉलेट वॉइस गाइड</b> — अतिरिक्त सर्च कभी एक्सपायर नहीं होते, स्ट्रीम ऑनलाइन के साथ!",
+        "voice_guide_free_credits_caption": "🎧 <b>फ़्री क्रेडिट्स वॉइस गाइड</b> — सुनिए कैसे कमा सकते हैं फ़्री सर्च और बोनस!",
         # Stream Online
         "stream_locked_exhausted": (
             "📺 <b>स्ट्रीम ऑनलाइन कोटा समाप्त</b>\n\n"
@@ -930,8 +988,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "developer_card_text": (
             "👨‍💻 <b>ডেভেলপার — মূল নির্মাতা</b>\n\n"
             "• নির্মাতা: {creator_link}\n"
-            "• বট: <b>{bot_name}</b> v{bot_version}\n"
-            "<i>নির্মাতার অফিসিয়াল লিংক দেখতে নিচের বাটন চাপুন।</i>"
+            "• বট: <b>{bot_name}</b> v{bot_version}\n\n"
+            "⚠️ <b>ডিসক্লেইমার ও লাইসেন্স:</b>\n"
+            "এই টেলিগ্রাম বটটি শুধুমাত্র শিক্ষামূলক (এডুকেশনাল) উদ্দেশ্যে তৈরি করা হয়েছে। অনুগ্রহ করে এতে কোনো পাইরেটেড বা কপিরাইটযুক্ত কন্টেন্ট স্ট্রিম বা আপলোড করবেন না। কেউ তা করলে তা সম্পূর্ণ নিজ দায়িত্বে করবেন।\n\n"
+            "এই রিপোজিটরিটি MIT লাইসেন্সের অধীনে প্রকাশিত — যে কেউ এটি ব্যবহার করতে পারেন, শুধু মূল নির্মাতা ({creator_link})-কে ক্রেডিট দিতে ভুলবেন না।\n\n"
+            "© 2027 All Rights Reserved."
         ),
         # Search & Delivery
         "search_prompt": "যেকোনো সিনেমার নাম পাঠান (বছর, কোয়ালিটি বা ভাষা যোগ করতে পারেন)।\nউদাহরণ: <code>Inception 2010 1080p hindi</code>",
@@ -1050,19 +1111,44 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         # Help
         "help_text": (
             "<b>সাহায্য ও কমান্ড</b>\n\n"
+            "<b>মূল (Core)</b>\n"
             "/start — প্রধান মেনু\n"
-            "/help — সাহায্য ও টিপস\n"
+            "/help — সাহায্য ও কমান্ড তালিকা\n"
+            "/about — বট ও অপারেটর তথ্য\n"
+            "/developer — নির্মাতা প্রোফাইল ও লাইসেন্স\n\n"
+            "<b>সার্চ ও ডিসকভারি</b>\n"
             "/search &lt;নাম&gt; — সিনেমা খুঁজুন\n"
-            "/top — ট্রেন্ডিং, জনপ্রিয় ও টপ রেটেড\n"
+            "/top — টপ সার্চ হাব\n"
+            "/trending — ট্রেন্ডিং সিনেমা\n"
+            "/latest — সর্বশেষ রিলিজ\n"
+            "/tmdb &lt;নাম&gt; — TMDB সিনেমার তথ্য\n\n"
+            "<b>অ্যাকাউন্ট ও প্ল্যান</b>\n"
             "/account — প্রোফাইল ও দৈনিক কোটা\n"
             "/history — সার্চ ইতিহাস\n"
-            "/plans — প্রিমিয়াম প্ল্যান\n"
+            "/language — ভাষা পরিবর্তন করুন\n"
+            "/settings — ব্যক্তিগত সেটিংস\n"
+            "/plans — প্রিমিয়াম প্ল্যান ও টপ-আপ\n"
+            "/myplan — আপনার প্ল্যান দেখুন\n\n"
+            "<b>ফ্রি ক্রেডিটস ও রিওয়ার্ড</b>\n"
             "/freecredits — ফ্রি ক্রেডিটস হাব\n"
             "/invite — ইনভাইট করে সার্চ আয় করুন\n"
+            "/referral — রেফারেল লিংক ও পরিসংখ্যান\n"
             "/claim — দৈনিক বোনাস চেক-ইন\n"
-            "/redeem &lt;কোড&gt; — প্রোমো কোড রিডিম করুন\n"
-            "/about — বট ও অপারেটর তথ্য\n\n"
+            "/redeem &lt;কোড&gt; — প্রোমো কোড রিডিম করুন\n\n"
+            "<b>ফর্ম বাতিল</b>\n"
+            "/cancel — চলমান পেমেন্ট/রিডিম ফর্ম বাতিল করুন\n\n"
             "টিপ: চ্যাটে সিনেমার নামের সাথে <code>1080p</code>, <code>hindi</code> বা <code>2024</code> ফিল্টার দিয়ে পাঠান।"
+        ),
+        "help_admin_text": (
+            "\n\n<b>অ্যাডমিন কমান্ড</b>\n"
+            "• প্যানেল ও ডেটা: /admin, /stats, /exportfiles, /deleteall, /logs\n"
+            "• ইনডেক্সিং ও চ্যানেল: /index, /reindex, /channels, /addchannel, /removechannel, /setforce, /setupdate\n"
+            "• ইউজার ও প্রিমিয়াম: /users, /userinfo, /block, /ban, /unblock, /unban, /deleteuser, /addpremium, /removepremium\n"
+            "• সেটিংস ও গ্রোথ: /maintenance, /setowner, /setwelcome, /setabout, /setprice, /setlimit, /broadcast, /genpromo"
+        ),
+        "help_owner_text": (
+            "\n\n<b>শুধুমাত্র ওনার কমান্ড</b>\n"
+            "/addadmin · /removeadmin · /backup · /restore · /resetdb"
         ),
         # Free Credits, Invite & Earn, Daily Bonus, Redeem, Info & Rules
         "free_credits_hub_text": (
@@ -1214,6 +1300,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "payment_invalid_input": "অবৈধ ইনপুট: {error}\nআবার চেষ্টা করুন অথবা /cancel পাঠান।",
         "voice_guide_premium_caption": "🎧 <b>প্রিমিয়াম প্ল্যান ভয়েস গাইড</b> — শুনুন কীভাবে পাবেন স্ট্রিম অনলাইন ও দৈনিক কোটা!",
         "voice_guide_topup_caption": "🎧 <b>টপ-আপ ওয়ালেট ভয়েস গাইড</b> — অতিরিক্ত সার্চ কখনও শেষ হয় না, স্ট্রিম অনলাইনসহ!",
+        "voice_guide_free_credits_caption": "🎧 <b>ফ্রি ক্রেডিটস ভয়েস গাইড</b> — শুনুন কীভাবে ফ্রি সার্চ ও বোনাস আয় করবেন!",
         # Stream Online
         "stream_locked_exhausted": (
             "📺 <b>স্ট্রিম অনলাইন কোটা শেষ</b>\n\n"
@@ -1344,8 +1431,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "developer_card_text": (
             "👨‍💻 <b>ডেভেলপাৰ — মূল নিৰ্মাতা</b>\n\n"
             "• নিৰ্মাতা: {creator_link}\n"
-            "• বট: <b>{bot_name}</b> v{bot_version}\n"
-            "<i>নিৰ্মাতাৰ চৰকাৰী লিংক চাবলৈ তলৰ বুটাম টিপক।</i>"
+            "• বট: <b>{bot_name}</b> v{bot_version}\n\n"
+            "⚠️ <b>ডিছক্লেইমাৰ আৰু লাইচেন্স:</b>\n"
+            "এই টেলিগ্ৰাম বটটো কেৱল শৈক্ষিক (এডুকেচনেল) উদ্দেশ্যেহে নিৰ্মাণ কৰা হৈছে। অনুগ্ৰহ কৰি ইয়াত কোনো পাইৰেটেড বা কপিৰাইটযুক্ত সমল ষ্ট্ৰীম বা আপলোড নকৰিব। যদি কোনোবাই কৰে, সেয়া সম্পূৰ্ণ নিজৰ দায়িত্বত কৰিব লাগিব।\n\n"
+            "এই ৰিপ'জিটৰীটো MIT লাইচেন্সৰ অধীনত মুকলি কৰা হৈছে — যিকোনো লোকে ইয়াক ব্যৱহাৰ কৰিব পাৰে, কেৱল মূল নিৰ্মাতা ({creator_link})-ক ক্ৰেডিট দিবলৈ নাপাহৰিব।\n\n"
+            "© 2027 All Rights Reserved."
         ),
         # Search & Delivery
         "search_prompt": "যিকোনো চিনেমাৰ নাম পঠিয়াওক (বছৰ, কোৱালিটি বা ভাষা যোগ কৰিব পাৰে)।\nউদাহৰণ: <code>Inception 2010 1080p hindi</code>",
@@ -1464,19 +1554,44 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         # Help
         "help_text": (
             "<b>সহায় আৰু কমাণ্ড</b>\n\n"
+            "<b>মূল (Core)</b>\n"
             "/start — মুখ্য মেনু\n"
-            "/help — সহায় আৰু পৰামৰ্শ\n"
+            "/help — সহায় আৰু কমাণ্ড তালিকা\n"
+            "/about — বট আৰু অপাৰেটৰ তথ্য\n"
+            "/developer — নিৰ্মাতা প্ৰফাইল আৰু লাইচেন্স\n\n"
+            "<b>অনুসন্ধান আৰু ডিছকভাৰী</b>\n"
             "/search &lt;নাম&gt; — চিনেমা বিচাৰক\n"
-            "/top — ট্ৰেণ্ডিং, জনপ্ৰিয় আৰু টপ ৰেটেড\n"
+            "/top — টপ চাৰ্চ হাব\n"
+            "/trending — ট্ৰেণ্ডিং চিনেমা\n"
+            "/latest — নতুন ৰিলিজ\n"
+            "/tmdb &lt;নাম&gt; — TMDB চিনেমা তথ্য\n\n"
+            "<b>একাউণ্ট আৰু প্লেন</b>\n"
             "/account — প্ৰফাইল আৰু দৈনিক সীমা\n"
             "/history — অনুসন্ধান ইতিহাস\n"
-            "/plans — প্ৰিমিয়াম প্লেন\n"
+            "/language — ভাষা সলনি কৰক\n"
+            "/settings — ব্যক্তিগত ছেটিংছ\n"
+            "/plans — প্ৰিমিয়াম প্লেন আৰু টপ-আপ\n"
+            "/myplan — আপোনাৰ প্লেন চাওক\n\n"
+            "<b>ফ্ৰী ক্ৰেডিটছ আৰু ৰিৱাৰ্ড</b>\n"
             "/freecredits — ফ্ৰী ক্ৰেডিটছ হাব\n"
             "/invite — ইনভাইট কৰি চাৰ্চ উপাৰ্জন কৰক\n"
+            "/referral — ৰেফাৰেল লিংক আৰু পৰিসংখ্যা\n"
             "/claim — দৈনিক বনাছ চেক-ইন\n"
-            "/redeem &lt;কোড&gt; — প্ৰ'মো কোড ৰিডিম কৰক\n"
-            "/about — বট আৰু অপাৰেটৰ তথ্য\n\n"
+            "/redeem &lt;কোড&gt; — প্ৰ'মো কোড ৰিডিম কৰক\n\n"
+            "<b>ফৰ্ম বাতিল</b>\n"
+            "/cancel — চলিত পেমেণ্ট/ৰিডিম ফৰ্ম বাতিল কৰক\n\n"
             "টিপ: চেটত চিনেমাৰ নামৰ লগত <code>1080p</code>, <code>hindi</code> বা <code>2024</code> ফিল্টাৰ দি পঠিয়াওক।"
+        ),
+        "help_admin_text": (
+            "\n\n<b>এডমিন কমাণ্ড</b>\n"
+            "• পেনেল আৰু ডেটা: /admin, /stats, /exportfiles, /deleteall, /logs\n"
+            "• ইনডেক্সিং আৰু চেনেল: /index, /reindex, /channels, /addchannel, /removechannel, /setforce, /setupdate\n"
+            "• ইউজাৰ আৰু প্ৰিমিয়াম: /users, /userinfo, /block, /ban, /unblock, /unban, /deleteuser, /addpremium, /removepremium\n"
+            "• ছেটিংছ আৰু গ্ৰ'থ: /maintenance, /setowner, /setwelcome, /setabout, /setprice, /setlimit, /broadcast, /genpromo"
+        ),
+        "help_owner_text": (
+            "\n\n<b>কেৱল অ'নাৰ কমাণ্ড</b>\n"
+            "/addadmin · /removeadmin · /backup · /restore · /resetdb"
         ),
         # Free Credits, Invite & Earn, Daily Bonus, Redeem, Info & Rules
         "free_credits_hub_text": (
@@ -1628,6 +1743,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "payment_invalid_input": "অবৈধ ইনপুট: {error}\nপুনৰ চেষ্টা কৰক বা /cancel পঠিয়াওক।",
         "voice_guide_premium_caption": "🎧 <b>প্ৰিমিয়াম প্লেন ভইচ গাইড</b> — শুনক কেনেকৈ পাব ষ্ট্ৰীম অনলাইন আৰু দৈনিক সীমা!",
         "voice_guide_topup_caption": "🎧 <b>টপ-আপ ৱালেট ভইচ গাইড</b> — অতিৰিক্ত চাৰ্চ কেতিয়াও শেষ নহয়, ষ্ট্ৰীম অনলাইনসহ!",
+        "voice_guide_free_credits_caption": "🎧 <b>ফ্ৰী ক্ৰেডিটছ ভইচ গাইড</b> — শুনক কেনেকৈ ফ্ৰী চাৰ্চ আৰু বনাছ উপাৰ্জন কৰিব!",
         # Stream Online
         "stream_locked_exhausted": (
             "📺 <b>ষ্ট্ৰীম অনলাইন সীমা শেষ</b>\n\n"

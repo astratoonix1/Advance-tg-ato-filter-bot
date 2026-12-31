@@ -74,16 +74,23 @@ logger = logging.getLogger("raj_movie_bot")
 def build_user_commands() -> list[BotCommand]:
     return [
         BotCommand(command="start", description="Open main menu"),
-        BotCommand(command="help", description="Help & search tips"),
+        BotCommand(command="help", description="Help & command list"),
+        BotCommand(command="about", description="Bot & operator info"),
+        BotCommand(command="developer", description="Creator profile & license"),
         BotCommand(command="search", description="Search indexed movies"),
-        BotCommand(command="top", description="Trending, popular & top rated"),
+        BotCommand(command="top", description="Top searches hub"),
+        BotCommand(command="trending", description="Trending movies"),
+        BotCommand(command="latest", description="Latest releases"),
+        BotCommand(command="tmdb", description="TMDB movie info"),
         BotCommand(command="account", description="View account & daily quota"),
         BotCommand(command="history", description="View search history"),
+        BotCommand(command="language", description="Change bot language"),
+        BotCommand(command="settings", description="Personal settings"),
         BotCommand(command="plans", description="Premium plans & status"),
+        BotCommand(command="freecredits", description="Free credits hub"),
+        BotCommand(command="invite", description="Invite friends & earn searches"),
         BotCommand(command="claim", description="Daily check-in streak bonus"),
         BotCommand(command="redeem", description="Redeem promo code"),
-        BotCommand(command="invite", description="Invite friends & earn searches"),
-        BotCommand(command="about", description="Bot & operator info"),
     ]
 
 
@@ -105,7 +112,15 @@ def build_admin_commands(*, is_owner: bool = False) -> list[BotCommand]:
         BotCommand(command="logs", description="Inspect recent logs"),
     ]
     if is_owner:
-        cmds.append(BotCommand(command="resetdb", description="Full DB reset (Owner only)"))
+        cmds.extend(
+            [
+                BotCommand(command="addadmin", description="Add an admin (Owner)"),
+                BotCommand(command="removeadmin", description="Remove an admin (Owner)"),
+                BotCommand(command="backup", description="Backup database (Owner)"),
+                BotCommand(command="restore", description="Restore database (Owner)"),
+                BotCommand(command="resetdb", description="Full DB reset (Owner)"),
+            ]
+        )
     return cmds
 
 

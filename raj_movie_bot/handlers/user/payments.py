@@ -51,6 +51,7 @@ _DEFAULT_UPI_ID = "rajdev9101@oksbi"
 _DEFAULT_QR_PATH = "assets/upi_qr.png"
 _PREMIUM_VOICE_PATH = _BOT_ROOT / "assets" / "raj.mp3"
 _TOPUP_VOICE_PATH = _BOT_ROOT / "assets" / "dev.mp3"
+_FREE_CREDITS_VOICE_PATH = _BOT_ROOT / "assets" / "free_credits.mp3"
 _VOICE_FILE_ID_CACHE: dict[str, str] = {}
 _VOICE_COOLDOWN_SECONDS = 600
 _VOICE_LAST_SENT_AT: dict[tuple[int, str], float] = {}
@@ -80,8 +81,9 @@ async def _send_promo_audio(
     caption: str,
     user_id: int = 0,
     cooldown_seconds: int = _VOICE_COOLDOWN_SECONDS,
+    audio_key: str = "",
 ) -> None:
-    """Send a bundled MP3 voice guide with per-(user_id, audio_name) cooldown and file_id caching."""
+    """Send a bundled MP3 voice guide with per-(user_id, audio_key) cooldown and file_id caching."""
     msg = target if isinstance(target, Message) else getattr(target, "message", target)
     if msg is None or not hasattr(msg, "answer_audio"):
         return
@@ -91,7 +93,7 @@ async def _send_promo_audio(
 
     from_user = getattr(target, "from_user", None)
     uid = int(user_id or getattr(from_user, "id", 0) or 0)
-    audio_name = path.name
+    audio_name = str(audio_key or path.name)
     if _is_voice_on_cooldown(uid, audio_name, cooldown_seconds):
         logger.debug("Skipping promo audio %s for user=%s (cooldown active).", audio_name, uid)
         return
@@ -116,6 +118,8 @@ async def _send_promo_audio(
         if cached_id:
             _VOICE_FILE_ID_CACHE.pop(cache_key, None)
         logger.warning("Failed to send promo audio %s (%s: %s)", audio_name, type(exc).__name__, exc)
+    except Exception as exc:
+        logger.warning("Unexpected error sending promo audio %s (%s: %s)", audio_name, type(exc).__name__, exc)
 
 
 class PaymentForm(StatesGroup):

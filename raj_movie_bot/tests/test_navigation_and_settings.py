@@ -199,6 +199,178 @@ class TestNavigationAndSettings(unittest.TestCase):
             for adm_cmd in forbidden:
                 self.assertNotIn(adm_cmd, help_body, f"Admin command {adm_cmd} leaked into '{lang_code}' help_text")
 
+    def test_help_categories_and_admin_owner_sections_all_languages(self) -> None:
+        from handlers.user.start import _build_help_body
+        from localization.manager import LocalizationManager
+
+        i18n = LocalizationManager("en")
+        required_user = (
+            "/start", "/help", "/about", "/developer",
+            "/search", "/top", "/trending", "/latest", "/tmdb",
+            "/account", "/history", "/language", "/settings", "/plans", "/myplan",
+            "/freecredits", "/invite", "/referral", "/claim", "/redeem",
+            "/cancel",
+        )
+        required_admin = ("/admin", "/stats", "/genpromo", "/broadcast", "/index", "/reindex", "/logs")
+        required_owner = ("/addadmin", "/removeadmin", "/backup", "/restore", "/resetdb")
+
+        for lang_code in ("en", "hi", "bn", "as"):
+            tr_fn = lambda _key, /, _lc=lang_code, **kw: i18n.translate(_lc, _key, **kw)
+            user_help = _build_help_body(tr_fn, is_admin=False, is_owner=False)
+            admin_help = _build_help_body(tr_fn, is_admin=True, is_owner=False)
+            owner_help = _build_help_body(tr_fn, is_admin=True, is_owner=True)
+
+            for cmd in required_user:
+                self.assertIn(cmd, user_help, f"{cmd} missing in {lang_code} user help")
+            for cmd in required_admin:
+                self.assertNotIn(cmd, user_help, f"{cmd} leaked in {lang_code} user help")
+                self.assertIn(cmd, admin_help, f"{cmd} missing in {lang_code} admin help")
+            for cmd in required_owner:
+                self.assertNotIn(cmd, admin_help, f"{cmd} leaked in {lang_code} non-owner admin help")
+                self.assertIn(cmd, owner_help, f"{cmd} missing in {lang_code} owner help")
+            self.assertLessEqual(len(owner_help), 4096, f"Owner help exceeds Telegram 4096 limit in {lang_code}")
+
+    def test_developer_card_disclaimer_and_caption_limit_all_languages(self) -> None:
+        from html.parser import HTMLParser
+        from localization.manager import LocalizationManager
+
+        class _TagChecker(HTMLParser):
+            def __init__(self) -> None:
+                super().__init__()
+                self.stack: list[str] = []
+
+            def handle_starttag(self, tag: str, attrs) -> None:
+                self.stack.append(tag)
+
+            def handle_endtag(self, tag: str) -> None:
+                if not self.stack or self.stack[-1] != tag:
+                    raise AssertionError(f"Mismatched closing tag </{tag}> with stack {self.stack}")
+                self.stack.pop()
+
+        i18n = LocalizationManager("en")
+        creator_link = '<a href="https://t.me/raj_dev_01">@raj_dev_01</a>'
+        markers = {
+            "en": ("Disclaimer &amp; License", "educational purposes", "MIT License", "© 2027 All Rights Reserved."),
+            "hi": ("डिस्क्लेमर और लाइसेंस", "एजुकेशनल", "MIT लाइसेंस", "© 2027 All Rights Reserved."),
+            "bn": ("ডিসক্লেইমার ও লাইসেন্স", "শিক্ষামূলক", "MIT লাইসেন্সের", "© 2027 All Rights Reserved."),
+            "as": ("ডিছক্লেইমাৰ আৰু লাইচেন্স", "শৈক্ষিক", "MIT লাইচেন্সৰ", "© 2027 All Rights Reserved."),
+        }
+        for lang_code, expected_phrases in markers.items():
+            caption = i18n.translate(
+                lang_code,
+                "developer_card_text",
+                creator_link=creator_link,
+                bot_name="Advance Auto-Filter Movie Bot",
+                bot_version="2.5.0",
+            )
+            self.assertLessEqual(len(caption), 1024, f"developer_card_text exceeds 1024 chars in {lang_code}")
+            self.assertIn(creator_link, caption)
+            for phrase in expected_phrases:
+                self.assertIn(phrase, caption, f"Missing phrase {phrase!r} in {lang_code} developer_card_text")
+            checker = _TagChecker()
+            checker.feed(caption)
+            self.assertEqual(checker.stack, [], f"Unclosed HTML tags in {lang_code} developer_card_text: {checker.stack}")
+
+    def test_free_credits_voice_guide_independent_600s_cooldown(self) -> None:
+        import asyncio
+        import os
+        import types
+        from unittest.mock import AsyncMock, MagicMock, patch
+
+        from config import load_settings
+        from handlers.user.growth import cb_free_credits_menu, cmd_free_credits
+        from handlers.user.payments import (
+            _FREE_CREDITS_VOICE_PATH,
+            _VOICE_FILE_ID_CACHE,
+            _VOICE_LAST_SENT_AT,
+            cb_premium_menu,
+            cb_topup_menu,
+        )
+        from database.collections import DEFAULT_PLANS
+
+        self.assertTrue(_FREE_CREDITS_VOICE_PATH.is_file())
+        self.assertGreater(_FREE_CREDITS_VOICE_PATH.stat().st_size, 100_000)
+
+        env = {
+            "BOT_TOKEN": "123456:TESTTOKEN",
+            "OWNER_ID": "12345",
+            "MONGO_URI": "mongodb://localhost:27017",
+        }
+        with patch.dict(os.environ, env, clear=True):
+            cfg = load_settings(validate=True)
+
+        class _PayRepos:
+            async def list_plans(self, active_only: bool = True) -> list[dict]:
+                return list(DEFAULT_PLANS)
+
+            async def get_setting(self, key: str, default=None):
+                return {}
+
+            async def get_extra_searches(self, user_id: int) -> int:
+                return 0
+
+        async def _run() -> None:
+            _VOICE_FILE_ID_CACHE.clear()
+            _VOICE_LAST_SENT_AT.clear()
+            sent_fc = types.SimpleNamespace(audio=types.SimpleNamespace(file_id="FID_FREE_CREDITS"))
+            sent_prem = types.SimpleNamespace(audio=types.SimpleNamespace(file_id="FID_RAJ"))
+            sent_top = types.SimpleNamespace(audio=types.SimpleNamespace(file_id="FID_DEV"))
+
+            msg_fc = types.SimpleNamespace(
+                answer=AsyncMock(),
+                answer_audio=AsyncMock(return_value=sent_fc),
+                from_user=types.SimpleNamespace(id=77),
+            )
+            cb_fc = types.SimpleNamespace(from_user=types.SimpleNamespace(id=77), message=msg_fc, answer=AsyncMock())
+            msg_prem = types.SimpleNamespace(answer_audio=AsyncMock(return_value=sent_prem))
+            cb_prem = types.SimpleNamespace(from_user=types.SimpleNamespace(id=77), message=msg_prem, answer=AsyncMock())
+            msg_top = types.SimpleNamespace(answer_audio=AsyncMock(return_value=sent_top))
+            cb_top = types.SimpleNamespace(from_user=types.SimpleNamespace(id=77), message=msg_top, answer=AsyncMock())
+
+            with patch("handlers.user.growth.safe_edit_or_send", new=AsyncMock()), patch(
+                "handlers.user.growth.is_media_message", return_value=False
+            ), patch("handlers.user.payments.safe_edit_or_send", new=AsyncMock()), patch(
+                "handlers.user.payments.render_screen", new=AsyncMock()
+            ):
+                # Trigger all three immediately for the same user — none may block the others!
+                await cb_premium_menu(cb_prem, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
+                await cb_topup_menu(cb_top, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
+                await cb_free_credits_menu(cb_fc, cfg, lambda k, **kw: k)
+                # Repeat /freecredits immediately — blocked by (77, "free_credits")
+                await cmd_free_credits(msg_fc, cfg, lambda k, **kw: k)
+
+                self.assertEqual(msg_prem.answer_audio.await_count, 1)
+                self.assertEqual(msg_top.answer_audio.await_count, 1)
+                self.assertEqual(msg_fc.answer_audio.await_count, 1)
+                self.assertIn((77, "free_credits"), _VOICE_LAST_SENT_AT)
+                self.assertIn((77, "raj.mp3"), _VOICE_LAST_SENT_AT)
+                self.assertIn((77, "dev.mp3"), _VOICE_LAST_SENT_AT)
+
+                # After 590s still blocked
+                _VOICE_LAST_SENT_AT[(77, "free_credits")] -= 590.0
+                await cmd_free_credits(msg_fc, cfg, lambda k, **kw: k)
+                self.assertEqual(msg_fc.answer_audio.await_count, 1)
+
+                # After 601s reuses cached FID_FREE_CREDITS without affecting raj.mp3/dev.mp3
+                _VOICE_LAST_SENT_AT[(77, "free_credits")] -= 11.0
+                await cmd_free_credits(msg_fc, cfg, lambda k, **kw: k)
+                self.assertEqual(msg_fc.answer_audio.await_count, 2)
+                self.assertEqual(msg_fc.answer_audio.call_args_list[1].kwargs["audio"], "FID_FREE_CREDITS")
+
+                # Audio send error must never crash /freecredits
+                msg_err = types.SimpleNamespace(
+                    answer=AsyncMock(),
+                    answer_audio=AsyncMock(side_effect=RuntimeError("boom")),
+                    from_user=types.SimpleNamespace(id=88),
+                )
+                await cmd_free_credits(msg_err, cfg, lambda k, **kw: k)
+                self.assertEqual(msg_err.answer.await_count, 1)
+
+            _VOICE_FILE_ID_CACHE.clear()
+            _VOICE_LAST_SENT_AT.clear()
+
+        asyncio.run(_run())
+
 
 if __name__ == "__main__":
     unittest.main()

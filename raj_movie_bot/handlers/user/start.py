@@ -469,11 +469,24 @@ async def cb_top_searches(
     await callback.answer()
 
 
+def _build_help_body(t: Translator, *, is_admin: bool = False, is_owner: bool = False) -> str:
+    body = tr(t, "help_text")
+    if is_admin or is_owner:
+        admin_part = tr(t, "help_admin_text", _ADMIN_HELP_SECTION)
+        body += admin_part
+    if is_owner:
+        owner_part = tr(
+            t,
+            "help_owner_text",
+            "\n\n<b>Owner-Only Commands</b>\n/addadmin · /removeadmin · /backup · /restore · /resetdb",
+        )
+        body += owner_part
+    return body
+
+
 @router.message(Command("help"))
-async def cmd_help(message: Message, t: Translator, is_admin: bool = False) -> None:
-    body = t("help_text")
-    if is_admin:
-        body += _ADMIN_HELP_SECTION
+async def cmd_help(message: Message, t: Translator, is_admin: bool = False, is_owner: bool = False) -> None:
+    body = _build_help_body(t, is_admin=is_admin, is_owner=is_owner)
     await message.answer(
         body,
         reply_markup=help_about_keyboard(t),
@@ -482,10 +495,8 @@ async def cmd_help(message: Message, t: Translator, is_admin: bool = False) -> N
 
 
 @router.callback_query(F.data == "menu:help")
-async def cb_help(callback: CallbackQuery, t: Translator, is_admin: bool = False) -> None:
-    body = t("help_text")
-    if is_admin:
-        body += _ADMIN_HELP_SECTION
+async def cb_help(callback: CallbackQuery, t: Translator, is_admin: bool = False, is_owner: bool = False) -> None:
+    body = _build_help_body(t, is_admin=is_admin, is_owner=is_owner)
     await safe_edit_or_send(callback, body, reply_markup=help_about_keyboard(t))
     await callback.answer()
 

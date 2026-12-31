@@ -19,6 +19,11 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 
 from config import Settings
 from database.repositories import DatabaseRepositories
+from handlers.user.payments import (
+    _FREE_CREDITS_VOICE_PATH,
+    _VOICE_COOLDOWN_SECONDS,
+    _send_promo_audio,
+)
 from keyboards.styles import STYLE_BLUE, STYLE_GREEN
 from keyboards.user_kb import free_credits_keyboard
 from localization.manager import tr
@@ -272,6 +277,27 @@ def _format_redeem_result(result: dict, t=None) -> str:
 
 # --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
+async def _send_free_credits_voice(target: CallbackQuery | Message, settings: Settings, t=None) -> None:
+    """Safely send free_credits.mp3 with an independent 10-min (user_id, 'free_credits') cooldown."""
+    try:
+        cooldown = int(getattr(settings, "voice_guide_cooldown_seconds", _VOICE_COOLDOWN_SECONDS))
+        await _send_promo_audio(
+            target,
+            path=_FREE_CREDITS_VOICE_PATH,
+            title="Free Credits Guide",
+            performer="Raj Dev",
+            caption=tr(
+                t,
+                "voice_guide_free_credits_caption",
+                "🎧 <b>Free Credits Voice Guide</b> — suniye kaise kama sakte hain free searches aur bonus!",
+            ),
+            cooldown_seconds=cooldown,
+            audio_key="free_credits",
+        )
+    except Exception as exc:
+        logger.warning("Free credits voice guide failed (%s: %s)", type(exc).__name__, exc)
+
+
 @router.message(Command("freecredits"))
 async def cmd_free_credits(message: Message, settings: Settings, t=None) -> None:
     await message.answer(
@@ -279,6 +305,7 @@ async def cmd_free_credits(message: Message, settings: Settings, t=None) -> None
         reply_markup=free_credits_keyboard(from_file=False, t=t),
         link_preview_options=_NO_PREVIEW,
     )
+    await _send_free_credits_voice(message, settings, t=t)
 
 
 @router.callback_query(F.data == "menu:free_credits")
@@ -299,6 +326,7 @@ async def cb_free_credits_menu(callback: CallbackQuery, settings: Settings, t=No
             reply_markup=free_credits_keyboard(from_file=False, t=t),
         )
     await callback.answer()
+    await _send_free_credits_voice(callback, settings, t=t)
 
 
 @router.callback_query(F.data == "menu:free_credits_info")
