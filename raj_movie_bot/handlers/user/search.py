@@ -44,9 +44,12 @@ from services.ai_messages import get_friendly_message
 from services.ai_support import GeminiSupportService, is_bot_help_query
 from services.auto_delete import (
     FSUB_PROMPT_AUTO_DELETE_SECONDS,
+    SEARCH_IDLE_DELETE_SECONDS,
+    SEARCH_IDLE_RESET_SECONDS,
     TEMP_ALERT_AUTO_DELETE_SECONDS,
     schedule_message_deletion,
     schedule_object_delete,
+    schedule_or_reset_delete,
 )
 from services.cache import CacheService
 from services.file_delivery import send_file_to_pm
@@ -667,6 +670,33 @@ def _serialize_file_hit(doc: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _reset_search_idle_timer(
+    event: CallbackQuery | Message,
+    *,
+    sent: Any | None = None,
+    bot: Any | None = None,
+    delay_seconds: float | None = None,
+) -> None:
+    """Start or reset the sliding idle auto-delete timer for a search result list message."""
+    target = sent if sent is not None else getattr(event, "message", None)
+    if target is None and isinstance(event, Message):
+        target = event
+    if target is None:
+        return
+    chat_obj = getattr(target, "chat", None)
+    chat_id = int(getattr(chat_obj, "id", 0) or 0)
+    msg_id = int(getattr(target, "message_id", 0) or 0)
+    if chat_id == 0 or msg_id <= 0:
+        return
+    bot_obj = bot or getattr(event, "bot", None) or getattr(target, "bot", None)
+    delay = (
+        float(delay_seconds)
+        if delay_seconds is not None
+        else (SEARCH_IDLE_RESET_SECONDS if not isinstance(event, Message) else SEARCH_IDLE_DELETE_SECONDS)
+    )
+    schedule_or_reset_delete(bot_obj, chat_id, msg_id, delay, target_message=target)
+
+
 async def _send_search_output(
     event: CallbackQuery | Message,
     *,
@@ -744,6 +774,9 @@ async def _send_search_output(
                 )
             except Exception:
                 pass
+    # Sliding idle auto-delete timer on search result list (10s initial, +5s reset on interaction)
+    if sent is not None:
+        _reset_search_idle_timer(event, sent=sent)
     return sent
 
 
@@ -869,6 +902,7 @@ async def cb_search_paginate(
         await callback.answer()
         return
     q_token, quality_filter, page_str = parts[0], parts[1], parts[2]
+    _reset_search_idle_timer(callback, delay_seconds=SEARCH_IDLE_RESET_SECONDS)
     stored = await cache.get_json(f"qtok:{q_token}")
     if not isinstance(stored, dict) or not stored.get("query"):
         await callback.answer(tr(t, "search_session_expired", "Search session expired. Please search again."), show_alert=True)
@@ -966,6 +1000,7 @@ async def cb_search_lang_menu(
         await callback.answer()
         return
     q_token = parts[0]
+    _reset_search_idle_timer(callback, delay_seconds=SEARCH_IDLE_RESET_SECONDS)
     stored = await _load_filter_session(callback, cache, q_token, t)
     if not stored:
         return
@@ -1008,6 +1043,7 @@ async def cb_search_lang_apply(
         await callback.answer()
         return
     q_token, lang_code = parts[0], parts[1].strip().lower()
+    _reset_search_idle_timer(callback, delay_seconds=SEARCH_IDLE_RESET_SECONDS)
     stored = await _load_filter_session(callback, cache, q_token, t)
     if not stored:
         return
@@ -1058,6 +1094,7 @@ async def cb_search_year_decades(
         await callback.answer()
         return
     q_token = parts[0]
+    _reset_search_idle_timer(callback, delay_seconds=SEARCH_IDLE_RESET_SECONDS)
     stored = await _load_filter_session(callback, cache, q_token, t)
     if not stored:
         return
@@ -1096,6 +1133,7 @@ async def cb_search_year_picker(
         await callback.answer()
         return
     q_token, dec_str = parts[0], parts[1]
+    _reset_search_idle_timer(callback, delay_seconds=SEARCH_IDLE_RESET_SECONDS)
     stored = await _load_filter_session(callback, cache, q_token, t)
     if not stored:
         return
@@ -1143,6 +1181,7 @@ async def cb_search_year_apply(
         await callback.answer()
         return
     q_token, yr_str = parts[0], parts[1]
+    _reset_search_idle_timer(callback, delay_seconds=SEARCH_IDLE_RESET_SECONDS)
     stored = await _load_filter_session(callback, cache, q_token, t)
     if not stored:
         return
@@ -1201,6 +1240,7 @@ async def cb_search_filters_clear(
         await callback.answer()
         return
     q_token = parts[0]
+    _reset_search_idle_timer(callback, delay_seconds=SEARCH_IDLE_RESET_SECONDS)
     stored = await _load_filter_session(callback, cache, q_token, t)
     if not stored:
         return
@@ -1251,6 +1291,7 @@ async def cb_search_suggestion(
     if not parts:
         await callback.answer()
         return
+    _reset_search_idle_timer(callback, delay_seconds=SEARCH_IDLE_RESET_SECONDS)
     stored = await cache.get_json(f"sugg:{parts[0]}")
     if not isinstance(stored, dict) or not stored.get("query"):
         await callback.answer(tr(t, "suggestion_expired", "Suggestion expired."), show_alert=True)
@@ -1562,6 +1603,7 @@ async def cb_send_file(
     if not parts:
         await callback.answer()
         return
+    _reset_search_idle_timer(callback, bot=bot, delay_seconds=SEARCH_IDLE_RESET_SECONDS)
     if not await _enforce_force_sub_guard(
         callback,
         bot=bot,

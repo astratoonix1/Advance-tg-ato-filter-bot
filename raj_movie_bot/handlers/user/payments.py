@@ -36,7 +36,12 @@ from payments.plans import (
     resolve_plan_daily_limit,
 )
 from payments.workflow import PaymentWorkflow
-from services.auto_delete import AUDIO_AUTO_DELETE_SECONDS, schedule_ephemeral_delete
+from services.auto_delete import (
+    AUDIO_AUTO_DELETE_SECONDS,
+    START_IDLE_RESET_SECONDS,
+    reset_if_sliding_active,
+    schedule_ephemeral_delete,
+)
 from utils.log_channel import LogChannelService
 from utils.pagination import parse_callback_data
 from utils.security import escape_html
@@ -330,6 +335,7 @@ async def cb_premium_menu(
     t: Translator,
 ) -> None:
     text, kb = await _render_plans(repos, settings, t)
+    reset_if_sliding_active(callback, delay_seconds=START_IDLE_RESET_SECONDS)
     await safe_edit_or_send(callback, text, reply_markup=kb)
     await callback.answer()
     await _send_promo_audio(
@@ -362,6 +368,7 @@ async def cb_topup_menu(
     lines.append(f"<i>{escape_html(t('payment_pending_note'))}</i>")
     if upi_display:
         lines.append("\n" + tr(t, "upi_id_label", upi_id=escape_html(upi_display)))
+    reset_if_sliding_active(callback, delay_seconds=START_IDLE_RESET_SECONDS)
     await render_screen(
         callback,
         text="\n".join(lines),

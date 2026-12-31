@@ -22,6 +22,7 @@ from keyboards.user_kb import (
     quota_exceeded_keyboard,
 )
 from localization.manager import SUPPORTED_LANGUAGES, LocalizationManager, tr
+from services.auto_delete import START_IDLE_RESET_SECONDS, reset_if_sliding_active
 from services.premium import QUOTA_ERROR_TEXT, QUOTA_RESET_NOTE, PremiumService, format_quota_exceeded_text
 from services.stream_links import resolve_stream_access_from_tier
 from utils.security import escape_html
@@ -215,6 +216,7 @@ async def cb_account(
         is_admin=is_admin,
         t=t,
     )
+    reset_if_sliding_active(callback, delay_seconds=START_IDLE_RESET_SECONDS)
     await safe_edit_or_send(callback, text, reply_markup=account_menu_keyboard(t))
     await callback.answer()
 

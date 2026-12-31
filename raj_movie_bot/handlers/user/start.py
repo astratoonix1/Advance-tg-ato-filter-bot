@@ -42,9 +42,12 @@ from keyboards.user_kb import (
 from localization.manager import tr
 from services.auto_delete import (
     FSUB_VERIFY_DELETE_SECONDS,
+    START_IDLE_RESET_SECONDS,
     START_WELCOME_AUTO_DELETE_SECONDS,
     TEMP_ALERT_AUTO_DELETE_SECONDS,
+    reset_if_sliding_active,
     schedule_object_delete,
+    schedule_or_reset_object_delete,
 )
 from services.file_delivery import send_file_to_pm
 from services.force_sub import ForceSubscribeService
@@ -567,6 +570,11 @@ async def cb_home(
                     photo=None,
                     preserve_media=True,
                 )
+                schedule_or_reset_object_delete(
+                    callback.message,
+                    delay_seconds=START_IDLE_RESET_SECONDS,
+                    bot=getattr(callback, "bot", None),
+                )
                 await callback.answer()
                 return
             except TelegramAPIError as exc:
@@ -592,6 +600,12 @@ async def cb_home(
                 photo=None,
                 preserve_media=True,
             )
+    if callback.message:
+        schedule_or_reset_object_delete(
+            callback.message,
+            delay_seconds=START_IDLE_RESET_SECONDS,
+            bot=getattr(callback, "bot", None),
+        )
     await callback.answer()
 
 
@@ -606,13 +620,21 @@ async def cb_more_menu(callback: CallbackQuery, t: Translator, state=None) -> No
         except Exception:
             pass
     text = tr(t, "more_menu_text")
-    await render_screen(
+    sent = await render_screen(
         callback,
         text=text,
         reply_markup=more_menu_keyboard(t),
         photo=None,
         preserve_media=True,
     )
+    if sent is not None:
+        schedule_or_reset_object_delete(
+            sent,
+            delay_seconds=START_IDLE_RESET_SECONDS,
+            bot=getattr(callback, "bot", None),
+        )
+    else:
+        reset_if_sliding_active(callback, delay_seconds=START_IDLE_RESET_SECONDS)
     await callback.answer()
 
 
@@ -641,6 +663,7 @@ async def cb_top_searches(
         await callback.answer(tr(t, "quota_expired_toast", "Free quota expired."), show_alert=True)
         return
     text = tr(t, "top_searches_text")
+    reset_if_sliding_active(callback, delay_seconds=START_IDLE_RESET_SECONDS)
     await safe_edit_or_send(callback, text, reply_markup=top_searches_keyboard(t))
     await callback.answer()
 
@@ -673,6 +696,7 @@ async def cmd_help(message: Message, t: Translator, is_admin: bool = False, is_o
 @router.callback_query(F.data == "menu:help")
 async def cb_help(callback: CallbackQuery, t: Translator, is_admin: bool = False, is_owner: bool = False) -> None:
     body = _build_help_body(t, is_admin=is_admin, is_owner=is_owner)
+    reset_if_sliding_active(callback, delay_seconds=START_IDLE_RESET_SECONDS)
     await safe_edit_or_send(callback, body, reply_markup=help_about_keyboard(t))
     await callback.answer()
 
@@ -761,6 +785,7 @@ async def cb_menu_info(
     t: Translator | None = None,
 ) -> None:
     text, kb = await _build_info_payload(settings, repos, db_manager, started_at, from_file=False, t=t)
+    reset_if_sliding_active(callback, delay_seconds=START_IDLE_RESET_SECONDS)
     await safe_edit_or_send(callback, text, reply_markup=kb)
     await callback.answer()
 
