@@ -175,6 +175,7 @@ class Settings:
     referral_reward_searches: int = 2
     streak_reward_searches: int = 2
     streak_target_days: int = 7
+    funny_dubed: str = ""
 
     # Runtime & Health
     port: int = 8000
@@ -333,6 +334,7 @@ def load_settings(env_file: Path | None = None, *, validate: bool = True) -> Set
         streak_target_days=_parse_int(
             os.getenv("STREAK_TARGET_DAYS"), 7, min_value=1, name="STREAK_TARGET_DAYS"
         ),
+        funny_dubed=os.getenv("Funny_dubed", "").strip(),
         port=_parse_int(os.getenv("PORT"), 8000, min_value=1, name="PORT"),
         health_bind_host=os.getenv("HEALTH_BIND_HOST", "0.0.0.0").strip() or "0.0.0.0",
         log_level=os.getenv("LOG_LEVEL", "INFO").strip().upper() or "INFO",

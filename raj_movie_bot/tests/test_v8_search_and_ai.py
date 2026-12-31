@@ -9,9 +9,10 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from keyboards.admin_kb import admin_settings_keyboard
 from keyboards.user_kb import request_admin_keyboard, request_confirmed_google_keyboard
@@ -24,9 +25,11 @@ from services.ai_support import (
 )
 from services.movie_requests import format_movie_request_alert
 from services.search_tracker import (
+    REPEATED_SEARCH_ROASTS,
     REPEATED_SEARCH_WINDOW_SECONDS,
     build_google_search_url,
     format_missing_movie_reply,
+    parse_custom_roasts,
     pick_repeated_search_roast,
     record_missing_search,
     reset_search_tracker,
@@ -91,8 +94,41 @@ class TestRepeatedSearchTracker(unittest.TestCase):
         self.assertEqual(c_reset, 1)
 
     def test_roast_rotation_covers_all_entries(self) -> None:
-        seen = [pick_repeated_search_roast(77) for _ in range(6)]
+        seen = [pick_repeated_search_roast(77, funny_dubed="") for _ in range(6)]
         self.assertEqual(len(set(seen)), 6)
+        self.assertTrue(all(x in REPEATED_SEARCH_ROASTS for x in seen))
+
+    def test_funny_dubed_parsing_rotation_and_env_fallback(self) -> None:
+        raw = "  Bhai ruk ja , , Phir se aa gaya! ,  Google kar le bro  , "
+        self.assertEqual(
+            parse_custom_roasts(raw),
+            ["Bhai ruk ja", "Phir se aa gaya!", "Google kar le bro"],
+        )
+
+        # Explicit Funny_dubed rotates exact unmodified text across 3rd+ attempts
+        r1 = pick_repeated_search_roast(901, funny_dubed=raw)
+        r2 = pick_repeated_search_roast(901, funny_dubed=raw)
+        r3 = pick_repeated_search_roast(901, funny_dubed=raw)
+        r4 = pick_repeated_search_roast(901, funny_dubed=raw)
+        self.assertEqual([r1, r2, r3, r4], [
+            "Bhai ruk ja",
+            "Phir se aa gaya!",
+            "Google kar le bro",
+            "Bhai ruk ja",
+        ])
+
+        # Automatically reads Funny_dubed env var in format_missing_movie_reply when omitted
+        with patch.dict(os.environ, {"Funny_dubed": "Custom Line One, Custom Line Two"}):
+            msg = format_missing_movie_reply(902, "Pushpa 2", 3)
+            self.assertIn("Custom Line One", msg)
+            self.assertIn("<code>Pushpa 2</code>", msg)
+            msg2 = format_missing_movie_reply(902, "Pushpa 2", 4)
+            self.assertIn("Custom Line Two", msg2)
+
+        # Empty Funny_dubed falls back cleanly to built-in default roasts
+        with patch.dict(os.environ, {"Funny_dubed": ""}):
+            default_roast = pick_repeated_search_roast(903)
+            self.assertIn(default_roast, REPEATED_SEARCH_ROASTS)
 
     def test_google_url_and_keyboards_for_all_attempts(self) -> None:
         g_url = build_google_search_url("Avatar Fire & Ash")
@@ -129,16 +165,113 @@ class TestRepeatedSearchTracker(unittest.TestCase):
 
 class TestGeminiAISupport(unittest.TestCase):
     def test_help_query_detection_dm_vs_group(self) -> None:
-        # DM triggers
+        # Movie names and short 1-3 word queries must NEVER false-trigger strict check
+        for movie_title in ("KGF 2", "Kaise Kahoon", "Kahaani", "Link", "Kaise Hua?", "Bot help", "Premium?", "/start"):
+            self.assertFalse(is_bot_help_query(movie_title, is_group=False), f"False positive for {movie_title!r}")
+            self.assertFalse(is_bot_help_query(movie_title, is_group=True), f"Group false positive for {movie_title!r}")
+
+        # 4+ words with '?' or clear multi-word help phrase trigger strict check
         self.assertTrue(is_bot_help_query("Yeh bot kaise kaam karta hai?", is_group=False))
         self.assertTrue(is_bot_help_query("movie kaise download karu", is_group=False))
-        self.assertFalse(is_bot_help_query("KGF 2", is_group=False))
-        self.assertFalse(is_bot_help_query("/start", is_group=False))
+        self.assertTrue(is_bot_help_query("yeh movie download nahi ho rahi", is_group=True))
+        self.assertTrue(is_bot_help_query("how to download from this bot", is_group=True))
+        self.assertTrue(is_bot_help_query("bhai premium kaise lena hai", is_group=True))
+        self.assertTrue(is_bot_help_query("mera file nahi chal raha yaar", is_group=True))
+        self.assertFalse(is_bot_help_query("Pushpa 2 The Rule Hindi", is_group=True))
 
-        # Group requires mention or reply to bot
+        # Short query (<4 words) without mention/reply stays False in groups
         self.assertFalse(is_bot_help_query("kaise download karu", is_group=True, is_mentioned=False, is_reply_to_bot=False))
+        # Explicit group @mention or reply-to-bot triggers directly
         self.assertTrue(is_bot_help_query("kaise download karu", is_group=True, is_mentioned=True))
         self.assertTrue(is_bot_help_query("movie kahan hai", is_group=True, is_reply_to_bot=True))
+
+    def test_db_first_ai_fallback_in_execute_search_screen(self) -> None:
+        from handlers.user.search import execute_search_screen
+
+        async def _run() -> None:
+            cache = MagicMock()
+            cache.get_json = AsyncMock(return_value=None)
+            cache.set_json = AsyncMock()
+            repos = MagicMock()
+            repos.get_setting = AsyncMock(return_value={"ai_assistant_enabled": True, "fuzzy_search_enabled": False})
+            repos.record_search = AsyncMock()
+            repos.list_all_file_titles = AsyncMock(return_value=[])
+            premium = MagicMock()
+            premium.consume_request = AsyncMock(return_value=(True, {"is_premium": False, "daily_limit": 3}))
+            premium.get_user_tier_info = AsyncMock(return_value={"is_premium": False})
+            premium.refund_request = AsyncMock()
+            settings = SimpleNamespace(
+                results_per_page=8,
+                search_cache_ttl_seconds=180,
+                funny_dubed="Custom Roast Bro",
+            )
+            t = lambda key, **kw: key
+            ai_support = MagicMock()
+            ai_support.is_configured = True
+            ai_support.ask = AsyncMock(return_value={"ok": True, "text": "AI Help Reply"})
+
+            # 1. DB HIT: returns movie results and NEVER calls AI
+            repos.search_files = AsyncMock(
+                return_value=[
+                    {
+                        "fingerprint": "fp1234567890",
+                        "title": "How to Use Love Properly",
+                        "file_name": "How.to.Use.Love.Properly.1080p.mkv",
+                        "quality": "1080p",
+                        "size_bytes": 1024 * 1024 * 500,
+                    }
+                ]
+            )
+            txt, kb, _ = await execute_search_screen(
+                user_id=10,
+                raw_query="How to use love properly?",
+                repos=repos,
+                cache=cache,
+                premium=premium,
+                settings=settings,
+                t=t,
+                is_group=True,
+                ai_support=ai_support,
+            )
+            ai_support.ask.assert_not_awaited()
+            self.assertIsNotNone(kb)
+
+            # 2. DB MISS + short movie name ("Kaise Kahoon"): NEVER calls AI, returns 3-step Not Found
+            repos.search_files = AsyncMock(return_value=[])
+            reset_search_tracker()
+            txt_nf, kb_nf, _ = await execute_search_screen(
+                user_id=11,
+                raw_query="Kaise Kahoon",
+                repos=repos,
+                cache=cache,
+                premium=premium,
+                settings=settings,
+                t=t,
+                is_group=True,
+                ai_support=ai_support,
+            )
+            ai_support.ask.assert_not_awaited()
+            self.assertIn("<code>Kaise Kahoon</code>", txt_nf)
+            self.assertIsNotNone(kb_nf)
+
+            # 3. DB MISS + strict 4+ word help query: calls AI and refunds quota
+            txt_ai, kb_ai, _ = await execute_search_screen(
+                user_id=12,
+                raw_query="Yeh bot kaise kaam karta hai?",
+                repos=repos,
+                cache=cache,
+                premium=premium,
+                settings=settings,
+                t=t,
+                is_group=True,
+                ai_support=ai_support,
+            )
+            ai_support.ask.assert_awaited_once()
+            premium.refund_request.assert_awaited_once_with(12, is_admin=False)
+            self.assertEqual(txt_ai, "AI Help Reply")
+            self.assertIsNone(kb_ai)
+
+        asyncio.run(_run())
 
     def test_sanitize_strips_code_and_filenames(self) -> None:
         out = sanitize_support_reply("Check handlers/user/search.py and run ```print(1)``` for details.")

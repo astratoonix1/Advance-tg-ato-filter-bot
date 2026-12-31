@@ -36,12 +36,24 @@ TONNY_SYSTEM_PROMPT = (
     "5. Give clear step-by-step user-level help when asked how the bot works."
 )
 
-_HELP_KEYWORDS_RE = re.compile(
+_MENTION_HELP_KEYWORDS_RE = re.compile(
     r"\b("
     r"kaise|kese|kahan|kaha|kidhar|kyun|kyu|kya|batao|bata|samjhao|madad|help|guide|tutorial|"
     r"download|stream|credits?|quota|premium|trial|plan|topup|top-up|referral|invite|bonus|redeem|"
     r"font|style|profile|account|language|bhasha|command|start|tonny|bot|owner|admin|request|"
     r"how\s+to|how\s+does|how\s+do|where\s+is|why\s+is|not\s+working|kaam\s+karta|chalata"
+    r")\b",
+    re.IGNORECASE,
+)
+
+_STRICT_HELP_PHRASES_RE = re.compile(
+    r"\b("
+    r"kaise\s+kaam|kaise\s+download|download\s+nahi|nahi\s+chal\s+raha|nahi\s+mil\s+raha|"
+    r"bot\s+kaise|step\s+by\s+step|how\s+to\s+use|how\s+to\s+download|not\s+working|"
+    r"premium\s+kaise|credits?\s+kaise|request\s+kaise|kaise\s+use|kaise\s+milega|"
+    r"kaise\s+kare|kaise\s+karu|how\s+does\s+this|how\s+do\s+i|free\s+trial\s+kaise|"
+    r"stream\s+kaise|top\s*up\s+kaise|referral\s+kaise|language\s+kaise|bot\s+kaam\s+nahi|"
+    r"file\s+nahi\s+mil"
     r")\b",
     re.IGNORECASE,
 )
@@ -59,15 +71,28 @@ def is_bot_help_query(
     is_reply_to_bot: bool = False,
     is_mentioned: bool = False,
 ) -> bool:
-    """Detect whether a message should route to Tonny AI Support instead of movie search."""
+    """Detect whether a message should route to Tonny AI Support instead of movie search.
+
+    For explicit group @mentions or replies to the bot, normal help keywords trigger AI directly.
+    For unmentioned/fallback checks (after DB returns 0 hits), a strict rule requires at least
+    4 words AND either a '?' or a clear multi-word help phrase so movie names never false-trigger.
+    """
     cleaned = (text or "").strip()
     if not cleaned or cleaned.startswith("/") or len(cleaned) < 4:
         return False
-    if is_group and not (is_reply_to_bot or is_mentioned):
+
+    words = cleaned.split()
+    if is_group and (is_reply_to_bot or is_mentioned):
+        if "?" in cleaned and len(words) >= 3:
+            return True
+        return bool(_MENTION_HELP_KEYWORDS_RE.search(cleaned))
+
+    # Strict fallback / unmentioned check: never trigger on 1-3 word queries
+    if len(words) < 4:
         return False
-    if "?" in cleaned and len(cleaned.split()) >= 3:
+    if "?" in cleaned:
         return True
-    return bool(_HELP_KEYWORDS_RE.search(cleaned))
+    return bool(_STRICT_HELP_PHRASES_RE.search(cleaned))
 
 
 def sanitize_support_reply(text: str, *, max_len: int = 600) -> str:

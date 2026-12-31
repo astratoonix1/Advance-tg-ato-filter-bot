@@ -316,6 +316,7 @@ async def execute_search_screen(
     is_group: bool = False,
     session_token: str = "",
     bot: Bot | None = None,
+    ai_support: GeminiSupportService | None = None,
 ) -> tuple[str, Any | None, str | None]:
     """Run auto-filter search returning (text, reply_markup, optional_tmdb_poster_url)."""
     flags = await repos.get_setting("runtime_flags", {}) or {}
@@ -397,10 +398,27 @@ async def execute_search_screen(
     banner_poster: str | None = None
 
     if not paged.items:
+        # DB-first fallback: if no movie matched in MongoDB, check strict 4+ word help query
+        if ai_support is not None and ai_support.is_configured:
+            if bool(flags.get("ai_assistant_enabled", True)) and is_bot_help_query(query, is_group=False):
+                tier_info = await premium.get_user_tier_info(user_id, is_admin=is_admin)
+                is_prem = bool(tier_info.get("is_premium") or is_admin)
+                ai_res = await ai_support.ask(user_id, query, is_premium=is_prem)
+                reply_txt = str(ai_res.get("text") or "").strip()
+                if reply_txt:
+                    if count_quota:
+                        await premium.refund_request(user_id, is_admin=is_admin)
+                    return reply_txt, None, None
+
         clean_name = clean_display_name(query)
         google_url = build_google_search_url(clean_name)
         attempt = record_missing_search(user_id, clean_name) if count_quota else 1
-        not_found_text = format_missing_movie_reply(user_id, clean_name, attempt)
+        not_found_text = format_missing_movie_reply(
+            user_id,
+            clean_name,
+            attempt,
+            funny_dubed=getattr(settings, "funny_dubed", ""),
+        )
         if attempt <= 1 and "\n" in not_found_text:
             lead, code_line = not_found_text.split("\n", 1)
             friendly_lead = await get_friendly_message("movie_not_found_lead", lead)
@@ -1099,12 +1117,17 @@ async def handle_plain_text_search(
     if not query or query.startswith("/") or len(query) < 2:
         return
 
-    # Route bot-help questions to Tonny Gemini AI Support (when configured & enabled)
-    if ai_support is not None and ai_support.is_configured:
+    # Direct pre-DB AI trigger only for explicit group @mentions or replies to the bot
+    if (
+        is_group
+        and (is_mentioned or is_reply_to_bot)
+        and ai_support is not None
+        and ai_support.is_configured
+    ):
         flags = await repos.get_setting("runtime_flags", {}) or {}
         if bool(flags.get("ai_assistant_enabled", True)) and is_bot_help_query(
             query,
-            is_group=is_group,
+            is_group=True,
             is_reply_to_bot=is_reply_to_bot,
             is_mentioned=is_mentioned,
         ):
@@ -1131,6 +1154,7 @@ async def handle_plain_text_search(
         handler_name="group_text_search" if is_group else "pm_text_search",
         is_group=is_group,
         bot=bot,
+        ai_support=ai_support,
     )
     await _send_search_output(
         message,

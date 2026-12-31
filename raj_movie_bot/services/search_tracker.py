@@ -8,8 +8,10 @@
 
 from __future__ import annotations
 
+import os
 import re
 import time
+from typing import Sequence
 from urllib.parse import quote_plus
 
 from utils.security import escape_html
@@ -89,15 +91,29 @@ def reset_search_tracker() -> None:
     _ROAST_CURSOR.clear()
 
 
-def pick_repeated_search_roast(user_id: int) -> str:
-    """Rotate cleanly through savage/sarcastic roast replies per user."""
+def parse_custom_roasts(raw: str | None) -> list[str]:
+    """Split comma-separated Funny_dubed string, stripping outer whitespace and empty items."""
+    return [msg.strip() for msg in (raw or "").split(",") if msg.strip()]
+
+
+def pick_repeated_search_roast(user_id: int, *, funny_dubed: str | None = None) -> str:
+    """Rotate cleanly through Funny_dubed custom roasts when set, else built-in default roasts."""
+    raw = os.getenv("Funny_dubed", "") if funny_dubed is None else funny_dubed
+    custom_list = parse_custom_roasts(raw)
+    pool: Sequence[str] = custom_list if custom_list else REPEATED_SEARCH_ROASTS
     uid = int(user_id)
-    idx = _ROAST_CURSOR.get(uid, 0) % len(REPEATED_SEARCH_ROASTS)
+    idx = _ROAST_CURSOR.get(uid, 0) % len(pool)
     _ROAST_CURSOR[uid] = idx + 1
-    return REPEATED_SEARCH_ROASTS[idx]
+    return pool[idx]
 
 
-def format_missing_movie_reply(user_id: int, query: str, attempt: int) -> str:
+def format_missing_movie_reply(
+    user_id: int,
+    query: str,
+    attempt: int,
+    *,
+    funny_dubed: str | None = None,
+) -> str:
     """Format 3-step reply for missing movie searches with 1-tap copy <code> tag."""
     cleaned = clean_display_name(query)
     safe_name = escape_html(cleaned)
@@ -111,7 +127,7 @@ def format_missing_movie_reply(user_id: int, query: str, attempt: int) -> str:
             "⚠️ This movie is not in the database right now. You can send a request to the Admin!\n"
             f"<code>{safe_name}</code>"
         )
-    roast = pick_repeated_search_roast(user_id)
+    roast = pick_repeated_search_roast(user_id, funny_dubed=funny_dubed)
     return f"{escape_html(roast)}\n<code>{safe_name}</code>"
 
 
