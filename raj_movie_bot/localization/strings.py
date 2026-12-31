@@ -344,7 +344,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             "• <b>Premium:</b> 15–100/day · Stream Online (1 stream = 1 quota) · {prem_del} min file delete\n"
             "• <b>Top-Up:</b> Never expires at midnight · Unlocks Stream Online (1 stream = 1 balance)"
         ),
-        "referral_share_text": "Check out this fast Movie Bot! Search & stream HD movies:",
+        "referral_share_text": "Check out this fast Auto-Filter Bot! Search & stream HD content:",
         "referral_link_unavailable": "<i>Referral link unavailable right now — try again shortly.</i>",
         "referral_screen_text": (
             "🎁 <b>Invite &amp; Earn Free Top-Up Searches</b>\n\n"

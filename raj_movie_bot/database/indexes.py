@@ -118,6 +118,7 @@ async def ensure_indexes(db: AsyncIOMotorDatabase) -> None:
         ],
         Collections.UPDATE_CHANNEL_POSTS: [
             IndexModel([("query_token", ASCENDING)], unique=True, name="uniq_update_post_token"),
+            IndexModel([("movie_key", ASCENDING)], sparse=True, name="idx_update_post_movie_key"),
             IndexModel([("normalized_title", ASCENDING), ("posted_at", DESCENDING)], name="idx_update_post_title_time"),
         ],
         Collections.DAILY_USAGE: [

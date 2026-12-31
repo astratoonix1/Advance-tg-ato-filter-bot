@@ -1132,16 +1132,38 @@ class DatabaseRepositories:
         title: str,
         query: str,
         channel_message_id: int = 0,
+        movie_key: str = "",
+        channel_id: int | str = 0,
+        is_photo: bool = True,
+        available_qualities: list[str] | None = None,
+        available_languages: list[str] | None = None,
+        rating: float = 0.0,
+        genres: list[str] | None = None,
     ) -> dict[str, Any]:
         now = utc_now()
-        doc = {
+        doc: dict[str, Any] = {
             "normalized_title": normalized_title[:120],
             "query_token": query_token[:32],
             "title": title[:120],
             "query": query[:120],
             "channel_message_id": int(channel_message_id or 0),
+            "message_id": int(channel_message_id or 0),
             "posted_at": now,
+            "updated_at": now,
         }
+        if movie_key:
+            doc["movie_key"] = movie_key[:58]
+        if channel_id:
+            doc["channel_id"] = channel_id
+        doc["is_photo"] = bool(is_photo)
+        if available_qualities is not None:
+            doc["available_qualities"] = list(available_qualities)
+        if available_languages is not None:
+            doc["available_languages"] = list(available_languages)
+        if rating:
+            doc["rating"] = float(rating)
+        if genres is not None:
+            doc["genres"] = list(genres)
         await self.db[Collections.UPDATE_CHANNEL_POSTS].update_one(
             {"query_token": doc["query_token"]},
             {"$set": doc},
@@ -1151,6 +1173,55 @@ class DatabaseRepositories:
 
     async def get_update_post_by_token(self, query_token: str) -> dict[str, Any] | None:
         return await self.db[Collections.UPDATE_CHANNEL_POSTS].find_one({"query_token": query_token})
+
+    async def get_update_post_by_movie_key(self, movie_key: str) -> dict[str, Any] | None:
+        clean = (movie_key or "").strip().lower()
+        if not clean:
+            return None
+        return await self.db[Collections.UPDATE_CHANNEL_POSTS].find_one({"movie_key": clean})
+
+    async def upsert_update_channel_post(
+        self,
+        *,
+        movie_key: str,
+        channel_id: int | str,
+        message_id: int,
+        title: str,
+        normalized_title: str,
+        query: str,
+        query_token: str,
+        available_qualities: list[str],
+        available_languages: list[str],
+        year: int | None = None,
+        is_photo: bool = True,
+        rating: float = 0.0,
+        genres: list[str] | None = None,
+    ) -> dict[str, Any]:
+        now = utc_now()
+        clean_key = movie_key.strip().lower()[:58]
+        doc: dict[str, Any] = {
+            "movie_key": clean_key,
+            "channel_id": channel_id,
+            "message_id": int(message_id or 0),
+            "channel_message_id": int(message_id or 0),
+            "title": title[:120],
+            "normalized_title": normalized_title[:120],
+            "query": query[:120],
+            "query_token": query_token[:32],
+            "available_qualities": list(available_qualities),
+            "available_languages": list(available_languages),
+            "year": int(year) if year else None,
+            "is_photo": bool(is_photo),
+            "rating": float(rating or 0.0),
+            "genres": list(genres or []),
+            "updated_at": now,
+        }
+        await self.db[Collections.UPDATE_CHANNEL_POSTS].update_one(
+            {"movie_key": clean_key},
+            {"$set": doc, "$setOnInsert": {"posted_at": now}},
+            upsert=True,
+        )
+        return doc
 
     # ---------- STATS ----------
 

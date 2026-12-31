@@ -268,7 +268,7 @@ class TestNavigationAndSettings(unittest.TestCase):
                 lang_code,
                 "developer_card_text",
                 creator_link=creator_link,
-                bot_name="Advance Auto-Filter Movie Bot",
+                bot_name="Advance Auto-Filter Bot",
                 bot_version="2.5.0",
             )
             self.assertLessEqual(len(caption), 1024, f"developer_card_text exceeds 1024 chars in {lang_code}")

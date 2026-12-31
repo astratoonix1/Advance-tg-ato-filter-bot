@@ -119,7 +119,7 @@ async def _render_start_caption(
         "greeting_night": "GOOD NIGHT",
     }[greeting_key]
     raw_greeting = tr(t, greeting_key, default_greeting)
-    raw_bot_name = (settings.bot_name or "Advance Auto-Filter Movie Bot").strip().upper()
+    raw_bot_name = (settings.bot_name or "Advance Auto-Filter Bot").strip().upper()
 
     safe_user = escape_html(to_bold_serif(clean_user))
     styled_greeting = escape_html(to_bold_serif(raw_greeting))
@@ -309,6 +309,63 @@ async def cmd_start(
                     await render_screen(message, text=text, reply_markup=kb, photo=poster)
                 except Exception as exc:
                     logger.warning("Deep-link search photo failed (%s); falling back to text.", type(exc).__name__)
+                    await render_screen(message, text=text, reply_markup=kb, photo=None)
+                return
+            await message.answer(
+                tr(t, "start_mv_fallback", "Please type the movie name below to search our library."),
+                link_preview_options=_NO_PREVIEW,
+            )
+            return
+        if payload.startswith("movie_"):
+            movie_key = payload[6:].strip().lower()
+            post = None
+            get_by_key = getattr(repos, "get_update_post_by_movie_key", None)
+            if callable(get_by_key) and movie_key:
+                post = await get_by_key(movie_key)
+            if not post and movie_key and hasattr(repos, "get_update_post_by_token"):
+                post = await repos.get_update_post_by_token(movie_key)
+
+            search_query = ""
+            post_year: int | None = None
+            if isinstance(post, dict):
+                search_query = str(post.get("query") or post.get("title") or "").strip()
+                raw_py = post.get("year")
+                if raw_py:
+                    try:
+                        post_year = int(raw_py)
+                    except (TypeError, ValueError):
+                        post_year = None
+            if post_year is None and movie_key:
+                yr_match = re.search(r"_(\d{4})$", movie_key)
+                if yr_match:
+                    cand = int(yr_match.group(1))
+                    if 1900 <= cand <= 2100:
+                        post_year = cand
+            if not search_query and movie_key:
+                stripped_key = re.sub(r"_\d{4}$", "", movie_key) if post_year else movie_key
+                search_query = re.sub(r"_+", " ", stripped_key).strip()
+
+            if search_query:
+                from handlers.user.search import execute_search_screen
+
+                text, kb, poster = await execute_search_screen(
+                    user_id=uid,
+                    raw_query=search_query,
+                    repos=repos,
+                    cache=cache,
+                    premium=premium,
+                    settings=settings,
+                    tmdb=tmdb,
+                    t=t,
+                    is_admin=is_admin,
+                    year_override=post_year,
+                    count_quota=False,
+                    quota_already_counted=False,
+                )
+                try:
+                    await render_screen(message, text=text, reply_markup=kb, photo=poster)
+                except Exception as exc:
+                    logger.warning("Movie deep-link photo failed (%s); falling back to text.", type(exc).__name__)
                     await render_screen(message, text=text, reply_markup=kb, photo=None)
                 return
             await message.answer(

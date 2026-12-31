@@ -132,7 +132,7 @@ class TestAutoPoster(unittest.TestCase):
             self.assertEqual(action_btn.text, "🎬 Get File")
             self.assertEqual(
                 action_btn.url,
-                "https://t.me/tonny2_bot?start=file_abcdef0123456789abcdef0123456789",
+                "https://t.me/tonny2_bot?start=movie_kalki_2898_ad_2024",
             )
 
             # When all photo candidates fail with BadRequest, falls back to clean text message

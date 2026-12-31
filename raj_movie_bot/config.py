@@ -104,7 +104,7 @@ class Settings:
     admin_ids: Tuple[int, ...] = field(default_factory=tuple)
 
     # Branding, Banner & Channels
-    bot_name: str = "Advance Auto-Filter Movie Bot"
+    bot_name: str = "Advance Auto-Filter Bot"
     bot_version: str = "3.1.0"
     banner_url: str = ""
     banner_urls: Tuple[str, ...] = field(default_factory=tuple)
@@ -267,7 +267,7 @@ def load_settings(env_file: Path | None = None, *, validate: bool = True) -> Set
         owner_name=os.getenv("OWNER_NAME", DEVELOPER_NAME).strip() or DEVELOPER_NAME,
         owner_username=os.getenv("OWNER_USERNAME", "").strip().lstrip("@"),
         admin_ids=admin_ids,
-        bot_name=os.getenv("BOT_NAME", "Advance Auto-Filter Movie Bot").strip() or "Advance Auto-Filter Movie Bot",
+        bot_name=os.getenv("BOT_NAME", "Advance Auto-Filter Bot").strip() or "Advance Auto-Filter Bot",
         bot_version=os.getenv("BOT_VERSION", "3.1.0").strip() or "3.1.0",
         banner_url=os.getenv("BANNER_URL", "").strip(),
         banner_urls=_parse_str_tuple(os.getenv("BANNER_URLS", "")),

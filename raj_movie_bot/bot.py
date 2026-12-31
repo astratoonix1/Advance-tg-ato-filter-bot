@@ -4,7 +4,7 @@
 #                             Keep original copyright & creator credit intact.
 # ---------------------------------------------------------------------------
 
-"""Main entrypoint for Advance Auto-Filter Movie Bot.
+"""Main entrypoint for Advance Auto-Filter Bot.
 
 Boots remote integrity verification, MongoDB (Motor), Redis cache (with memory fallback),
 TMDB HTTPX client, APScheduler jobs (including 6-hour remote integrity check),
