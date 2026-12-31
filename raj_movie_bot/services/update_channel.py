@@ -8,12 +8,31 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 from typing import Any
 
 from aiogram import Bot
+from aiogram import exceptions as _aiogram_exceptions
 from aiogram.types import FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions, Message
+
+
+class _FallbackBadRequest(Exception):
+    pass
+
+
+class _FallbackForbiddenError(Exception):
+    pass
+
+
+class _FallbackRetryAfter(Exception):
+    pass
+
+
+TelegramBadRequest = getattr(_aiogram_exceptions, "TelegramBadRequest", _FallbackBadRequest)
+TelegramForbiddenError = getattr(_aiogram_exceptions, "TelegramForbiddenError", _FallbackForbiddenError)
+TelegramRetryAfter = getattr(_aiogram_exceptions, "TelegramRetryAfter", _FallbackRetryAfter)
 
 from branding import BANNER_FILES, BANNER_PHOTO_PATH
 from config import Settings
@@ -38,20 +57,24 @@ def build_update_channel_keyboard(
     movie_group_url: str,
     bot_username: str = "",
     query_token: str = "",
+    action_label: str = "🔍 Search Here",
+    file_fingerprint: str = "",
 ) -> InlineKeyboardMarkup:
-    """Required 2-row inline URL buttons: Join Group + Search Here deep link."""
+    """2-row inline URL buttons: Join Group + deep-link action button to the bot."""
     rows: list[list[InlineKeyboardButton]] = []
     group_url = normalize_tg_link(movie_group_url)
     if group_url:
         rows.append([InlineKeyboardButton(text="🎬 Join Group", url=group_url, style=STYLE_GREEN)])
     clean_bot = (bot_username or "").strip().lstrip("@")
     if clean_bot:
-        deep_link = (
-            f"https://t.me/{clean_bot}?start=mv_{query_token}"
-            if query_token and len(f"mv_{query_token}") <= 64
-            else f"https://t.me/{clean_bot}"
-        )
-        rows.append([InlineKeyboardButton(text="🔍 Search Here", url=deep_link, style=STYLE_BLUE)])
+        clean_fp = (file_fingerprint or "").strip()
+        if clean_fp and len(f"file_{clean_fp[:32]}") <= 64:
+            deep_link = f"https://t.me/{clean_bot}?start=file_{clean_fp[:32]}"
+        elif query_token and len(f"mv_{query_token}") <= 64:
+            deep_link = f"https://t.me/{clean_bot}?start=mv_{query_token}"
+        else:
+            deep_link = f"https://t.me/{clean_bot}"
+        rows.append([InlineKeyboardButton(text=action_label, url=deep_link, style=STYLE_BLUE)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -60,43 +83,56 @@ def format_update_channel_caption(
     *,
     tmdb_details: dict[str, Any] | None = None,
 ) -> str:
-    """Format clean HTML announcement caption (<= 1024 chars)."""
-    title = str(file_doc.get("title") or file_doc.get("file_name") or "New Movie")
+    """Format clean HTML announcement caption with Rating, Languages & Quality (<= 1024 chars)."""
+    title = str(file_doc.get("title") or file_doc.get("file_name") or "New Movie").strip()
+    if len(title) > 180:
+        title = title[:177] + "..."
     year = file_doc.get("year")
     year_suffix = f" ({year})" if year else ""
     quality = str(file_doc.get("quality") or "").strip()
-    langs = [str(l).title() for l in (file_doc.get("languages") or []) if l]
+    langs = [str(l).strip().title() for l in (file_doc.get("languages") or []) if str(l).strip()]
     size_bytes = int(file_doc.get("file_size") or 0)
-    size_text = f"{size_bytes / (1024 * 1024):.0f} MB" if size_bytes >= 1024 * 1024 else ""
+    if size_bytes >= 1024 * 1024 * 1024:
+        size_text = f"{size_bytes / (1024 * 1024 * 1024):.2f} GB"
+    elif size_bytes >= 1024 * 1024:
+        size_text = f"{size_bytes / (1024 * 1024):.0f} MB"
+    else:
+        size_text = ""
 
     lines = [
         "🎬 <b>New Movie Uploaded!</b>\n",
         f"• <b>Title:</b> {escape_html(title)}{year_suffix}",
     ]
-    meta_parts: list[str] = []
-    if quality:
-        meta_parts.append(escape_html(quality))
-    if langs:
-        meta_parts.append(escape_html(", ".join(langs)))
-    if size_text:
-        meta_parts.append(escape_html(size_text))
-    if meta_parts:
-        lines.append(f"• <b>Details:</b> {' · '.join(meta_parts)}")
 
+    rating_val = 0.0
+    genres: list[str] = []
     if tmdb_details:
-        rating = float(tmdb_details.get("vote_average") or 0.0)
+        try:
+            rating_val = float(tmdb_details.get("vote_average") or 0.0)
+        except (TypeError, ValueError):
+            rating_val = 0.0
         genres_raw = tmdb_details.get("genres") or []
         genres = [
             escape_html(g["name"] if isinstance(g, dict) else g)
             for g in genres_raw[:3]
             if g
         ]
-        if rating > 0:
-            lines.append(f"• <b>Rating:</b> ⭐ {rating:.1f}/10")
-        if genres:
-            lines.append(f"• <b>Genre:</b> {', '.join(genres)}")
 
-    lines.append("\nTap <b>Search Here</b> below to get the file instantly.")
+    if rating_val > 0:
+        lines.append(f"• ⭐ <b>Rating:</b> {rating_val:.1f}/10")
+    if langs:
+        lines.append(f"• 🔊 <b>Languages:</b> {escape_html(', '.join(langs))}")
+    quality_parts: list[str] = []
+    if quality:
+        quality_parts.append(escape_html(quality))
+    if size_text:
+        quality_parts.append(escape_html(size_text))
+    if quality_parts:
+        lines.append(f"• 🎞 <b>Quality / Size:</b> {' · '.join(quality_parts)}")
+    if genres:
+        lines.append(f"• <b>Genre:</b> {', '.join(genres)}")
+
+    lines.append("\nTap <b>Get File</b> below to get the file.")
     caption = "\n".join(lines)
     return caption[:1020]
 
@@ -203,6 +239,8 @@ async def publish_new_upload_to_update_channel(
             movie_group_url=ident["movie_group"],
             bot_username=bot_username,
             query_token=query_token,
+            action_label="🎬 Get File",
+            file_fingerprint=str(file_doc.get("fingerprint") or "").strip(),
         )
 
         # Photo priority: 1. TMDB poster -> 2. Telegram thumbnail -> 3. Local banner -> 4. Text
@@ -226,6 +264,32 @@ async def publish_new_upload_to_update_channel(
                     reply_markup=kb,
                 )
                 break
+            except TelegramRetryAfter as exc:
+                wait_s = min(max(0.0, float(getattr(exc, "retry_after", 1) or 1)) + 0.5, 30.0)
+                logger.warning("Update Channel photo hit FloodWait (%.1fs); retrying once.", wait_s)
+                await asyncio.sleep(wait_s)
+                try:
+                    sent_msg = await bot.send_photo(
+                        chat_id=target,
+                        photo=photo,
+                        caption=caption,
+                        reply_markup=kb,
+                    )
+                    break
+                except Exception as retry_exc:
+                    logger.warning(
+                        "Update Channel photo retry failed (%s: %s) for target=%s",
+                        type(retry_exc).__name__,
+                        retry_exc,
+                        target,
+                    )
+            except TelegramForbiddenError as exc:
+                logger.warning(
+                    "Bot lacks permission to post in UPDATE_CHANNEL_ID=%s (%s); skipping auto-post.",
+                    target,
+                    exc,
+                )
+                return False
             except Exception as exc:
                 logger.warning(
                     "Update Channel photo candidate failed (%s: %s) for target=%s",
@@ -235,12 +299,23 @@ async def publish_new_upload_to_update_channel(
                 )
 
         if sent_msg is None:
-            sent_msg = await bot.send_message(
-                chat_id=target,
-                text=caption,
-                reply_markup=kb,
-                link_preview_options=_NO_PREVIEW,
-            )
+            try:
+                sent_msg = await bot.send_message(
+                    chat_id=target,
+                    text=caption,
+                    reply_markup=kb,
+                    link_preview_options=_NO_PREVIEW,
+                )
+            except TelegramRetryAfter as exc:
+                wait_s = min(max(0.0, float(getattr(exc, "retry_after", 1) or 1)) + 0.5, 30.0)
+                logger.warning("Update Channel text hit FloodWait (%.1fs); retrying once.", wait_s)
+                await asyncio.sleep(wait_s)
+                sent_msg = await bot.send_message(
+                    chat_id=target,
+                    text=caption,
+                    reply_markup=kb,
+                    link_preview_options=_NO_PREVIEW,
+                )
 
         msg_id = int(getattr(sent_msg, "message_id", 0) or 0)
         await repos.record_update_post(
@@ -251,6 +326,14 @@ async def publish_new_upload_to_update_channel(
             channel_message_id=msg_id,
         )
         return True
+    except (TelegramForbiddenError, TelegramBadRequest) as exc:
+        logger.warning(
+            "Update Channel auto-post skipped (%s: %s) for target=%s; indexing unaffected.",
+            type(exc).__name__,
+            exc,
+            target,
+        )
+        return False
     except Exception as exc:
         logger.warning(
             "Update Channel auto-post failed silently (%s: %s); indexing unaffected.",

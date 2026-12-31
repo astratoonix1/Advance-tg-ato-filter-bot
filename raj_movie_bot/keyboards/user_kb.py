@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any, Callable, Sequence
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
@@ -293,12 +294,255 @@ def developer_profile_keyboard(
 
 # --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
+# Compact language filter options (code -> display label)
+SEARCH_FILTER_LANGUAGES: tuple[tuple[str, str], ...] = (
+    ("all", "All"),
+    ("hi", "Hindi"),
+    ("en", "English"),
+    ("ta", "Tamil"),
+    ("te", "Telugu"),
+    ("ml", "Malayalam"),
+    ("kn", "Kannada"),
+    ("bn", "Bengali"),
+    ("mr", "Marathi"),
+    ("pa", "Punjabi"),
+    ("gu", "Gujarati"),
+    ("or", "Odia"),
+    ("as", "Assamese"),
+    ("dual", "Dual Audio"),
+    ("multi", "Multi Audio"),
+)
+SEARCH_LANG_CODE_TO_VALUE: dict[str, str] = {
+    code: ("all" if code == "all" else label.lower()) for code, label in SEARCH_FILTER_LANGUAGES
+}
+SEARCH_LANG_CODE_TO_LABEL: dict[str, str] = dict(SEARCH_FILTER_LANGUAGES)
+SEARCH_LANG_VALUE_TO_LABEL: dict[str, str] = {
+    label.lower(): label for code, label in SEARCH_FILTER_LANGUAGES if code != "all"
+}
+MIN_FILTER_YEAR = 1945
+
+
+def build_year_decades(current_year: int | None = None) -> list[tuple[int, int, str]]:
+    """Build dynamic decade ranges from current year down to 1945 (latest first)."""
+    cy = int(current_year) if current_year is not None else datetime.now().year
+    cy = max(cy, MIN_FILTER_YEAR)
+    top_decade = (cy // 10) * 10
+    decades: list[tuple[int, int, str]] = []
+    for d in range(top_decade, 1939, -10):
+        start = max(d, MIN_FILTER_YEAR)
+        end = min(d + 9, cy)
+        if start <= end:
+            decades.append((d, end, f"{d}s"))
+    return decades
+
+
+def language_filter_keyboard(
+    query_token: str,
+    active_lang: str = "",
+    *,
+    quality_filter: str = "all",
+    is_group: bool = False,
+    t: Translator | None = None,
+) -> InlineKeyboardMarkup:
+    """Compact 3-per-row language filter grid."""
+    active_norm = (active_lang or "all").strip().lower()
+    rows: list[list[InlineKeyboardButton]] = []
+    row: list[InlineKeyboardButton] = []
+    for code, label in SEARCH_FILTER_LANGUAGES:
+        val = "all" if code == "all" else label.lower()
+        is_selected = active_norm == val or (active_norm == "" and code == "all")
+        text = f"• {label}" if is_selected else label
+        row.append(
+            InlineKeyboardButton(
+                text=text,
+                callback_data=build_callback_data("sfs", query_token, code),
+                style=STYLE_GREEN if is_selected else STYLE_BLUE,
+            )
+        )
+        if len(row) == 3:
+            rows.append(row)
+            row = []
+    if row:
+        rows.append(row)
+    back_label = tr(t, "btn_back", "⬅️ Back") if t else "⬅️ Back"
+    rows.append(
+        [
+            InlineKeyboardButton(
+                text=back_label,
+                callback_data=build_callback_data("sq", query_token, quality_filter or "all", 1),
+                style=STYLE_BLUE,
+            )
+        ]
+    )
+    if is_group:
+        close_label = tr(t, "btn_close", "✖️ Close") if t else "✖️ Close"
+        rows[-1].append(InlineKeyboardButton(text=close_label, callback_data="msg:close", style=STYLE_RED))
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def year_decade_keyboard(
+    query_token: str,
+    active_year: int | None = None,
+    *,
+    quality_filter: str = "all",
+    current_year: int | None = None,
+    is_group: bool = False,
+    t: Translator | None = None,
+) -> InlineKeyboardMarkup:
+    """Step 1 of dynamic Year Filter: decade grid (3 per row, latest first) + All Years."""
+    decades = build_year_decades(current_year=current_year)
+    rows: list[list[InlineKeyboardButton]] = []
+    row: list[InlineKeyboardButton] = []
+    for dec_start, dec_end, label in decades:
+        is_active = bool(active_year and max(dec_start, MIN_FILTER_YEAR) <= int(active_year) <= dec_end)
+        btn_text = f"• {label}" if is_active else label
+        row.append(
+            InlineKeyboardButton(
+                text=btn_text,
+                callback_data=build_callback_data("sfd", query_token, dec_start),
+                style=STYLE_GREEN if is_active else STYLE_BLUE,
+            )
+        )
+        if len(row) == 3:
+            rows.append(row)
+            row = []
+    if row:
+        rows.append(row)
+    all_label = "• All Years" if not active_year else "All Years"
+    rows.append(
+        [
+            InlineKeyboardButton(
+                text=all_label,
+                callback_data=build_callback_data("sfyr", query_token, 0),
+                style=STYLE_GREEN if not active_year else STYLE_BLUE,
+            )
+        ]
+    )
+    back_label = tr(t, "btn_back", "⬅️ Back") if t else "⬅️ Back"
+    nav: list[InlineKeyboardButton] = [
+        InlineKeyboardButton(
+            text=back_label,
+            callback_data=build_callback_data("sq", query_token, quality_filter or "all", 1),
+            style=STYLE_BLUE,
+        )
+    ]
+    if is_group:
+        close_label = tr(t, "btn_close", "✖️ Close") if t else "✖️ Close"
+        nav.append(InlineKeyboardButton(text=close_label, callback_data="msg:close", style=STYLE_RED))
+    rows.append(nav)
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def year_picker_keyboard(
+    query_token: str,
+    decade_start: int,
+    active_year: int | None = None,
+    *,
+    current_year: int | None = None,
+    is_group: bool = False,
+    t: Translator | None = None,
+) -> InlineKeyboardMarkup:
+    """Step 2 of dynamic Year Filter: exact years of selected decade (4-5 per row, descending)."""
+    cy = int(current_year) if current_year is not None else datetime.now().year
+    start = max(int(decade_start), MIN_FILTER_YEAR)
+    end = min(int(decade_start) + 9, cy)
+    years = list(range(end, start - 1, -1)) if start <= end else []
+    per_row = 5 if len(years) >= 8 else 4
+    rows: list[list[InlineKeyboardButton]] = []
+    row: list[InlineKeyboardButton] = []
+    for yr in years:
+        is_sel = active_year is not None and int(active_year) == yr
+        row.append(
+            InlineKeyboardButton(
+                text=f"• {yr}" if is_sel else str(yr),
+                callback_data=build_callback_data("sfyr", query_token, yr),
+                style=STYLE_GREEN if is_sel else STYLE_BLUE,
+            )
+        )
+        if len(row) == per_row:
+            rows.append(row)
+            row = []
+    if row:
+        rows.append(row)
+    nav: list[InlineKeyboardButton] = [
+        InlineKeyboardButton(
+            text="⬅️ Decades",
+            callback_data=build_callback_data("sfy", query_token),
+            style=STYLE_BLUE,
+        )
+    ]
+    if is_group:
+        close_label = tr(t, "btn_close", "✖️ Close") if t else "✖️ Close"
+        nav.append(InlineKeyboardButton(text=close_label, callback_data="msg:close", style=STYLE_RED))
+    rows.append(nav)
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def filter_empty_keyboard(
+    query_token: str,
+    *,
+    filter_kind: str,
+    quality_filter: str = "all",
+    has_other_filter: bool = False,
+    is_group: bool = False,
+    t: Translator | None = None,
+) -> InlineKeyboardMarkup:
+    """Clean recovery keyboard when a Language or Year filter yields 0 hits."""
+    rows: list[list[InlineKeyboardButton]] = []
+    if filter_kind == "lang":
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text="🌐 All Languages",
+                    callback_data=build_callback_data("sfs", query_token, "all"),
+                    style=STYLE_GREEN,
+                ),
+                InlineKeyboardButton(
+                    text="⬅️ Back",
+                    callback_data=build_callback_data("sfl", query_token),
+                    style=STYLE_BLUE,
+                ),
+            ]
+        )
+    else:
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text="📅 All Years",
+                    callback_data=build_callback_data("sfyr", query_token, 0),
+                    style=STYLE_GREEN,
+                ),
+                InlineKeyboardButton(
+                    text="⬅️ Back",
+                    callback_data=build_callback_data("sfy", query_token),
+                    style=STYLE_BLUE,
+                ),
+            ]
+        )
+    if has_other_filter:
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text="🔄 Clear Filters",
+                    callback_data=build_callback_data("sfclr", query_token),
+                    style=STYLE_BLUE,
+                )
+            ]
+        )
+    if is_group:
+        close_label = tr(t, "btn_close", "✖️ Close") if t else "✖️ Close"
+        rows.append([InlineKeyboardButton(text=close_label, callback_data="msg:close", style=STYLE_RED)])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
 def search_results_keyboard(
     page_result: PageResult[dict[str, Any]],
     *,
     query_token: str,
     t: Translator,
     quality_filter: str = "all",
+    active_lang: str = "",
+    active_year: int | None = None,
     suggestion: str | None = None,
     is_group: bool = False,
 ) -> InlineKeyboardMarkup:
@@ -344,6 +588,34 @@ def search_results_keyboard(
             )
         )
     rows.append(qual_row)
+
+    lang_norm = (active_lang or "").strip().lower()
+    lang_display = SEARCH_LANG_VALUE_TO_LABEL.get(lang_norm, lang_norm.title()) if lang_norm and lang_norm != "all" else ""
+    lang_btn_text = f"🌐 {lang_display}" if lang_display else "🌐 Language"
+    year_btn_text = f"📅 {active_year}" if active_year else "📅 Year"
+    filter_row: list[InlineKeyboardButton] = [
+        InlineKeyboardButton(
+            text=lang_btn_text,
+            callback_data=build_callback_data("sfl", query_token),
+            style=STYLE_GREEN if lang_display else STYLE_BLUE,
+        ),
+        InlineKeyboardButton(
+            text=year_btn_text,
+            callback_data=build_callback_data("sfy", query_token),
+            style=STYLE_GREEN if active_year else STYLE_BLUE,
+        ),
+    ]
+    rows.append(filter_row)
+    if lang_display or active_year:
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text="🔄 Clear Filters",
+                    callback_data=build_callback_data("sfclr", query_token),
+                    style=STYLE_RED,
+                )
+            ]
+        )
 
     nav_row: list[InlineKeyboardButton] = []
     if page_result.has_prev:

@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from typing import Any
 
@@ -37,6 +38,7 @@ from utils.telegram_ui import safe_edit_or_send
 
 channel_router = Router(name="channel_auto_index")
 router = Router(name="admin_indexing")
+_AUTOPOST_TASKS: set[asyncio.Task[Any]] = set()
 
 _PRIVATE_LINK_RE = re.compile(r"https?://t\.me/c/(\d+)/(\d+)", re.IGNORECASE)
 _PUBLIC_LINK_RE = re.compile(r"https?://t\.me/([A-Za-z0-9_]{4,})/(\d+)", re.IGNORECASE)
@@ -152,19 +154,24 @@ async def handle_authorized_channel_post(
     if message.chat.id not in allowed_ids:
         return
     inserted, _reason = await indexer.index_message(message)
-    if inserted and settings.update_channel_id:
+    raw_update_ch = str(getattr(settings, "update_channel_id", "") or "").strip()
+    if inserted and raw_update_ch and raw_update_ch != "0":
         file_doc = await repos.db[Collections.FILES].find_one(
             {"channel_id": message.chat.id, "message_id": message.message_id}
         )
         if file_doc:
-            await publish_new_upload_to_update_channel(
-                bot,
-                settings=settings,
-                repos=repos,
-                tmdb=tmdb,
-                file_doc=file_doc,
-                source_message=message,
+            task = asyncio.create_task(
+                publish_new_upload_to_update_channel(
+                    bot,
+                    settings=settings,
+                    repos=repos,
+                    tmdb=tmdb,
+                    file_doc=file_doc,
+                    source_message=message,
+                )
             )
+            _AUTOPOST_TASKS.add(task)
+            task.add_done_callback(_AUTOPOST_TASKS.discard)
 
 
 @router.message(_is_forwarded_channel_post)

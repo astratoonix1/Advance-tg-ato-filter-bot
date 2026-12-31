@@ -547,8 +547,9 @@ class DatabaseRepositories:
         limit: int = 60,
     ) -> list[dict[str, Any]]:
         query: dict[str, Any] = {}
+        and_clauses: list[dict[str, Any]] = []
         if tokens:
-            query["$and"] = [
+            and_clauses.extend(
                 {
                     "$or": [
                         {"normalized_title": {"$regex": tok, "$options": "i"}},
@@ -557,13 +558,37 @@ class DatabaseRepositories:
                     ]
                 }
                 for tok in tokens
-            ]
+            )
         if quality:
             query["quality"] = quality
         if language:
-            query["languages"] = {"$in": [language.lower()]}
+            lang_norm = language.strip().lower()
+            if lang_norm in ("dual audio", "dual", "dual_audio"):
+                and_clauses.append(
+                    {
+                        "$or": [
+                            {"languages": {"$in": ["dual audio", "dual"]}},
+                            {"file_name": {"$regex": r"dual[\s._-]*audio|\bdual\b", "$options": "i"}},
+                            {"caption": {"$regex": r"dual[\s._-]*audio|\bdual\b", "$options": "i"}},
+                        ]
+                    }
+                )
+            elif lang_norm in ("multi audio", "multi", "multi_audio"):
+                and_clauses.append(
+                    {
+                        "$or": [
+                            {"languages": {"$in": ["multi audio", "multi"]}},
+                            {"file_name": {"$regex": r"multi[\s._-]*audio|\bmulti\b", "$options": "i"}},
+                            {"caption": {"$regex": r"multi[\s._-]*audio|\bmulti\b", "$options": "i"}},
+                        ]
+                    }
+                )
+            else:
+                query["languages"] = {"$in": [lang_norm]}
         if year:
             query["year"] = year
+        if and_clauses:
+            query["$and"] = and_clauses
 
         cursor = self.db[Collections.FILES].find(query).sort("indexed_at", DESCENDING).limit(limit)
         return await cursor.to_list(length=limit)

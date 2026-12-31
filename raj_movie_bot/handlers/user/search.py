@@ -26,12 +26,17 @@ from database.repositories import DatabaseRepositories
 from indexing.matcher import correct_spelling, rank_file_matches
 from indexing.parser import parse_search_filters
 from keyboards.user_kb import (
+    SEARCH_LANG_CODE_TO_VALUE,
     back_home_keyboard,
+    filter_empty_keyboard,
+    language_filter_keyboard,
     pm_start_deeplink_keyboard,
     quota_exceeded_keyboard,
     request_admin_keyboard,
     request_confirmed_google_keyboard,
     search_results_keyboard,
+    year_decade_keyboard,
+    year_picker_keyboard,
 )
 from localization.manager import tr
 from services.ai_messages import get_friendly_message
@@ -114,7 +119,7 @@ def _extract_session_token_from_markup(reply_markup: Any | None) -> str:
                 parts = cb.split(":")
                 if len(parts) >= 3 and parts[2]:
                     return parts[2]
-            if cb.startswith(("sq:", "reqadm:", "sugg:")):
+            if cb.startswith(("sq:", "reqadm:", "sugg:", "sfl:", "sfs:", "sfy:", "sfd:", "sfyr:", "sfclr:")):
                 parts = cb.split(":")
                 if len(parts) >= 2 and parts[1]:
                     return parts[1]
@@ -309,6 +314,9 @@ async def execute_search_screen(
     tmdb: TMDBClient | None = None,
     is_admin: bool = False,
     quality_override: str = "all",
+    language_override: str | None = None,
+    year_override: int | None = None,
+    active_filter_kind: str = "",
     page: int = 1,
     count_quota: bool = True,
     quota_already_counted: bool = False,
@@ -348,15 +356,44 @@ async def execute_search_screen(
         q_token = _new_session_token()
     else:
         q_token = session_token or query_hash
-    await cache.set_json(f"qtok:{q_token}", {"query": query}, ttl=900)
+    clean_title, parsed_quality, parsed_lang, parsed_year = parse_search_filters(query)
+    effective_quality = quality_override if quality_override != "all" else parsed_quality
+
+    if language_override is None:
+        effective_lang = parsed_lang
+        stored_lang = ""
+    elif language_override.strip().lower() in ("", "all"):
+        effective_lang = None
+        stored_lang = "all"
+    else:
+        effective_lang = language_override.strip().lower()
+        stored_lang = effective_lang
+
+    if year_override is None:
+        effective_year = parsed_year
+        stored_year: int | None = None
+    elif int(year_override) <= 0:
+        effective_year = None
+        stored_year = 0
+    else:
+        effective_year = int(year_override)
+        stored_year = effective_year
+
+    await cache.set_json(
+        f"qtok:{q_token}",
+        {
+            "query": query,
+            "quality": quality_override or "all",
+            "lang": stored_lang,
+            "year": stored_year,
+        },
+        ttl=900,
+    )
     # Bind single-use file-delivery credit strictly to this search session (never cross-search)
     if count_quota or quota_already_counted:
         await cache.set_json(f"qcnt:{q_token}:{int(user_id)}", {"ok": True}, ttl=900)
 
-    clean_title, parsed_quality, parsed_lang, parsed_year = parse_search_filters(query)
-    effective_quality = quality_override if quality_override != "all" else parsed_quality
-
-    cache_key = f"srch:{query_hash}:{effective_quality or 'all'}:{parsed_lang or 'all'}:{parsed_year or 0}"
+    cache_key = f"srch:{query_hash}:{effective_quality or 'all'}:{effective_lang or 'all'}:{effective_year or 0}"
     cached = await cache.get_json(cache_key)
 
     suggestion: str | None = None
@@ -368,8 +405,8 @@ async def execute_search_screen(
         db_hits = await repos.search_files(
             tokens=tokens,
             quality=effective_quality,
-            language=parsed_lang,
-            year=parsed_year,
+            language=effective_lang,
+            year=effective_year,
             limit=80,
         )
         ranked = rank_file_matches(clean_title, db_hits, min_score=38.0)
@@ -398,6 +435,30 @@ async def execute_search_screen(
     banner_poster: str | None = None
 
     if not paged.items:
+        # Clean Hinglish message when user applied an explicit Language or Year filter
+        if active_filter_kind in ("lang", "year"):
+            has_other = bool(effective_lang) if active_filter_kind == "year" else bool(effective_year)
+            if active_filter_kind == "lang":
+                lang_label = (effective_lang or "").title()
+                empty_msg = (
+                    f"😔 <b>Is language mein yeh file available nahi hai.</b>\n"
+                    f"Query: <code>{escape_html(clean_display_name(query))}</code> · Language: <b>{escape_html(lang_label)}</b>"
+                )
+            else:
+                empty_msg = (
+                    f"😔 <b>Is year mein result nahi mila.</b>\n"
+                    f"Query: <code>{escape_html(clean_display_name(query))}</code> · Year: <b>{effective_year}</b>"
+                )
+            kb = filter_empty_keyboard(
+                q_token,
+                filter_kind=active_filter_kind,
+                quality_filter=quality_override or "all",
+                has_other_filter=has_other,
+                is_group=is_group,
+                t=t,
+            )
+            return empty_msg, kb, None
+
         # DB-first fallback: if no movie matched in MongoDB, check strict 4+ word help query
         if ai_support is not None and ai_support.is_configured:
             if bool(flags.get("ai_assistant_enabled", True)) and is_bot_help_query(query, is_group=False):
@@ -439,7 +500,7 @@ async def execute_search_screen(
     banner_poster = await _fetch_search_tmdb_poster(
         tmdb=tmdb,
         clean_title=clean_title,
-        year=parsed_year,
+        year=effective_year,
         enabled=tmdb_banner_on,
     )
 
@@ -453,10 +514,10 @@ async def execute_search_screen(
     filters_line: list[str] = []
     if effective_quality:
         filters_line.append(effective_quality)
-    if parsed_lang:
-        filters_line.append(parsed_lang.title())
-    if parsed_year:
-        filters_line.append(str(parsed_year))
+    if effective_lang:
+        filters_line.append(effective_lang.title())
+    if effective_year:
+        filters_line.append(str(effective_year))
     if filters_line:
         header += "\n" + tr(t, "search_filters_label", filters=" · ".join(filters_line))
     if is_group:
@@ -467,6 +528,8 @@ async def execute_search_screen(
         query_token=q_token,
         t=t,
         quality_filter=quality_override,
+        active_lang=effective_lang or "",
+        active_year=effective_year,
         suggestion=suggestion,
         is_group=is_group,
     )
@@ -714,6 +777,10 @@ async def cb_search_paginate(
             is_group=is_group,
         )
         return
+    stored_lang = stored.get("lang")
+    lang_ov = str(stored_lang) if stored_lang else None
+    stored_year = stored.get("year")
+    year_ov = int(stored_year) if stored_year is not None else None
     text, kb, poster = await execute_search_screen(
         user_id=callback.from_user.id,
         raw_query=str(stored["query"]),
@@ -725,6 +792,8 @@ async def cb_search_paginate(
         t=t,
         is_admin=is_admin,
         quality_override=quality_filter,
+        language_override=lang_ov,
+        year_override=year_ov,
         page=page,
         count_quota=False,
         is_group=is_group,
@@ -740,6 +809,300 @@ async def cb_search_paginate(
         is_group=is_group,
     )
     await callback.answer()
+
+
+async def _load_filter_session(
+    callback: CallbackQuery,
+    cache: CacheService,
+    q_token: str,
+    t: Translator,
+) -> dict[str, Any] | None:
+    stored = await cache.get_json(f"qtok:{q_token}")
+    if not isinstance(stored, dict) or not stored.get("query"):
+        await callback.answer(tr(t, "search_session_expired", "Search session expired. Please search again."), show_alert=True)
+        return None
+    return stored
+
+
+@router.callback_query(F.data.startswith("sfl:"))
+async def cb_search_lang_menu(
+    callback: CallbackQuery,
+    cache: CacheService,
+    t: Translator,
+) -> None:
+    parts = parse_callback_data(callback.data, "sfl")
+    if not parts:
+        await callback.answer()
+        return
+    q_token = parts[0]
+    stored = await _load_filter_session(callback, cache, q_token, t)
+    if not stored:
+        return
+    is_group = _is_group_chat(getattr(callback.message, "chat", None))
+    active_lang = str(stored.get("lang") or "")
+    quality_filter = str(stored.get("quality") or "all")
+    kb = language_filter_keyboard(
+        q_token,
+        active_lang=active_lang,
+        quality_filter=quality_filter,
+        is_group=is_group,
+        t=t,
+    )
+    title = escape_html(clean_display_name(str(stored["query"])))
+    await _send_search_output(
+        callback,
+        text=f"🌐 <b>Select Language</b>\nSearch: <code>{title}</code>",
+        reply_markup=kb,
+        poster=None,
+        cache=cache,
+        session_token=q_token,
+        is_group=is_group,
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("sfs:"))
+async def cb_search_lang_apply(
+    callback: CallbackQuery,
+    repos: DatabaseRepositories,
+    cache: CacheService,
+    premium: PremiumService,
+    settings: Settings,
+    tmdb: TMDBClient,
+    t: Translator,
+    is_admin: bool = False,
+) -> None:
+    parts = parse_callback_data(callback.data, "sfs")
+    if not parts or len(parts) < 2:
+        await callback.answer()
+        return
+    q_token, lang_code = parts[0], parts[1].strip().lower()
+    stored = await _load_filter_session(callback, cache, q_token, t)
+    if not stored:
+        return
+    lang_val = SEARCH_LANG_CODE_TO_VALUE.get(lang_code, "all")
+    quality_filter = str(stored.get("quality") or "all")
+    stored_year = stored.get("year")
+    year_ov = int(stored_year) if stored_year is not None else None
+    is_group = _is_group_chat(getattr(callback.message, "chat", None))
+    text, kb, poster = await execute_search_screen(
+        user_id=callback.from_user.id,
+        raw_query=str(stored["query"]),
+        repos=repos,
+        cache=cache,
+        premium=premium,
+        settings=settings,
+        tmdb=tmdb,
+        t=t,
+        is_admin=is_admin,
+        quality_override=quality_filter,
+        language_override=lang_val,
+        year_override=year_ov,
+        active_filter_kind="lang" if lang_val != "all" else "",
+        page=1,
+        count_quota=False,
+        is_group=is_group,
+        session_token=q_token,
+    )
+    await _send_search_output(
+        callback,
+        text=text,
+        reply_markup=kb,
+        poster=poster,
+        cache=cache,
+        session_token=q_token,
+        is_group=is_group,
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("sfy:"))
+async def cb_search_year_decades(
+    callback: CallbackQuery,
+    cache: CacheService,
+    t: Translator,
+) -> None:
+    parts = parse_callback_data(callback.data, "sfy")
+    if not parts:
+        await callback.answer()
+        return
+    q_token = parts[0]
+    stored = await _load_filter_session(callback, cache, q_token, t)
+    if not stored:
+        return
+    is_group = _is_group_chat(getattr(callback.message, "chat", None))
+    raw_yr = stored.get("year")
+    active_year = int(raw_yr) if raw_yr and int(raw_yr) > 0 else None
+    quality_filter = str(stored.get("quality") or "all")
+    kb = year_decade_keyboard(
+        q_token,
+        active_year=active_year,
+        quality_filter=quality_filter,
+        is_group=is_group,
+        t=t,
+    )
+    title = escape_html(clean_display_name(str(stored["query"])))
+    await _send_search_output(
+        callback,
+        text=f"📅 <b>Select Decade</b>\nSearch: <code>{title}</code>",
+        reply_markup=kb,
+        poster=None,
+        cache=cache,
+        session_token=q_token,
+        is_group=is_group,
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("sfd:"))
+async def cb_search_year_picker(
+    callback: CallbackQuery,
+    cache: CacheService,
+    t: Translator,
+) -> None:
+    parts = parse_callback_data(callback.data, "sfd")
+    if not parts or len(parts) < 2:
+        await callback.answer()
+        return
+    q_token, dec_str = parts[0], parts[1]
+    stored = await _load_filter_session(callback, cache, q_token, t)
+    if not stored:
+        return
+    try:
+        decade_start = int(dec_str)
+    except ValueError:
+        await callback.answer()
+        return
+    is_group = _is_group_chat(getattr(callback.message, "chat", None))
+    raw_yr = stored.get("year")
+    active_year = int(raw_yr) if raw_yr and int(raw_yr) > 0 else None
+    kb = year_picker_keyboard(
+        q_token,
+        decade_start=decade_start,
+        active_year=active_year,
+        is_group=is_group,
+        t=t,
+    )
+    title = escape_html(clean_display_name(str(stored["query"])))
+    await _send_search_output(
+        callback,
+        text=f"📅 <b>Select Year ({decade_start}s)</b>\nSearch: <code>{title}</code>",
+        reply_markup=kb,
+        poster=None,
+        cache=cache,
+        session_token=q_token,
+        is_group=is_group,
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("sfyr:"))
+async def cb_search_year_apply(
+    callback: CallbackQuery,
+    repos: DatabaseRepositories,
+    cache: CacheService,
+    premium: PremiumService,
+    settings: Settings,
+    tmdb: TMDBClient,
+    t: Translator,
+    is_admin: bool = False,
+) -> None:
+    parts = parse_callback_data(callback.data, "sfyr")
+    if not parts or len(parts) < 2:
+        await callback.answer()
+        return
+    q_token, yr_str = parts[0], parts[1]
+    stored = await _load_filter_session(callback, cache, q_token, t)
+    if not stored:
+        return
+    try:
+        year_val = int(yr_str)
+    except ValueError:
+        year_val = 0
+    quality_filter = str(stored.get("quality") or "all")
+    stored_lang = stored.get("lang")
+    lang_ov = str(stored_lang) if stored_lang else None
+    is_group = _is_group_chat(getattr(callback.message, "chat", None))
+    text, kb, poster = await execute_search_screen(
+        user_id=callback.from_user.id,
+        raw_query=str(stored["query"]),
+        repos=repos,
+        cache=cache,
+        premium=premium,
+        settings=settings,
+        tmdb=tmdb,
+        t=t,
+        is_admin=is_admin,
+        quality_override=quality_filter,
+        language_override=lang_ov,
+        year_override=year_val,
+        active_filter_kind="year" if year_val > 0 else "",
+        page=1,
+        count_quota=False,
+        is_group=is_group,
+        session_token=q_token,
+    )
+    await _send_search_output(
+        callback,
+        text=text,
+        reply_markup=kb,
+        poster=poster,
+        cache=cache,
+        session_token=q_token,
+        is_group=is_group,
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("sfclr:"))
+async def cb_search_filters_clear(
+    callback: CallbackQuery,
+    repos: DatabaseRepositories,
+    cache: CacheService,
+    premium: PremiumService,
+    settings: Settings,
+    tmdb: TMDBClient,
+    t: Translator,
+    is_admin: bool = False,
+) -> None:
+    parts = parse_callback_data(callback.data, "sfclr")
+    if not parts:
+        await callback.answer()
+        return
+    q_token = parts[0]
+    stored = await _load_filter_session(callback, cache, q_token, t)
+    if not stored:
+        return
+    quality_filter = str(stored.get("quality") or "all")
+    is_group = _is_group_chat(getattr(callback.message, "chat", None))
+    text, kb, poster = await execute_search_screen(
+        user_id=callback.from_user.id,
+        raw_query=str(stored["query"]),
+        repos=repos,
+        cache=cache,
+        premium=premium,
+        settings=settings,
+        tmdb=tmdb,
+        t=t,
+        is_admin=is_admin,
+        quality_override=quality_filter,
+        language_override="all",
+        year_override=0,
+        page=1,
+        count_quota=False,
+        is_group=is_group,
+        session_token=q_token,
+    )
+    await _send_search_output(
+        callback,
+        text=text,
+        reply_markup=kb,
+        poster=poster,
+        cache=cache,
+        session_token=q_token,
+        is_group=is_group,
+    )
+    await callback.answer("Filters cleared!")
 
 
 @router.callback_query(F.data.startswith("sugg:"))
