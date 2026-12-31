@@ -124,6 +124,8 @@ async def cb_toggle_flag(
         )
 
     await repos.update_setting_field("runtime_flags", flag, new_val)
+    if flag == "force_sub_enabled":
+        await repos.update_setting_field("runtime_flags", "force_sub_manual_off", not bool(new_val))
     if cache is not None:
         try:
             await cache.delete("runtime_flags")

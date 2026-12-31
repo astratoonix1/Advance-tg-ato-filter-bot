@@ -4,7 +4,7 @@
 #                             Keep original copyright & creator credit intact.
 # ---------------------------------------------------------------------------
 
-"""Multi-channel force-subscribe verification service (fail-closed on API errors)."""
+"""Multi-channel force-subscribe verification service (fail-closed + env-synced + trace logs)."""
 
 from __future__ import annotations
 
@@ -25,6 +25,32 @@ logger = logging.getLogger(__name__)
 MEMBER_STATUSES = {"member", "administrator", "creator"}
 
 
+def _coerce_channel_ids(raw: Any) -> list[int]:
+    """Safely parse channel IDs from tuple/list/string with quotes, spaces, or commas."""
+    if not raw:
+        return []
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        val = int(raw)
+        return [val] if val != 0 else []
+    if isinstance(raw, str):
+        tokens = raw.strip().strip("'\"").replace(";", ",").replace(" ", ",").split(",")
+    else:
+        tokens = list(raw)
+    out: list[int] = []
+    for item in tokens:
+        txt = str(item or "").strip().strip("'\"")
+        if not txt:
+            continue
+        try:
+            val = int(txt)
+        except (TypeError, ValueError):
+            logger.warning("Ignoring invalid FORCE_SUB_CHANNELS entry: %r", item)
+            continue
+        if val != 0 and val not in out:
+            out.append(val)
+    return out
+
+
 # --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
 class ForceSubscribeService:
@@ -42,21 +68,15 @@ class ForceSubscribeService:
 
     def _env_channel_ids(self) -> tuple[int, ...]:
         raw = getattr(self._settings, "default_force_sub_channels", ()) if self._settings else ()
-        out: list[int] = []
-        for ch in raw or ():
-            try:
-                val = int(ch)
-                if val != 0 and val not in out:
-                    out.append(val)
-            except (TypeError, ValueError):
-                continue
-        return tuple(out)
+        return tuple(_coerce_channel_ids(raw))
 
     async def is_enabled(self) -> bool:
         flags = await self._repos.get_setting("runtime_flags", {}) or {}
-        if "force_sub_enabled" in flags:
-            return bool(flags.get("force_sub_enabled", False))
-        # Fall back to env FORCE_SUB_CHANNELS when DB flag hasn't been explicitly saved yet
+        if flags.get("force_sub_manual_off") is True:
+            return False
+        if bool(flags.get("force_sub_enabled", False)):
+            return True
+        # Always enforce when FORCE_SUB_CHANNELS env var has channel IDs (even if Migration 001 seeded False)
         return bool(self._env_channel_ids())
 
     async def get_required_channels(self) -> list[dict[str, Any]]:
@@ -65,20 +85,20 @@ class ForceSubscribeService:
         merged: list[dict[str, Any]] = []
         for ch in db_channels:
             try:
-                cid = int(ch["channel_id"])
+                cid = int(str(ch["channel_id"]).strip().strip("'\""))
             except (KeyError, TypeError, ValueError):
                 continue
-            if cid in seen:
+            if cid == 0 or cid in seen:
                 continue
             seen.add(cid)
-            merged.append(ch)
+            merged.append({**ch, "channel_id": cid})
         for env_cid in self._env_channel_ids():
             if env_cid not in seen:
                 seen.add(env_cid)
                 merged.append(
                     {
                         "channel_id": env_cid,
-                        "title": f"Required Channel",
+                        "title": "Required Channel",
                         "username": "",
                         "invite_link": "",
                         "channel_type": "force_sub",
@@ -86,6 +106,12 @@ class ForceSubscribeService:
                     }
                 )
         return merged
+
+    async def inspect_status(self) -> tuple[bool, list[int]]:
+        """Return (effective_enabled, required_channel_ids) for diagnostic trace logs."""
+        enabled = await self.is_enabled()
+        channels = await self.get_required_channels() if enabled else []
+        return enabled, [int(ch["channel_id"]) for ch in channels]
 
     async def missing_channels(
         self,

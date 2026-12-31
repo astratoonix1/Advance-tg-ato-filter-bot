@@ -35,10 +35,17 @@ class ForceSubscribeMiddleware(BaseMiddleware):
         data: Dict[str, Any],
     ) -> Any:
         user = getattr(event, "from_user", None)
-        if data.get("is_admin"):
+        uid = getattr(user, "id", 0)
+        chat = getattr(event, "chat", None) or getattr(getattr(event, "message", None), "chat", None)
+        chat_type = str(getattr(chat, "type", "") or "")
+        is_admin_flag = bool(data.get("is_admin"))
+
+        if is_admin_flag:
             logger.info(
-                "Force-sub bypassed for admin/owner user_id=%s (test with a non-admin user to verify Force-Sub).",
-                getattr(user, "id", 0),
+                "[FSUB_TRACE] layer=middleware chat_type=%s user_id=%s is_admin_bypass=True "
+                "fsub_enabled=N/A channels=N/A result=ALLOW_ADMIN_BYPASS",
+                chat_type,
+                uid,
             )
             return await handler(event, data)
 
@@ -59,9 +66,38 @@ class ForceSubscribeMiddleware(BaseMiddleware):
         if user is None or bot is None:
             return await handler(event, data)
 
+        fsub_enabled = False
+        fsub_channels: list[int] = []
+        inspect_fn = getattr(self._force_sub, "inspect_status", None)
+        if callable(inspect_fn):
+            try:
+                fsub_enabled, fsub_channels = await inspect_fn()
+            except Exception:
+                pass
+
         missing = await self._force_sub.missing_channels(bot, user.id)
         if not missing:
+            logger.info(
+                "[FSUB_TRACE] layer=middleware chat_type=%s user_id=%s is_admin_bypass=False "
+                "fsub_enabled=%s channels=%s result=%s",
+                chat_type,
+                uid,
+                fsub_enabled,
+                fsub_channels,
+                "ALLOW_FSUB_DISABLED" if not fsub_enabled else ("ALLOW_NO_CHANNELS" if not fsub_channels else "ALLOW_MEMBER"),
+            )
             return await handler(event, data)
+
+        missing_ids = [ch.get("channel_id") for ch in missing]
+        logger.info(
+            "[FSUB_TRACE] layer=middleware chat_type=%s user_id=%s is_admin_bypass=False "
+            "fsub_enabled=%s channels=%s result=BLOCK_MISSING:%s",
+            chat_type,
+            uid,
+            fsub_enabled,
+            fsub_channels,
+            missing_ids,
+        )
 
         lang = data.get("user_lang", "en")
         prompt = self._i18n.translate(lang, "force_sub_title")

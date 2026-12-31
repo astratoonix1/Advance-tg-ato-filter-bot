@@ -145,6 +145,74 @@ class TestForceSubscribeService(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_db_false_does_not_override_env_channels_unless_manual_off(self) -> None:
+        async def _run() -> None:
+            # Regression: Migration 001 seeds force_sub_enabled=False on first boot
+            repos_seeded_false = SimpleNamespace(
+                get_setting=AsyncMock(return_value={"force_sub_enabled": False}),
+                list_channels=AsyncMock(return_value=[]),
+            )
+            svc = ForceSubscribeService(
+                repos_seeded_false,
+                _MemCache(),
+                settings=_make_settings(fsub_channels=(-100777888,)),
+            )
+            self.assertTrue(await svc.is_enabled())
+            enabled, ch_ids = await svc.inspect_status()
+            self.assertTrue(enabled)
+            self.assertEqual(ch_ids, [-100777888])
+
+            # Group plain-text search MUST block non-joined user and log [FSUB_TRACE]
+            bot = MagicMock()
+            bot.get_me = AsyncMock(return_value=MagicMock(username="tonny2_bot"))
+            bot.get_chat_member = AsyncMock(return_value=SimpleNamespace(status="left"))
+            msg = SimpleNamespace(
+                text="Pushpa",
+                chat=SimpleNamespace(type="supergroup", id=-100999),
+                from_user=SimpleNamespace(id=4444, is_bot=False),
+                message_id=22,
+                reply_to_message=None,
+                answer=AsyncMock(),
+            )
+            repos_seeded_false.search_files = AsyncMock(return_value=[])
+            with self.assertLogs("handlers.user.search", level="INFO") as logs:
+                await handle_plain_text_search(
+                    message=msg,
+                    bot=bot,
+                    repos=repos_seeded_false,
+                    cache=_MemCache(),
+                    premium=SimpleNamespace(),
+                    settings=_make_settings(fsub_channels=(-100777888,)),
+                    tmdb=None,
+                    t=_dummy_t,
+                    is_admin=False,
+                    force_sub=svc,
+                )
+            repos_seeded_false.search_files.assert_not_awaited()
+            msg.answer.assert_awaited_once()
+            self.assertTrue(any("[FSUB_TRACE]" in line and "BLOCK_MISSING" in line for line in logs.output))
+
+            # Explicit Admin Panel OFF toggle (force_sub_manual_off=True) pauses Force-Sub
+            repos_manual_off = SimpleNamespace(
+                get_setting=AsyncMock(return_value={"force_sub_enabled": False, "force_sub_manual_off": True}),
+                list_channels=AsyncMock(return_value=[]),
+            )
+            svc_off = ForceSubscribeService(
+                repos_manual_off,
+                _MemCache(),
+                settings=_make_settings(fsub_channels=(-100777888,)),
+            )
+            self.assertFalse(await svc_off.is_enabled())
+
+        asyncio.run(_run())
+
+    def test_parse_int_tuple_strips_quotes_and_spaces(self) -> None:
+        from config import _parse_int_tuple
+
+        self.assertEqual(_parse_int_tuple('"-100111, -100222"'), (-100111, -100222))
+        self.assertEqual(_parse_int_tuple("'-100333'; -100444"), (-100333, -100444))
+        self.assertEqual(_parse_int_tuple('  -100555  -100666 '), (-100555, -100666))
+
 
 class TestGroupSearchAndFileCallbackForceSub(unittest.TestCase):
     def _make_fsub_repos(self) -> SimpleNamespace:

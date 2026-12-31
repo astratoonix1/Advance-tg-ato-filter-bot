@@ -23,6 +23,7 @@ from branding import (
     BANNER_PHOTO_PATH,
     list_local_banner_paths,
     resolve_developer_photo_path,
+    resolve_welcome_intro_path,
     select_rotating_banner,
 )
 from config import Settings
@@ -56,6 +57,90 @@ _NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
 _LAST_BANNER_INDEX_BY_USER: dict[int, int] = {}
 _MAX_ROTATION_TRACK = 5000
 _PAID_LOCK = asyncio.Lock()
+WELCOME_INTRO_SECONDS = 5.0
+_WELCOME_INTRO_FILE_ID_CACHE: dict[str, str] = {}
+
+
+def clear_welcome_intro_cache() -> None:
+    """Clear optional in-memory welcome intro file_id cache."""
+    _WELCOME_INTRO_FILE_ID_CACHE.clear()
+
+
+def _extract_media_file_id(sent_msg: object, *, is_gif: bool) -> str:
+    if sent_msg is None:
+        return ""
+    if is_gif:
+        anim = getattr(sent_msg, "animation", None)
+        fid = getattr(anim, "file_id", "") if anim is not None else ""
+        return fid if isinstance(fid, str) else ""
+    photos = getattr(sent_msg, "photo", None) or ()
+    if isinstance(photos, (list, tuple)) and photos:
+        fid = getattr(photos[-1], "file_id", "")
+        return fid if isinstance(fid, str) else ""
+    return ""
+
+
+async def _send_and_delete_welcome_intro(
+    target_message: Message,
+    *,
+    delay_seconds: float | None = None,
+) -> bool:
+    """Send local welcome.gif (or png/jpg fallback), wait 5s, delete it, then show menu."""
+    intro_path = resolve_welcome_intro_path()
+    if intro_path is None:
+        return False
+
+    wait_s = WELCOME_INTRO_SECONDS if delay_seconds is None else max(0.0, float(delay_seconds))
+    resolved = intro_path.resolve()
+    cache_key = str(resolved)
+    is_gif = intro_path.suffix.lower() == ".gif"
+    sender_name = "answer_animation" if is_gif else "answer_photo"
+    sender = getattr(target_message, sender_name, None)
+    if sender is None:
+        return False
+
+    sent_intro = None
+    cached_id = _WELCOME_INTRO_FILE_ID_CACHE.get(cache_key, "")
+    if cached_id:
+        try:
+            kwargs = {"animation": cached_id} if is_gif else {"photo": cached_id}
+            sent_intro = await sender(**kwargs)
+        except Exception as exc:
+            logger.debug(
+                "Cached welcome intro file_id failed (%s); re-uploading local file %s.",
+                type(exc).__name__,
+                resolved,
+            )
+            _WELCOME_INTRO_FILE_ID_CACHE.pop(cache_key, None)
+
+    if sent_intro is None:
+        try:
+            local_file = FSInputFile(str(resolved))
+            kwargs = {"animation": local_file} if is_gif else {"photo": local_file}
+            sent_intro = await sender(**kwargs)
+        except Exception as exc:
+            logger.warning(
+                "Local welcome intro send failed (%s: %s) at path=%s; continuing to /start menu.",
+                type(exc).__name__,
+                exc,
+                resolved,
+            )
+            return False
+
+        new_fid = _extract_media_file_id(sent_intro, is_gif=is_gif)
+        if new_fid:
+            _WELCOME_INTRO_FILE_ID_CACHE[cache_key] = new_fid
+
+    if wait_s > 0:
+        await asyncio.sleep(wait_s)
+
+    del_fn = getattr(sent_intro, "delete", None)
+    if callable(del_fn):
+        try:
+            await del_fn()
+        except Exception as exc:
+            logger.debug("Welcome intro delete skipped (%s).", type(exc).__name__)
+    return True
 
 _ADMIN_HELP_SECTION = (
     "\n\n<b>Admin Commands</b>\n"
@@ -434,6 +519,7 @@ async def cmd_start(
             await premium.maybe_activate_free_trial(uid, is_admin=is_admin)
         except Exception as exc:
             logger.debug("Free trial check skipped on /start for user=%s: %s", uid, type(exc).__name__)
+    await _send_and_delete_welcome_intro(message)
     caption, ident = await _render_start_caption(
         settings=settings,
         repos=repos,

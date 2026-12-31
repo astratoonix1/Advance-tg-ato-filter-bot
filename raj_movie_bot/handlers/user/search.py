@@ -87,21 +87,59 @@ async def _enforce_force_sub_guard(
     user_id: int,
     is_admin: bool,
     t: Translator,
+    source: str = "search",
 ) -> bool:
     """Return True if allowed, or send Join Channel + Verify keyboard and return False."""
     if is_admin:
-        if force_sub is not None:
-            logger.debug(
-                "Force-sub bypassed for admin/owner user_id=%s (test with a non-admin user).",
-                user_id,
-            )
+        logger.info(
+            "[FSUB_TRACE] layer=%s user_id=%s is_admin_bypass=True fsub_enabled=N/A channels=N/A result=ALLOW_ADMIN_BYPASS",
+            source,
+            user_id,
+        )
         return True
     if force_sub is None:
+        logger.info(
+            "[FSUB_TRACE] layer=%s user_id=%s is_admin_bypass=False fsub_enabled=NONE channels=[] result=ALLOW_NO_SERVICE",
+            source,
+            user_id,
+        )
         return True
+
+    fsub_enabled = False
+    fsub_channels: list[int] = []
+    inspect_fn = getattr(force_sub, "inspect_status", None)
+    if callable(inspect_fn):
+        try:
+            fsub_enabled, fsub_channels = await inspect_fn()
+        except Exception:
+            pass
 
     missing = await force_sub.missing_channels(bot, user_id)
     if not missing:
+        result = (
+            "ALLOW_FSUB_DISABLED"
+            if not fsub_enabled
+            else ("ALLOW_NO_CHANNELS" if not fsub_channels else "ALLOW_MEMBER")
+        )
+        logger.info(
+            "[FSUB_TRACE] layer=%s user_id=%s is_admin_bypass=False fsub_enabled=%s channels=%s result=%s",
+            source,
+            user_id,
+            fsub_enabled,
+            fsub_channels,
+            result,
+        )
         return True
+
+    missing_ids = [ch.get("channel_id") for ch in missing]
+    logger.info(
+        "[FSUB_TRACE] layer=%s user_id=%s is_admin_bypass=False fsub_enabled=%s channels=%s result=BLOCK_MISSING:%s",
+        source,
+        user_id,
+        fsub_enabled,
+        fsub_channels,
+        missing_ids,
+    )
 
     prompt = tr(
         t,
@@ -736,6 +774,7 @@ async def cmd_search(
         user_id=message.from_user.id,
         is_admin=is_admin,
         t=t,
+        source="cmd_search",
     ):
         return
     bot_uname = await _get_bot_username(bot) if is_group else ""
@@ -1344,6 +1383,7 @@ async def handle_file_delivery_callback(
         user_id=uid,
         is_admin=is_admin,
         t=t,
+        source="handle_file_delivery_callback",
     ):
         return
 
@@ -1503,6 +1543,7 @@ async def cb_send_file(
         user_id=int(callback.from_user.id),
         is_admin=is_admin,
         t=t,
+        source="cb_send_file",
     ):
         return
     fp_prefix = parts[0]
@@ -1558,6 +1599,7 @@ async def handle_plain_text_search(
         user_id=int(user.id),
         is_admin=is_admin,
         t=t,
+        source="handle_plain_text_search",
     ):
         return
 

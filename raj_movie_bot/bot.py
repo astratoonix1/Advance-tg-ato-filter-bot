@@ -195,19 +195,26 @@ async def main() -> None:
             "Run /setlimit free 3 or re-check Migration 005.",
             _effective_free_limit,
         )
-    _fsub_enabled = bool(_rt_flags.get("force_sub_enabled", False))
-    if settings.default_force_sub_channels and not _fsub_enabled:
-        logger.warning(
-            "FORCE_SUB_CHANNELS env var is set (%s), but MongoDB runtime_flags.force_sub_enabled is OFF! "
-            "Turn Force-Sub ON in Admin Panel → Settings to enforce it.",
+    _fsub_manual_off = bool(_rt_flags.get("force_sub_manual_off", False))
+    _fsub_db_enabled = bool(_rt_flags.get("force_sub_enabled", False))
+    if settings.default_force_sub_channels and not _fsub_manual_off and not _fsub_db_enabled:
+        await repos.update_setting_field("runtime_flags", "force_sub_enabled", True)
+        _fsub_db_enabled = True
+        logger.info(
+            "[FSUB_TRACE] startup auto-synced runtime_flags.force_sub_enabled=True from FORCE_SUB_CHANNELS=%s",
             settings.default_force_sub_channels,
         )
+    _fsub_effective = (not _fsub_manual_off) and (_fsub_db_enabled or bool(settings.default_force_sub_channels))
     logger.info(
-        "Effective runtime flags: free_daily_search_limit=%s protect_content=%s force_sub_enabled=%s "
-        "(NOTE: Owner/Admin bypass is enabled for Force-Sub — test with a non-admin user).",
+        "[FSUB_TRACE] startup free_limit=%s protect_content=%s fsub_db_enabled=%s "
+        "fsub_manual_off=%s fsub_env_channels=%s fsub_effective=%s "
+        "(NOTE: Owner/Admin bypass enabled — test with a non-admin user).",
         _effective_free_limit,
         _protect_on,
-        _fsub_enabled,
+        _fsub_db_enabled,
+        _fsub_manual_off,
+        settings.default_force_sub_channels,
+        _fsub_effective,
     )
 
     # 2. Cache (Redis with bounded memory fallback)

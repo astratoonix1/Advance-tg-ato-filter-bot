@@ -31,6 +31,14 @@ BANNER_PHOTO_PATH = ASSETS_DIR / "banner.jpg"
 DEVELOPER_PHOTO_PATH = ASSETS_DIR / "developer_profile.jpg"
 DEVELOPER_ALT_PHOTO_PATH = ASSETS_DIR / "developer.jpg"
 
+WELCOME_GIF_PATH = ASSETS_DIR / "welcome.gif"
+WELCOME_PNG_PATH = ASSETS_DIR / "welcome.png"
+WELCOME_FALLBACK_PATHS: tuple[Path, ...] = (
+    WELCOME_GIF_PATH,
+    WELCOME_PNG_PATH,
+    BANNER_PHOTO_PATH,
+)
+
 __author__ = DEVELOPER_USERNAME
 __creator_url__ = DEVELOPER_URL
 
@@ -79,6 +87,14 @@ def banner_photo_exists() -> bool:
 def resolve_developer_photo_path() -> Path | None:
     """Return the first existing developer photo path (developer.jpg or developer_profile.jpg)."""
     for candidate in (DEVELOPER_ALT_PHOTO_PATH, DEVELOPER_PHOTO_PATH):
+        if candidate.is_file() and candidate.stat().st_size > 0:
+            return candidate
+    return None
+
+
+def resolve_welcome_intro_path() -> Path | None:
+    """Return the first existing non-empty local welcome intro asset (gif -> png -> banner.jpg)."""
+    for candidate in WELCOME_FALLBACK_PATHS:
         if candidate.is_file() and candidate.stat().st_size > 0:
             return candidate
     return None

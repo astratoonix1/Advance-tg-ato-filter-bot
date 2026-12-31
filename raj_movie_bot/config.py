@@ -38,9 +38,10 @@ def _load_dotenv_file(dotenv_path: Path) -> None:
 
 
 def _parse_int_tuple(raw: str) -> Tuple[int, ...]:
+    cleaned_raw = (raw or "").strip().strip("'\"")
     items: list[int] = []
-    for part in raw.replace(";", ",").split(","):
-        token = part.strip()
+    for part in cleaned_raw.replace(";", ",").replace(" ", ",").split(","):
+        token = part.strip().strip("'\"")
         if not token:
             continue
         try:
