@@ -105,6 +105,181 @@ class BroadcasterService:
             "failed": failed,
         }
 
+    async def _deliver_payload(
+        self,
+        *,
+        bot: Bot,
+        chat_id: int,
+        photo_file_id: str | None = None,
+        video_file_id: str | None = None,
+        text: str = "",
+        reply_markup: Any | None = None,
+    ) -> None:
+        if photo_file_id:
+            await bot.send_photo(
+                chat_id=chat_id,
+                photo=photo_file_id,
+                caption=text or None,
+                reply_markup=reply_markup,
+            )
+        elif video_file_id:
+            await bot.send_video(
+                chat_id=chat_id,
+                video=video_file_id,
+                caption=text or None,
+                reply_markup=reply_markup,
+            )
+        else:
+            await bot.send_message(
+                chat_id=chat_id,
+                text=text,
+                reply_markup=reply_markup,
+            )
+
+    async def _deliver_to_targets(
+        self,
+        *,
+        bot: Bot,
+        chat_ids: list[int],
+        is_group: bool,
+        photo_file_id: str | None = None,
+        video_file_id: str | None = None,
+        text: str = "",
+        reply_markup: Any | None = None,
+    ) -> tuple[int, int, int]:
+        sent = 0
+        failed = 0
+        blocked = 0
+        for cid in chat_ids:
+            try:
+                await self._deliver_payload(
+                    bot=bot,
+                    chat_id=cid,
+                    photo_file_id=photo_file_id,
+                    video_file_id=video_file_id,
+                    text=text,
+                    reply_markup=reply_markup,
+                )
+                sent += 1
+            except TelegramRetryAfter as exc:
+                await asyncio.sleep(float(getattr(exc, "retry_after", 1) or 1) + 0.5)
+                try:
+                    await self._deliver_payload(
+                        bot=bot,
+                        chat_id=cid,
+                        photo_file_id=photo_file_id,
+                        video_file_id=video_file_id,
+                        text=text,
+                        reply_markup=reply_markup,
+                    )
+                    sent += 1
+                except TelegramForbiddenError:
+                    blocked += 1
+                    if is_group and hasattr(self._repos, "mark_group_inactive"):
+                        try:
+                            await self._repos.mark_group_inactive(cid)
+                        except Exception:
+                            pass
+                except TelegramAPIError:
+                    failed += 1
+            except TelegramForbiddenError:
+                blocked += 1
+                if is_group and hasattr(self._repos, "mark_group_inactive"):
+                    try:
+                        await self._repos.mark_group_inactive(cid)
+                    except Exception:
+                        pass
+            except TelegramBadRequest:
+                failed += 1
+            except Exception as exc:
+                logger.warning("Broadcast payload send error for %s %d: %s", "group" if is_group else "user", cid, exc)
+                failed += 1
+            await asyncio.sleep(self._delay_seconds)
+        return sent, failed, blocked
+
+    async def broadcast_payload(
+        self,
+        *,
+        bot: Bot,
+        admin_id: int,
+        target: str = "users",
+        photo_file_id: str | None = None,
+        video_file_id: str | None = None,
+        text: str = "",
+        reply_markup: Any | None = None,
+    ) -> dict[str, Any]:
+        """Deliver a composed photo/video/text + inline keyboard broadcast to users and/or groups."""
+        norm_target = target if target in ("users", "groups", "both") else "users"
+        user_ids: list[int] = []
+        group_ids: list[int] = []
+
+        if norm_target in ("users", "both"):
+            user_ids = await self._repos.iter_broadcast_user_ids()
+        if norm_target in ("groups", "both") and hasattr(self._repos, "iter_broadcast_group_ids"):
+            group_ids = await self._repos.iter_broadcast_group_ids()
+
+        total_targets = len(user_ids) + len(group_ids)
+        record = await self._repos.create_broadcast(
+            admin_id=admin_id,
+            mode=f"wizard:{norm_target}",
+            total_targets=total_targets,
+        )
+
+        users_sent, users_failed, users_blocked = (
+            await self._deliver_to_targets(
+                bot=bot,
+                chat_ids=user_ids,
+                is_group=False,
+                photo_file_id=photo_file_id,
+                video_file_id=video_file_id,
+                text=text,
+                reply_markup=reply_markup,
+            )
+            if user_ids
+            else (0, 0, 0)
+        )
+        groups_sent, groups_failed, groups_blocked = (
+            await self._deliver_to_targets(
+                bot=bot,
+                chat_ids=group_ids,
+                is_group=True,
+                photo_file_id=photo_file_id,
+                video_file_id=video_file_id,
+                text=text,
+                reply_markup=reply_markup,
+            )
+            if group_ids
+            else (0, 0, 0)
+        )
+
+        sent = users_sent + groups_sent
+        failed = users_failed + groups_failed
+        blocked = users_blocked + groups_blocked
+
+        await self._repos.finish_broadcast(record["broadcast_id"], sent, failed, blocked)
+        await self._repos.log_activity(
+            "broadcast_completed",
+            f"Wizard broadcast {record['broadcast_id']} target={norm_target} "
+            f"users={users_sent}/{users_failed} groups={groups_sent}/{groups_failed}.",
+            actor_id=admin_id,
+        )
+        return {
+            "broadcast_id": record["broadcast_id"],
+            "target": norm_target,
+            "total": total_targets,
+            "sent": sent,
+            "failed": failed,
+            "blocked": blocked,
+            "users_total": len(user_ids),
+            "users_sent": users_sent,
+            "users_failed": users_failed,
+            "users_blocked": users_blocked,
+            "groups_total": len(group_ids),
+            "groups_sent": groups_sent,
+            "groups_failed": groups_failed,
+            "groups_blocked": groups_blocked,
+        }
+
 # ---------------------------------------------------------------------------
 # End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
 # [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.

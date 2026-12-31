@@ -71,6 +71,28 @@ class AuthContextMiddleware(BaseMiddleware):
         data["is_admin"] = is_admin
         data["user_lang"] = self._i18n.normalize_lang(user_doc.get("language"))
 
+        # Track active groups/supergroups automatically for group broadcasts (throttled via cache)
+        chat = getattr(event, "chat", None) or getattr(getattr(event, "message", None), "chat", None)
+        chat_type = str(getattr(chat, "type", "") or "")
+        if chat is not None and chat_type in ("group", "supergroup") and hasattr(self._repos, "upsert_group"):
+            chat_id = int(getattr(chat, "id", 0) or 0)
+            if chat_id != 0:
+                grp_key = f"grpseen:{chat_id}"
+                already_seen = False
+                if self._cache is not None:
+                    already_seen = bool(await self._cache.get_json(grp_key))
+                if not already_seen:
+                    try:
+                        await self._repos.upsert_group(
+                            chat_id,
+                            title=str(getattr(chat, "title", "") or ""),
+                            chat_type=chat_type,
+                        )
+                        if self._cache is not None:
+                            await self._cache.set_json(grp_key, True, ttl=300)
+                    except Exception:
+                        pass
+
         if is_new_user and self._log_channel and self._log_channel.enabled and data.get("bot"):
             await self._log_channel.log_event(
                 data["bot"],

@@ -346,6 +346,38 @@ class DatabaseRepositories:
         docs = await cursor.to_list(length=None)
         return [int(doc["user_id"]) for doc in docs if "user_id" in doc]
 
+    # ---------- GROUPS ----------
+
+    async def upsert_group(self, chat_id: int, *, title: str = "", chat_type: str = "supergroup") -> None:
+        now = utc_now()
+        await self.db[Collections.GROUPS].update_one(
+            {"chat_id": int(chat_id)},
+            {
+                "$set": {
+                    "title": (title or "")[:200],
+                    "chat_type": chat_type or "supergroup",
+                    "is_active": True,
+                    "last_active_at": now,
+                },
+                "$setOnInsert": {"joined_at": now},
+            },
+            upsert=True,
+        )
+
+    async def mark_group_inactive(self, chat_id: int) -> None:
+        await self.db[Collections.GROUPS].update_one(
+            {"chat_id": int(chat_id)},
+            {"$set": {"is_active": False, "updated_at": utc_now()}},
+        )
+
+    async def count_groups(self) -> int:
+        return await self.db[Collections.GROUPS].count_documents({"is_active": {"$ne": False}})
+
+    async def iter_broadcast_group_ids(self) -> list[int]:
+        cursor = self.db[Collections.GROUPS].find({"is_active": {"$ne": False}}, {"chat_id": 1})
+        docs = await cursor.to_list(length=None)
+        return [int(doc["chat_id"]) for doc in docs if "chat_id" in doc]
+
     # ---------- ADMINS ----------
 
     async def is_admin(self, user_id: int) -> bool:

@@ -46,7 +46,8 @@ def admin_dashboard_keyboard(*, is_owner: bool = False) -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="💾 Gzip Backup", callback_data="admin:backup", style=STYLE_BLUE),
         ],
         [
-            InlineKeyboardButton(text="👑 Owner / Creator Info", callback_data="admin:creator", style=STYLE_GREEN),
+            InlineKeyboardButton(text="📣 Broadcast", callback_data="admin:broadcast", style=STYLE_GREEN),
+            InlineKeyboardButton(text="👑 Owner / Creator Info", callback_data="admin:creator", style=STYLE_BLUE),
         ],
         [
             InlineKeyboardButton(text="🗑 Delete All Files", callback_data="deleteall:prompt", style=STYLE_RED),
@@ -507,6 +508,84 @@ def admin_trial_cancel_keyboard() -> InlineKeyboardMarkup:
             [InlineKeyboardButton(text="⬅️ Back to Free Trial", callback_data="admin:trial", style=STYLE_RED)]
         ]
     )
+
+
+def broadcast_target_keyboard() -> InlineKeyboardMarkup:
+    """Step 1: Choose broadcast audience (Users, Groups, or Both)."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="👤 Users Only", callback_data="bc:tgt:users", style=STYLE_BLUE)],
+            [InlineKeyboardButton(text="👥 Groups Only", callback_data="bc:tgt:groups", style=STYLE_BLUE)],
+            [InlineKeyboardButton(text="🌐 Both (Users + Groups)", callback_data="bc:tgt:both", style=STYLE_GREEN)],
+            [InlineKeyboardButton(text="❌ Cancel", callback_data="bc:cancel", style=STYLE_RED)],
+        ]
+    )
+
+
+def broadcast_skip_cancel_keyboard(step: str) -> InlineKeyboardMarkup:
+    """Step 2/3: Skip or Cancel keyboard."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="⏭ Skip", callback_data=build_callback_data("bc", "skip", step), style=STYLE_BLUE),
+                InlineKeyboardButton(text="❌ Cancel", callback_data="bc:cancel", style=STYLE_RED),
+            ]
+        ]
+    )
+
+
+def broadcast_cancel_only_keyboard() -> InlineKeyboardMarkup:
+    """Cancel-only keyboard used while awaiting button title or URL."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="❌ Cancel", callback_data="bc:cancel", style=STYLE_RED)]
+        ]
+    )
+
+
+def broadcast_button_prompt_keyboard() -> InlineKeyboardMarkup:
+    """Step 4: Ask whether to add an inline URL button."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="➕ Add Button", callback_data="bc:btn:add", style=STYLE_GREEN)],
+            [
+                InlineKeyboardButton(text="⏭ Skip", callback_data="bc:skip:buttons", style=STYLE_BLUE),
+                InlineKeyboardButton(text="❌ Cancel", callback_data="bc:cancel", style=STYLE_RED),
+            ],
+        ]
+    )
+
+
+def broadcast_after_button_keyboard() -> InlineKeyboardMarkup:
+    """Step 5: Options shown right after saving an inline button."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="➕ Add Another Button", callback_data="bc:btn:add", style=STYLE_BLUE)],
+            [InlineKeyboardButton(text="✅ Preview & Send", callback_data="bc:preview", style=STYLE_GREEN)],
+            [InlineKeyboardButton(text="❌ Cancel", callback_data="bc:cancel", style=STYLE_RED)],
+        ]
+    )
+
+
+def broadcast_preview_keyboard() -> InlineKeyboardMarkup:
+    """Step 6: Final confirm or cancel controls below the live preview."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="🚀 Send Broadcast", callback_data="bc:send", style=STYLE_GREEN)],
+            [InlineKeyboardButton(text="❌ Cancel", callback_data="bc:cancel", style=STYLE_RED)],
+        ]
+    )
+
+
+def build_broadcast_markup(buttons: Sequence[dict[str, str]]) -> InlineKeyboardMarkup | None:
+    """Build custom URL InlineKeyboardMarkup from wizard button dicts."""
+    rows: list[list[InlineKeyboardButton]] = []
+    for btn in buttons or ():
+        title = str(btn.get("text") or "").strip()
+        url = str(btn.get("url") or "").strip()
+        if title and url:
+            rows.append([InlineKeyboardButton(text=title, url=url, style=STYLE_BLUE)])
+    return InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
 
 # ---------------------------------------------------------------------------
 # End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
