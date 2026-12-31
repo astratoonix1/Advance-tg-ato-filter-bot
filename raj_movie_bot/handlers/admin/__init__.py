@@ -20,6 +20,7 @@ from handlers.admin import (
     payments,
     promos,
     settings,
+    trial,
     users,
 )
 
@@ -39,6 +40,7 @@ protected_router.include_router(payments.router)
 protected_router.include_router(promos.router)
 protected_router.include_router(broadcast.router)
 protected_router.include_router(settings.router)
+protected_router.include_router(trial.router)
 protected_router.include_router(maintenance.router)
 
 admin_router.include_router(protected_router)

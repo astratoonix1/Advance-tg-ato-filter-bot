@@ -336,6 +336,11 @@ async def cmd_start(
                 await message.answer(t("file_not_found"), link_preview_options=_NO_PREVIEW)
             return
 
+    if uid > 0 and hasattr(premium, "maybe_activate_free_trial"):
+        try:
+            await premium.maybe_activate_free_trial(uid, is_admin=is_admin)
+        except Exception as exc:
+            logger.debug("Free trial check skipped on /start for user=%s: %s", uid, type(exc).__name__)
     caption, ident = await _render_start_caption(
         settings=settings,
         repos=repos,

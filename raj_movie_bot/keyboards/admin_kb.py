@@ -42,8 +42,11 @@ def admin_dashboard_keyboard(*, is_owner: bool = False) -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="📜 Activity Logs", callback_data="admin:logs", style=STYLE_BLUE),
         ],
         [
-            InlineKeyboardButton(text="👑 Owner / Creator Info", callback_data="admin:creator", style=STYLE_GREEN),
+            InlineKeyboardButton(text="🎁 Free Trial", callback_data="admin:trial", style=STYLE_GREEN),
             InlineKeyboardButton(text="💾 Gzip Backup", callback_data="admin:backup", style=STYLE_BLUE),
+        ],
+        [
+            InlineKeyboardButton(text="👑 Owner / Creator Info", callback_data="admin:creator", style=STYLE_GREEN),
         ],
         [
             InlineKeyboardButton(text="🗑 Delete All Files", callback_data="deleteall:prompt", style=STYLE_RED),
@@ -448,6 +451,51 @@ def movie_request_admin_keyboard(request_id: str) -> InlineKeyboardMarkup:
                     style=STYLE_RED,
                 ),
             ]
+        ]
+    )
+
+
+def admin_trial_keyboard(*, enabled: bool, unit: str = "days") -> InlineKeyboardMarkup:
+    """Admin Free Trial control keyboard with Minutes/Hours/Days, ON/OFF toggle, and Reset."""
+    toggle_label = "🟢 Free Trial: ON" if enabled else "🔴 Free Trial: OFF"
+    norm_unit = str(unit or "days").strip().lower()
+    min_label = "⏱ Minutes ✓" if norm_unit == "minutes" and enabled else "⏱ Minutes"
+    hr_label = "🕐 Hours ✓" if norm_unit == "hours" and enabled else "🕐 Hours"
+    day_label = "📅 Days ✓" if norm_unit == "days" and enabled else "📅 Days"
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text=min_label, callback_data="admin:trial:unit:minutes", style=STYLE_BLUE),
+                InlineKeyboardButton(text=hr_label, callback_data="admin:trial:unit:hours", style=STYLE_BLUE),
+                InlineKeyboardButton(text=day_label, callback_data="admin:trial:unit:days", style=STYLE_BLUE),
+            ],
+            [
+                InlineKeyboardButton(
+                    text=toggle_label,
+                    callback_data="admin:trial:toggle",
+                    style=STYLE_GREEN if enabled else STYLE_RED,
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text="♻️ Disable / Reset Trial",
+                    callback_data="admin:trial:reset",
+                    style=STYLE_RED,
+                ),
+            ],
+            [
+                InlineKeyboardButton(text="⬅️ Back to Admin", callback_data="admin:dash", style=STYLE_BLUE),
+                InlineKeyboardButton(text="🏠 Main Menu", callback_data="menu:home", style=STYLE_BLUE),
+            ],
+        ]
+    )
+
+
+def admin_trial_cancel_keyboard() -> InlineKeyboardMarkup:
+    """Cancel keyboard shown while awaiting Free Trial duration input."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="⬅️ Back to Free Trial", callback_data="admin:trial", style=STYLE_RED)]
         ]
     )
 

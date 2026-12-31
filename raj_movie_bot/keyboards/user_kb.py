@@ -46,7 +46,7 @@ def main_menu_keyboard(
     rows.append(
         [
             InlineKeyboardButton(text=tr(t, "btn_premium", "💎 Premium Plans"), callback_data="menu:premium", style=STYLE_GREEN),
-            InlineKeyboardButton(text=tr(t, "btn_info", "ℹ️ Info"), callback_data="menu:info", style=STYLE_BLUE),
+            InlineKeyboardButton(text=tr(t, "btn_my_profile", "👤 My Profile"), callback_data="menu:account", style=STYLE_BLUE),
         ]
     )
     rows.append([InlineKeyboardButton(text=tr(t, "btn_more", "➕ More"), callback_data="menu:more", style=STYLE_BLUE)])
@@ -67,7 +67,7 @@ def more_menu_keyboard(t: Translator | None = None) -> InlineKeyboardMarkup:
             ],
             [
                 InlineKeyboardButton(text=tr(t, "btn_available", "📂 Available Movies"), callback_data="disc:available:1", style=STYLE_BLUE),
-                InlineKeyboardButton(text=tr(t, "btn_account", "👤 My Account"), callback_data="menu:account", style=STYLE_BLUE),
+                InlineKeyboardButton(text=tr(t, "btn_info", "ℹ️ Info"), callback_data="menu:info", style=STYLE_BLUE),
             ],
             [
                 InlineKeyboardButton(text=tr(t, "btn_history", "🕒 Search History"), callback_data="menu:history", style=STYLE_BLUE),
@@ -212,19 +212,16 @@ def top_searches_keyboard(t: Translator) -> InlineKeyboardMarkup:
 
 
 def account_menu_keyboard(t: Translator) -> InlineKeyboardMarkup:
-    """Clean Account card footer with compact Free Credits hub, History, Language & Premium."""
+    """Streamlined My Profile quick-action keyboard with Buy Credits, Free Credits, Language, and Back."""
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
+                InlineKeyboardButton(text=tr(t, "btn_buy_credits", "💎 Buy Credits / Plans"), callback_data="menu:premium", style=STYLE_GREEN),
                 InlineKeyboardButton(text=tr(t, "btn_free_credits", "🎁 Free Credits"), callback_data="menu:free_credits", style=STYLE_GREEN),
-                InlineKeyboardButton(text=tr(t, "btn_history", "🕒 Search History"), callback_data="menu:history", style=STYLE_BLUE),
             ],
             [
-                InlineKeyboardButton(text=tr(t, "btn_language", "🌐 Language Settings"), callback_data="menu:language", style=STYLE_BLUE),
-                InlineKeyboardButton(text=tr(t, "btn_premium", "💎 Premium Plans"), callback_data="menu:premium", style=STYLE_GREEN),
-            ],
-            [
-                InlineKeyboardButton(text=tr(t, "btn_back", "⬅️ Back"), callback_data="menu:more", style=STYLE_BLUE),
+                InlineKeyboardButton(text=tr(t, "btn_language_short", "🌐 Language"), callback_data="menu:language", style=STYLE_BLUE),
+                InlineKeyboardButton(text=tr(t, "btn_back", "🔙 Back"), callback_data="menu:home", style=STYLE_BLUE),
             ],
         ]
     )

@@ -1454,6 +1454,137 @@ class DatabaseRepositories:
             "extra_searches": int(new_balance),
         }
 
+    # ---------- FREE TRIAL CONFIG & USER TRIALS ----------
+
+    async def get_free_trial_config(self) -> dict[str, Any]:
+        """Return normalized Free Trial settings persisted in bot_settings."""
+        raw = await self.get_setting("free_trial_config", {}) or {}
+        if not isinstance(raw, dict):
+            raw = {}
+        unit = str(raw.get("unit") or "days").strip().lower()
+        if unit not in ("minutes", "hours", "days"):
+            unit = "days"
+        try:
+            value = max(0, int(raw.get("value") or 0))
+        except (TypeError, ValueError):
+            value = 0
+        unit_mult = {"minutes": 60, "hours": 3600, "days": 86400}[unit]
+        duration_seconds = value * unit_mult
+        try:
+            daily_limit = max(0, int(raw.get("daily_limit") or 0))
+        except (TypeError, ValueError):
+            daily_limit = 0
+        enabled = bool(raw.get("enabled", False)) and duration_seconds > 0
+        return {
+            "enabled": enabled,
+            "unit": unit,
+            "value": value,
+            "duration_seconds": duration_seconds,
+            "daily_limit": daily_limit,
+        }
+
+    async def set_free_trial_config(
+        self,
+        *,
+        enabled: bool,
+        unit: str = "days",
+        value: int = 0,
+        daily_limit: int = 0,
+    ) -> dict[str, Any]:
+        """Persist Free Trial configuration in MongoDB bot_settings."""
+        norm_unit = str(unit or "days").strip().lower()
+        if norm_unit not in ("minutes", "hours", "days"):
+            norm_unit = "days"
+        norm_value = max(0, int(value))
+        unit_mult = {"minutes": 60, "hours": 3600, "days": 86400}[norm_unit]
+        duration_seconds = norm_value * unit_mult
+        norm_limit = max(0, int(daily_limit))
+        norm_enabled = bool(enabled) and duration_seconds > 0
+        payload = {
+            "enabled": norm_enabled,
+            "unit": norm_unit,
+            "value": norm_value,
+            "duration_seconds": duration_seconds,
+            "daily_limit": norm_limit,
+            "updated_at": utc_now(),
+        }
+        await self.set_setting("free_trial_config", payload)
+        return {
+            "enabled": norm_enabled,
+            "unit": norm_unit,
+            "value": norm_value,
+            "duration_seconds": duration_seconds,
+            "daily_limit": norm_limit,
+        }
+
+    async def get_user_trial(self, user_id: int) -> dict[str, Any] | None:
+        """Return trial tracking fields for a user from MongoDB users collection."""
+        uid = int(user_id)
+        doc = await self.db[Collections.USERS].find_one(
+            {"user_id": uid},
+            {
+                "user_id": 1,
+                "trial_active": 1,
+                "trial_used": 1,
+                "trial_started_at": 1,
+                "trial_expires_at": 1,
+                "trial_daily_limit": 1,
+            },
+        )
+        if not doc:
+            return None
+        return {
+            "user_id": uid,
+            "trial_active": bool(doc.get("trial_active", False)),
+            "trial_used": bool(doc.get("trial_used", False)),
+            "trial_started_at": doc.get("trial_started_at"),
+            "trial_expires_at": doc.get("trial_expires_at"),
+            "trial_daily_limit": int(doc.get("trial_daily_limit") or 0),
+        }
+
+    async def grant_free_trial(
+        self,
+        user_id: int,
+        *,
+        duration_seconds: int,
+        daily_limit: int,
+    ) -> dict[str, Any]:
+        """Atomically grant a one-time Free Trial to an eligible user."""
+        uid = int(user_id)
+        dur = max(1, int(duration_seconds))
+        limit = max(1, int(daily_limit))
+        now = utc_now()
+        expires_at = now + timedelta(seconds=dur)
+        doc = await self.db[Collections.USERS].find_one_and_update(
+            {"user_id": uid, "trial_used": {"$ne": True}},
+            {
+                "$set": {
+                    "trial_active": True,
+                    "trial_used": True,
+                    "trial_started_at": now,
+                    "trial_expires_at": expires_at,
+                    "trial_daily_limit": limit,
+                    "updated_at": now,
+                },
+                "$setOnInsert": {
+                    "user_id": uid,
+                    "language": "en",
+                    "blocked": False,
+                    "created_at": now,
+                },
+            },
+            upsert=True,
+            return_document=ReturnDocument.AFTER,
+        )
+        return doc or {}
+
+    async def expire_user_trial(self, user_id: int) -> None:
+        """Mark an expired user trial inactive without clearing trial_used."""
+        await self.db[Collections.USERS].update_one(
+            {"user_id": int(user_id)},
+            {"$set": {"trial_active": False, "updated_at": utc_now()}},
+        )
+
 # ---------------------------------------------------------------------------
 # End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
 # [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.

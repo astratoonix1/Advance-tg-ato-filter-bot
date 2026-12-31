@@ -25,11 +25,47 @@ from localization.manager import SUPPORTED_LANGUAGES, LocalizationManager, tr
 from services.premium import QUOTA_ERROR_TEXT, QUOTA_RESET_NOTE, PremiumService, format_quota_exceeded_text
 from utils.security import escape_html
 from utils.telegram_ui import safe_edit_or_send
-from utils.time_utils import format_datetime
+from utils.time_utils import ensure_utc, format_datetime, format_duration, utc_now
 
 router = Router(name="user_account")
 Translator = Callable[..., str]
 _NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
+
+
+def _build_progress_bar(used: int, limit: int, width: int = 10) -> str:
+    """Render a compact Unicode progress bar showing remaining credits ratio."""
+    safe_limit = max(1, int(limit or 0))
+    safe_used = max(0, min(int(used or 0), safe_limit))
+    ratio = safe_used / safe_limit
+    filled = int(round(ratio * width))
+    filled = max(0, min(width, filled))
+    return ("▓" * filled) + ("░" * (width - filled))
+
+
+def _localized_plan_name(tier: dict, t: Translator | None) -> str:
+    plan_id = str(tier.get("plan_id") or "free").strip()
+    if tier.get("is_trial"):
+        return tr(t, "plan_name_free_trial", "Free Trial")
+    if tier.get("tier") == "admin":
+        return tr(t, "plan_name_admin", "Admin — Unlimited")
+    if tier.get("tier") == "free":
+        return tr(t, "plan_name_free", "Free Plan")
+    known_key = f"plan_name_{plan_id}"
+    fallback_name = str(tier.get("plan_name") or "Premium Plan")
+    if plan_id in ("plan_7d", "plan_30d", "plan_90d", "plan_180d", "plan_365d"):
+        return tr(t, known_key, fallback_name)
+    return escape_html(fallback_name)
+
+
+def _compute_time_left_str(tier: dict) -> str:
+    raw_secs = tier.get("time_left_seconds")
+    if raw_secs is not None:
+        return format_duration(max(0, int(raw_secs)))
+    expires_at = ensure_utc(tier.get("expires_at"))
+    if expires_at is not None:
+        secs = max(0, int((expires_at - utc_now()).total_seconds()))
+        return format_duration(secs)
+    return "N/A"
 
 
 async def _build_account_text(
@@ -42,44 +78,84 @@ async def _build_account_text(
     is_admin: bool = False,
     t: Translator | None = None,
 ) -> str:
+    del username
     tier = await premium.get_user_tier_info(user_id, is_admin=is_admin)
-    expiry = format_datetime(tier["expires_at"]) if tier["expires_at"] else "N/A"
-    uname = f"@{escape_html(username)}" if username else tr(t, "account_not_set", "Not set")
-    reset_line = tr(t, "account_quota_resets", "• Quota Resets: <b>{reset_note}</b>", reset_note=tier.get("reset_note", QUOTA_RESET_NOTE))
-    if tier["tier"] == "admin":
-        stream_line = tr(t, "account_stream_admin", "• Stream Online: <b>Unlimited (Admin)</b>")
-    elif tier["tier"] == "premium":
-        stream_line = tr(
-            t,
-            "account_stream_premium",
-            "• Stream Online: <b>Included</b> (up to {limit}/day · uses daily quota)",
-            limit=tier["daily_limit"],
-        )
-    elif int(tier.get("extra_searches", 0) or 0) > 0:
-        stream_line = tr(
-            t,
-            "account_stream_topup",
-            "• Stream Online: <b>Included</b> (uses Top-Up balance: {balance} left)",
-            balance=tier["extra_searches"],
-        )
+    tier_kind = str(tier.get("tier") or "free")
+    is_trial = bool(tier.get("is_trial", False))
+    used = max(0, int(tier.get("used_today") or 0))
+    limit = max(0, int(tier.get("daily_limit") or 0))
+    remaining = max(0, int(tier.get("remaining") or 0))
+    extra = max(0, int(tier.get("extra_searches") or 0))
+    reset_note = str(tier.get("reset_note") or QUOTA_RESET_NOTE)
+    plan_label = _localized_plan_name(tier, t)
+    lang_label = SUPPORTED_LANGUAGES.get(lang, "English")
+
+    lines: list[str] = [
+        tr(t, "profile_title", "<b>👤 My Profile</b>"),
+        "",
+        tr(t, "profile_section_user", "<b>User Details</b>"),
+        tr(t, "profile_name", "• Name: <b>{name}</b>", name=escape_html(first_name)),
+        tr(t, "profile_id", "• User ID: <code>{user_id}</code>", user_id=user_id),
+        tr(t, "profile_lang", "• Language: <b>{lang}</b>", lang=lang_label),
+        "",
+        tr(t, "profile_section_credits", "<b>⚡ Credits Status</b>"),
+    ]
+
+    if tier_kind == "admin":
+        lines.append(tr(t, "profile_credits_admin", "• Credits: <b>Unlimited</b> (Admin)"))
+        lines.append(tr(t, "profile_credits_admin_spent", "• Credits Spent Today: <b>{spent}</b>", spent=used))
     else:
-        stream_line = tr(t, "account_stream_locked", "• Stream Online: <b>Locked</b> (Premium / Top-Up only)")
-    return "\n".join(
-        [
-            tr(t, "account_title", "<b>My Account</b>\n"),
-            tr(t, "account_name", "• Name: <b>{name}</b>", name=escape_html(first_name)),
-            tr(t, "account_username", "• Username: {username}", username=uname),
-            tr(t, "account_user_id", "• User ID: <code>{user_id}</code>", user_id=user_id),
-            tr(t, "account_plan_tier", "• Plan Tier: <b>{badge}</b>", badge=tier["badge"]),
-            tr(t, "account_used_today", "• Used Today: <b>{used} / {limit}</b>", used=tier["used_today"], limit=tier["daily_limit"]),
-            tr(t, "account_remaining", "• Remaining: <b>{remaining}</b>", remaining=tier["remaining"]),
-            tr(t, "account_extra_balance", "• Extra Top-Up Balance: <b>{balance}</b> searches", balance=tier.get("extra_searches", 0)),
-            stream_line,
-            reset_line,
-            tr(t, "account_premium_expiry", "• Premium Expiry: <b>{expiry}</b>", expiry=expiry),
-            tr(t, "account_language", "• Language: <b>{lang}</b>", lang=SUPPORTED_LANGUAGES.get(lang, "English")),
-        ]
-    )
+        bar = _build_progress_bar(used, limit)
+        lines.append(tr(t, "profile_credits_bar", "<code>{bar}</code> <b>{used}/{limit}</b>", bar=bar, used=used, limit=limit))
+        lines.append(tr(t, "profile_credits_summary", "⚡ Remaining: <b>{remaining}</b> | Spent: <b>{spent}</b>", remaining=remaining, spent=used))
+        if extra > 0:
+            lines.append(tr(t, "profile_credits_extra", "🎁 Bonus / Top-Up Credits: <b>{extra}</b>", extra=extra))
+
+    lines.extend(["", tr(t, "profile_section_plan", "<b>💎 Plan Status</b>")])
+
+    if tier_kind == "admin":
+        lines.append(tr(t, "profile_plan_name", "• Plan: <b>{plan_name}</b>", plan_name=plan_label))
+        lines.append(tr(t, "profile_plan_status_admin", "• Status: <b>Admin — Unlimited Credits</b> 🛡"))
+        lines.append(tr(t, "profile_stream_unlocked", "• Stream Online: <b>Unlocked</b> 📺"))
+    elif tier_kind == "premium" and is_trial:
+        expiry = format_datetime(tier.get("expires_at")) if tier.get("expires_at") else "N/A"
+        time_left = _compute_time_left_str(tier)
+        lines.append(tr(t, "profile_plan_name", "• Plan: <b>{plan_name}</b>", plan_name=plan_label))
+        lines.append(tr(t, "profile_plan_status_trial", "• Status: <b>🎁 Free Trial Active</b>"))
+        lines.append(tr(t, "profile_plan_time_left", "• Time Left: <b>{time_left}</b>", time_left=time_left))
+        lines.append(tr(t, "profile_plan_expiry", "• Expiry: <b>{expiry}</b>", expiry=expiry))
+        lines.append(tr(t, "profile_stream_unlocked", "• Stream Online: <b>Unlocked</b> 📺"))
+    elif tier_kind == "premium":
+        expiry = format_datetime(tier.get("expires_at")) if tier.get("expires_at") else "N/A"
+        time_left = _compute_time_left_str(tier)
+        lines.append(tr(t, "profile_plan_name", "• Plan: <b>{plan_name}</b>", plan_name=plan_label))
+        lines.append(tr(t, "profile_plan_status_active", "• Status: <b>Active</b> ✅"))
+        lines.append(tr(t, "profile_plan_expiry", "• Expiry: <b>{expiry}</b>", expiry=expiry))
+        lines.append(tr(t, "profile_plan_time_left", "• Time Left: <b>{time_left}</b>", time_left=time_left))
+        lines.append(tr(t, "profile_stream_unlocked", "• Stream Online: <b>Unlocked</b> 📺"))
+    else:
+        exhausted = remaining == 0 and extra == 0
+        lines.append(tr(t, "profile_plan_name", "• Plan: <b>{plan_name}</b>", plan_name=plan_label))
+        if exhausted:
+            lines.append(tr(t, "profile_plan_status_exhausted", "• Status: <b>Daily Quota Exhausted</b> ⛔"))
+        else:
+            lines.append(tr(t, "profile_plan_status_free", "• Status: <b>Free Plan</b>"))
+        lines.append(tr(t, "profile_plan_reset_note", "• Daily Credits Reset: <b>{reset_note}</b>", reset_note=reset_note))
+        if extra > 0:
+            lines.append(tr(t, "profile_stream_topup", "• Stream Online: <b>Unlocked</b> ({extra} bonus credits)", extra=extra))
+        else:
+            lines.append(tr(t, "profile_stream_locked", "• Stream Online: <b>Locked</b> (Premium / Top-Up)"))
+        if exhausted:
+            lines.append("")
+            lines.append(
+                tr(
+                    t,
+                    "profile_exhausted_notice",
+                    "<i>Your free daily quota has been exhausted. Please come back tomorrow or purchase credits/upgrade to continue.</i>",
+                )
+            )
+
+    return "\n".join(lines)
 
 
 @router.message(Command("account"))
@@ -91,6 +167,11 @@ async def cmd_account(
     is_admin: bool = False,
 ) -> None:
     user = message.from_user
+    if hasattr(premium, "maybe_activate_free_trial"):
+        try:
+            await premium.maybe_activate_free_trial(user.id, is_admin=is_admin)
+        except Exception:
+            pass
     text = await _build_account_text(
         user.id,
         user.first_name or "User",
@@ -112,6 +193,11 @@ async def cb_account(
     is_admin: bool = False,
 ) -> None:
     user = callback.from_user
+    if hasattr(premium, "maybe_activate_free_trial"):
+        try:
+            await premium.maybe_activate_free_trial(user.id, is_admin=is_admin)
+        except Exception:
+            pass
     text = await _build_account_text(
         user.id,
         user.first_name or "User",

@@ -394,7 +394,7 @@ class TestFeaturesV5(unittest.TestCase):
 
         self.assertEqual(
             labels,
-            ["🎬 Movie Group", "📢 Update Channel", "💎 Premium Plans", "ℹ️ Info", "➕ More"],
+            ["🎬 Movie Group", "📢 Update Channel", "💎 Premium Plans", "👤 My Profile", "➕ More"],
         )
         self.assertNotIn("🛡 Admin Panel", labels)
         self.assertIn("menu:more", callbacks)
@@ -416,7 +416,7 @@ class TestFeaturesV5(unittest.TestCase):
                 "🔍 Search Movies",
                 "🔥 Top Searches",
                 "📂 Available Movies",
-                "👤 My Account",
+                "ℹ️ Info",
                 "🕒 Search History",
                 "❓ Help",
                 "⬅️ Back to Menu",
@@ -1249,9 +1249,9 @@ class TestFeaturesV5(unittest.TestCase):
             ok17, _ = await premium.consume_request(950, handler="prem_blk")
             self.assertFalse(ok17)
 
-            # My Account shows Extra Top-Up Balance
+            # My Profile shows Bonus / Top-Up Credits
             acc_text = await _build_account_text(941, "Raj", "raj_user", "en", premium, is_admin=False)
-            self.assertIn("Extra Top-Up Balance: <b>4</b> searches", acc_text)
+            self.assertIn("Bonus / Top-Up Credits: <b>4</b>", acc_text)
 
             # cb_topup_menu renders single-page in place with render_screen and sends dev.mp3 voice guide
             msg = MagicMock(answer_audio=AsyncMock())

@@ -14,11 +14,19 @@ from typing import Any
 from config import Settings
 from database.repositories import DatabaseRepositories
 from localization.manager import tr
-from utils.time_utils import today_key
+from utils.time_utils import ensure_utc, today_key, utc_now
 
 logger = logging.getLogger(__name__)
 QUOTA_RESET_NOTE = "12:00 AM IST"
 QUOTA_ERROR_TEXT = "⚠️ Unable to verify your daily quota right now. Please try again shortly."
+
+PLAN_DISPLAY_NAMES: dict[str, str] = {
+    "plan_7d": "Weekly Premium",
+    "plan_30d": "Monthly Premium",
+    "plan_90d": "Quarterly Premium",
+    "plan_180d": "Half-Yearly Premium",
+    "plan_365d": "Yearly Premium",
+}
 
 
 def format_quota_exceeded_text(limit: int, *, t: Any | None = None) -> str:
@@ -74,6 +82,9 @@ def _fail_closed_info(limit: int = 3) -> dict[str, Any]:
         "remaining": 0,
         "expires_at": None,
         "plan_id": "free",
+        "plan_name": "Free Plan",
+        "is_trial": False,
+        "time_left_seconds": None,
         "reset_note": QUOTA_RESET_NOTE,
         "history_limit": 0,
         "extra_searches": 0,
@@ -122,6 +133,56 @@ class PremiumService:
             default_premium_limit = 250
         return free_limit, default_premium_limit
 
+    async def _resolve_plan_name(self, plan_id: str) -> str:
+        pid = str(plan_id or "premium").strip()
+        if pid in PLAN_DISPLAY_NAMES:
+            return PLAN_DISPLAY_NAMES[pid]
+        if pid.startswith("promo_"):
+            return f"Promo Premium ({pid[6:]})"
+        if hasattr(self._repos, "get_plan"):
+            try:
+                plan_doc = await self._repos.get_plan(pid)
+                if isinstance(plan_doc, dict) and plan_doc.get("name"):
+                    return str(plan_doc["name"])
+            except Exception:
+                pass
+        return "Premium Plan"
+
+    async def maybe_activate_free_trial(self, user_id: int, is_admin: bool = False) -> dict[str, Any] | None:
+        """Auto-grant one-time Free Trial to an eligible user if Admin enabled it.
+
+        Never overwrites an active paid premium plan or re-grants to a user who
+        already used their trial.
+        """
+        uid = int(user_id)
+        if uid <= 0 or self._is_privileged(uid, is_admin=is_admin):
+            return None
+        if not hasattr(self._repos, "get_free_trial_config") or not hasattr(self._repos, "grant_free_trial"):
+            return None
+        try:
+            cfg = await self._repos.get_free_trial_config()
+            if not cfg.get("enabled") or int(cfg.get("duration_seconds") or 0) <= 0:
+                return None
+            prem = await self._repos.get_premium(uid)
+            if prem:
+                return None
+            if hasattr(self._repos, "get_user_trial"):
+                existing = await self._repos.get_user_trial(uid)
+                if existing and existing.get("trial_used"):
+                    return None
+            _, default_premium_limit = await self._get_limits()
+            cfg_limit = int(cfg.get("daily_limit") or 0)
+            trial_limit = cfg_limit if cfg_limit > 0 else default_premium_limit
+            granted = await self._repos.grant_free_trial(
+                uid,
+                duration_seconds=int(cfg["duration_seconds"]),
+                daily_limit=trial_limit,
+            )
+            return granted or None
+        except Exception:
+            logger.exception("Free trial auto-activation failed for user_id=%s", uid)
+            return None
+
     async def get_user_tier_info(self, user_id: int, is_admin: bool = False) -> dict[str, Any]:
         """Return effective tier, real-time IST daily usage, remaining quota, and expiry."""
         free_limit, default_premium_limit = await self._get_limits()
@@ -134,13 +195,16 @@ class PremiumService:
                 "tier": "admin",
                 "is_premium": True,
                 "is_exempt": True,
+                "is_trial": False,
                 "badge": "ADMIN",
                 "daily_limit": 999999,
                 "used_today": used,
                 "remaining": 999999,
                 "extra_searches": extra_searches,
                 "expires_at": None,
+                "time_left_seconds": None,
                 "plan_id": "admin",
+                "plan_name": "Admin",
                 "reset_note": QUOTA_RESET_NOTE,
                 "history_limit": self._settings.history_limit_premium,
             }
@@ -148,32 +212,75 @@ class PremiumService:
         prem = await self._repos.get_premium(int(user_id))
         if prem:
             limit = max(1, int(prem.get("daily_search_limit", default_premium_limit)))
+            plan_id = str(prem.get("plan_id", "premium"))
+            plan_name = await self._resolve_plan_name(plan_id)
+            expires_at = ensure_utc(prem.get("expires_at"))
+            time_left_seconds = (
+                max(0, int((expires_at - utc_now()).total_seconds())) if expires_at is not None else None
+            )
             return {
                 "tier": "premium",
                 "is_premium": True,
                 "is_exempt": False,
+                "is_trial": False,
                 "badge": "PREMIUM",
                 "daily_limit": limit,
                 "used_today": used,
                 "remaining": max(0, limit - used),
                 "extra_searches": extra_searches,
                 "expires_at": prem.get("expires_at"),
-                "plan_id": prem.get("plan_id", "premium"),
+                "time_left_seconds": time_left_seconds,
+                "plan_id": plan_id,
+                "plan_name": plan_name,
                 "reset_note": QUOTA_RESET_NOTE,
                 "history_limit": self._settings.history_limit_premium,
             }
+
+        if hasattr(self._repos, "get_user_trial"):
+            trial = await self._repos.get_user_trial(int(user_id))
+            if trial and trial.get("trial_active"):
+                trial_exp = ensure_utc(trial.get("trial_expires_at"))
+                now = utc_now()
+                if trial_exp is not None and trial_exp > now:
+                    raw_limit = int(trial.get("trial_daily_limit") or 0)
+                    limit = raw_limit if raw_limit > 0 else default_premium_limit
+                    return {
+                        "tier": "premium",
+                        "is_premium": True,
+                        "is_exempt": False,
+                        "is_trial": True,
+                        "badge": "TRIAL",
+                        "daily_limit": limit,
+                        "used_today": used,
+                        "remaining": max(0, limit - used),
+                        "extra_searches": extra_searches,
+                        "expires_at": trial_exp,
+                        "time_left_seconds": max(0, int((trial_exp - now).total_seconds())),
+                        "plan_id": "free_trial",
+                        "plan_name": "Free Trial",
+                        "reset_note": QUOTA_RESET_NOTE,
+                        "history_limit": self._settings.history_limit_premium,
+                    }
+                if hasattr(self._repos, "expire_user_trial"):
+                    try:
+                        await self._repos.expire_user_trial(int(user_id))
+                    except Exception:
+                        pass
 
         return {
             "tier": "free",
             "is_premium": False,
             "is_exempt": False,
+            "is_trial": False,
             "badge": "FREE",
             "daily_limit": free_limit,
             "used_today": used,
             "remaining": max(0, free_limit - used),
             "extra_searches": extra_searches,
             "expires_at": None,
+            "time_left_seconds": None,
             "plan_id": "free",
+            "plan_name": "Free Plan",
             "reset_note": QUOTA_RESET_NOTE,
             "history_limit": self._settings.history_limit_free,
         }

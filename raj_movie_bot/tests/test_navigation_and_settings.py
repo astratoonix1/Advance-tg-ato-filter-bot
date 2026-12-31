@@ -94,16 +94,22 @@ class TestNavigationAndSettings(unittest.TestCase):
         self.assertIn("🎬 Movie Group", main_texts)
         self.assertIn("📢 Update Channel", main_texts)
         self.assertIn("💎 Premium Plans", main_texts)
-        self.assertIn("ℹ️ Info", main_texts)
+        self.assertIn("👤 My Profile", main_texts)
         self.assertIn("➕ More", main_texts)
         self.assertIn("menu:premium", main_cbs)
-        self.assertIn("menu:info", main_cbs)
+        self.assertIn("menu:account", main_cbs)
         self.assertIn("menu:more", main_cbs)
+        self.assertNotIn("ℹ️ Info", main_texts)
+        self.assertNotIn("menu:info", main_cbs)
         self.assertNotIn("💬 Support Group", main_texts)
         self.assertNotIn("Help & About", main_texts)
 
         more_kb = more_menu_keyboard(en_t)
-        more_texts = {b.text for row in more_kb.inline_keyboard for b in row}
+        more_btns = [b for row in more_kb.inline_keyboard for b in row]
+        more_texts = {b.text for b in more_btns}
+        more_cbs = {getattr(b, "callback_data", None) for b in more_btns if getattr(b, "callback_data", None)}
+        self.assertIn("ℹ️ Info", more_texts)
+        self.assertIn("menu:info", more_cbs)
         self.assertIn("❓ Help", more_texts)
 
     def test_movie_delivery_keyboard_and_safe_info_callback(self) -> None:
