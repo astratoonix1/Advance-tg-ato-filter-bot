@@ -78,6 +78,123 @@ def format_file_size(num_bytes: int) -> str:
 # --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
 
+async def get_active_trial_record(repos: Any, user_id: int) -> dict[str, Any] | None:
+    """Return active non-expired Free Trial record for user_id, expiring stale ones cleanly."""
+    from utils.time_utils import ensure_utc, utc_now
+
+    if not hasattr(repos, "get_user_trial"):
+        return None
+    uid = int(user_id)
+    try:
+        trial = await repos.get_user_trial(uid)
+    except Exception as exc:
+        logger.debug("Free trial lookup failed for user=%s: %s", uid, type(exc).__name__)
+        return None
+    if not isinstance(trial, dict) or not trial.get("trial_active"):
+        return None
+    trial_exp = ensure_utc(trial.get("trial_expires_at"))
+    now = utc_now()
+    if trial_exp is not None and trial_exp > now:
+        return trial
+    if hasattr(repos, "expire_user_trial"):
+        try:
+            await repos.expire_user_trial(uid)
+        except Exception:
+            pass
+    return None
+
+
+def resolve_stream_access_from_tier(tier: dict[str, Any]) -> dict[str, Any]:
+    """Single source of truth mapping a user tier dict to Stream Online access status."""
+    tier_kind = str(tier.get("tier") or "free")
+    is_trial = bool(tier.get("is_trial", False))
+    daily_limit = max(0, int(tier.get("daily_limit") or 0))
+    remaining = max(0, int(tier.get("remaining") or 0))
+    extra = max(0, int(tier.get("extra_searches") or 0))
+
+    if tier_kind == "admin" or bool(tier.get("is_exempt", False)):
+        return {
+            "allowed": True,
+            "mode": "admin",
+            "daily_limit": daily_limit,
+            "remaining": remaining,
+            "extra_searches": extra,
+        }
+    if tier_kind == "premium" and is_trial:
+        return {
+            "allowed": True,
+            "mode": "trial",
+            "daily_limit": daily_limit,
+            "remaining": remaining,
+            "extra_searches": extra,
+        }
+    if tier_kind == "premium":
+        return {
+            "allowed": True,
+            "mode": "premium",
+            "daily_limit": daily_limit,
+            "remaining": remaining,
+            "extra_searches": extra,
+        }
+    if extra > 0:
+        return {
+            "allowed": True,
+            "mode": "topup",
+            "daily_limit": daily_limit,
+            "remaining": remaining,
+            "extra_searches": extra,
+        }
+    return {
+        "allowed": False,
+        "mode": "locked",
+        "daily_limit": daily_limit,
+        "remaining": remaining,
+        "extra_searches": extra,
+    }
+
+
+async def get_stream_access_status(
+    repos: Any,
+    settings: Settings,
+    user_id: int,
+    *,
+    is_admin: bool = False,
+) -> dict[str, Any]:
+    """Resolve Stream Online access consistently for Owner/Admin, Premium, Free Trial, and Top-Up."""
+    uid = int(user_id)
+    if is_admin:
+        return resolve_stream_access_from_tier({"tier": "admin", "is_exempt": True})
+    try:
+        owner_id = int(getattr(settings, "owner_id", 0) or 0)
+        if owner_id > 0 and uid == owner_id:
+            return resolve_stream_access_from_tier({"tier": "admin", "is_exempt": True})
+        all_admins = getattr(settings, "all_admin_ids", ()) or ()
+        if uid in {int(aid) for aid in all_admins}:
+            return resolve_stream_access_from_tier({"tier": "admin", "is_exempt": True})
+    except (TypeError, ValueError):
+        pass
+
+    try:
+        prem = await repos.get_premium(uid)
+        if prem:
+            return resolve_stream_access_from_tier({"tier": "premium", "is_trial": False})
+    except Exception as exc:
+        logger.debug("Stream eligibility premium check failed for user=%s: %s", uid, type(exc).__name__)
+
+    trial = await get_active_trial_record(repos, uid)
+    if trial is not None:
+        return resolve_stream_access_from_tier({"tier": "premium", "is_trial": True})
+
+    try:
+        extra = int(await repos.get_extra_searches(uid) or 0)
+        if extra > 0:
+            return resolve_stream_access_from_tier({"tier": "free", "extra_searches": extra})
+    except Exception as exc:
+        logger.debug("Stream eligibility top-up check failed for user=%s: %s", uid, type(exc).__name__)
+
+    return resolve_stream_access_from_tier({"tier": "free", "extra_searches": 0})
+
+
 async def is_stream_eligible(
     repos: Any,
     settings: Settings,
@@ -85,35 +202,9 @@ async def is_stream_eligible(
     *,
     is_admin: bool = False,
 ) -> bool:
-    """Allow Stream Online strictly for Owner/Admin, active Premium Plan, or Top-Up wallet > 0."""
-    uid = int(user_id)
-    if is_admin:
-        return True
-    try:
-        owner_id = int(getattr(settings, "owner_id", 0) or 0)
-        if owner_id > 0 and uid == owner_id:
-            return True
-        all_admins = getattr(settings, "all_admin_ids", ()) or ()
-        if uid in {int(aid) for aid in all_admins}:
-            return True
-    except (TypeError, ValueError):
-        pass
-
-    try:
-        prem = await repos.get_premium(uid)
-        if prem:
-            return True
-    except Exception as exc:
-        logger.debug("Stream eligibility premium check failed for user=%s: %s", uid, type(exc).__name__)
-
-    try:
-        extra = int(await repos.get_extra_searches(uid) or 0)
-        if extra > 0:
-            return True
-    except Exception as exc:
-        logger.debug("Stream eligibility top-up check failed for user=%s: %s", uid, type(exc).__name__)
-
-    return False
+    """Allow Stream Online for Owner/Admin, active Premium Plan, active Free Trial, or Top-Up wallet > 0."""
+    status = await get_stream_access_status(repos, settings, user_id, is_admin=is_admin)
+    return bool(status["allowed"])
 
 
 async def consume_stream_quota(
@@ -123,15 +214,15 @@ async def consume_stream_quota(
     *,
     is_admin: bool = False,
 ) -> tuple[bool, dict[str, Any]]:
-    """Atomically charge 1 stream against a paid user's daily quota or Top-Up balance.
+    """Atomically charge 1 stream against an eligible user's daily quota or Top-Up balance.
 
     Rules:
     - Owner / Admin: exempt (unlimited).
-    - Active Premium user: consume 1 from today's IST daily quota; if full,
-      fall back to ``extra_searches`` wallet. Block only if both are exhausted.
-    - Top-Up-only user (no Premium): consume 1 strictly from ``extra_searches``
+    - Active Premium or Active Free Trial user: consume 1 from today's IST daily quota;
+      if full, fall back to ``extra_searches`` wallet. Streaming never expires an active trial.
+    - Top-Up-only user (no Premium/Trial): consume 1 strictly from ``extra_searches``
       (never touches Free 3/day quota).
-    - Free user (no Premium, no Top-Up): blocked.
+    - Free user (no Premium, no Trial, no Top-Up): blocked.
     """
     from utils.time_utils import today_key
 
@@ -151,11 +242,18 @@ async def consume_stream_quota(
     day = today_key()
     try:
         prem = await repos.get_premium(uid)
-        if prem:
+        active_trial = None if prem else await get_active_trial_record(repos, uid)
+        if prem or active_trial is not None:
+            is_trial = active_trial is not None and not prem
             if not hasattr(repos, "try_consume_daily_usage"):
-                return True, {"source": "premium_legacy", "unlimited": True}
+                return True, {"source": "premium_legacy", "unlimited": True, "is_trial": is_trial}
             default_prem_limit = int(getattr(settings, "premium_daily_search_limit", 250) or 250)
-            daily_limit = max(1, int(prem.get("daily_search_limit") or default_prem_limit))
+            raw_limit = (
+                (active_trial or {}).get("trial_daily_limit")
+                if is_trial
+                else (prem or {}).get("daily_search_limit")
+            )
+            daily_limit = max(1, int(raw_limit or default_prem_limit))
             ok, new_used = await repos.try_consume_daily_usage(uid, daily_limit, date_key=day)
             if ok:
                 return True, {
@@ -163,6 +261,7 @@ async def consume_stream_quota(
                     "used_today": int(new_used),
                     "daily_limit": daily_limit,
                     "remaining": max(0, daily_limit - int(new_used)),
+                    "is_trial": is_trial,
                 }
             if hasattr(repos, "try_consume_extra_search"):
                 extra_ok, new_extra = await repos.try_consume_extra_search(uid)
@@ -173,6 +272,7 @@ async def consume_stream_quota(
                         "used_today": int(new_used),
                         "daily_limit": daily_limit,
                         "remaining": 0,
+                        "is_trial": is_trial,
                     }
             return False, {
                 "source": "exhausted",
@@ -180,9 +280,10 @@ async def consume_stream_quota(
                 "daily_limit": daily_limit,
                 "remaining": 0,
                 "extra_searches": 0,
+                "is_trial": is_trial,
             }
 
-        # Non-premium user: strictly use paid Top-Up wallet (Free users cannot stream)
+        # Non-premium / non-trial user: strictly use paid Top-Up wallet (Free users cannot stream)
         if hasattr(repos, "try_consume_extra_search"):
             extra_ok, new_extra = await repos.try_consume_extra_search(uid)
             if extra_ok:

@@ -23,6 +23,7 @@ from keyboards.user_kb import (
 )
 from localization.manager import SUPPORTED_LANGUAGES, LocalizationManager, tr
 from services.premium import QUOTA_ERROR_TEXT, QUOTA_RESET_NOTE, PremiumService, format_quota_exceeded_text
+from services.stream_links import resolve_stream_access_from_tier
 from utils.security import escape_html
 from utils.telegram_ui import safe_edit_or_send
 from utils.time_utils import ensure_utc, format_datetime, format_duration, utc_now
@@ -113,10 +114,20 @@ async def _build_account_text(
 
     lines.extend(["", tr(t, "profile_section_plan", "<b>💎 Plan Status</b>")])
 
+    stream_access = resolve_stream_access_from_tier(tier)
+    stream_mode = str(stream_access["mode"])
+
+    def _stream_status_line() -> str:
+        if stream_mode == "topup":
+            return tr(t, "profile_stream_topup", "• Stream Online: <b>Unlocked</b> ({extra} bonus credits)", extra=extra)
+        if stream_access["allowed"]:
+            return tr(t, "profile_stream_unlocked", "• Stream Online: <b>Unlocked</b> 📺")
+        return tr(t, "profile_stream_locked", "• Stream Online: <b>Locked</b> (Premium / Top-Up)")
+
     if tier_kind == "admin":
         lines.append(tr(t, "profile_plan_name", "• Plan: <b>{plan_name}</b>", plan_name=plan_label))
         lines.append(tr(t, "profile_plan_status_admin", "• Status: <b>Admin — Unlimited Credits</b> 🛡"))
-        lines.append(tr(t, "profile_stream_unlocked", "• Stream Online: <b>Unlocked</b> 📺"))
+        lines.append(_stream_status_line())
     elif tier_kind == "premium" and is_trial:
         expiry = format_datetime(tier.get("expires_at")) if tier.get("expires_at") else "N/A"
         time_left = _compute_time_left_str(tier)
@@ -124,7 +135,7 @@ async def _build_account_text(
         lines.append(tr(t, "profile_plan_status_trial", "• Status: <b>🎁 Free Trial Active</b>"))
         lines.append(tr(t, "profile_plan_time_left", "• Time Left: <b>{time_left}</b>", time_left=time_left))
         lines.append(tr(t, "profile_plan_expiry", "• Expiry: <b>{expiry}</b>", expiry=expiry))
-        lines.append(tr(t, "profile_stream_unlocked", "• Stream Online: <b>Unlocked</b> 📺"))
+        lines.append(_stream_status_line())
     elif tier_kind == "premium":
         expiry = format_datetime(tier.get("expires_at")) if tier.get("expires_at") else "N/A"
         time_left = _compute_time_left_str(tier)
@@ -132,7 +143,7 @@ async def _build_account_text(
         lines.append(tr(t, "profile_plan_status_active", "• Status: <b>Active</b> ✅"))
         lines.append(tr(t, "profile_plan_expiry", "• Expiry: <b>{expiry}</b>", expiry=expiry))
         lines.append(tr(t, "profile_plan_time_left", "• Time Left: <b>{time_left}</b>", time_left=time_left))
-        lines.append(tr(t, "profile_stream_unlocked", "• Stream Online: <b>Unlocked</b> 📺"))
+        lines.append(_stream_status_line())
     else:
         exhausted = remaining == 0 and extra == 0
         lines.append(tr(t, "profile_plan_name", "• Plan: <b>{plan_name}</b>", plan_name=plan_label))
@@ -141,10 +152,7 @@ async def _build_account_text(
         else:
             lines.append(tr(t, "profile_plan_status_free", "• Status: <b>Free Plan</b>"))
         lines.append(tr(t, "profile_plan_reset_note", "• Daily Credits Reset: <b>{reset_note}</b>", reset_note=reset_note))
-        if extra > 0:
-            lines.append(tr(t, "profile_stream_topup", "• Stream Online: <b>Unlocked</b> ({extra} bonus credits)", extra=extra))
-        else:
-            lines.append(tr(t, "profile_stream_locked", "• Stream Online: <b>Locked</b> (Premium / Top-Up)"))
+        lines.append(_stream_status_line())
         if exhausted:
             lines.append("")
             lines.append(

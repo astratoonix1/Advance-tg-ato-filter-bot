@@ -741,6 +741,140 @@ class TestStreamOnlineIntegration(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_free_trial_stream_online_and_profile_consistency(self) -> None:
+        from datetime import datetime, timedelta, timezone
+
+        from services.stream_links import (
+            get_stream_access_status,
+            resolve_stream_access_from_tier,
+        )
+
+        settings = _make_settings()
+        doc = _make_doc()
+        now = datetime.now(timezone.utc)
+        uid_active = 6247015342
+        uid_expired = 6247015343
+        daily: dict[int, int] = {uid_active: 0, uid_expired: 0}
+        extras: dict[int, int] = {uid_active: 0, uid_expired: 0}
+        trials: dict[int, dict] = {
+            uid_active: {
+                "user_id": uid_active,
+                "trial_active": True,
+                "trial_used": True,
+                "trial_expires_at": now + timedelta(days=3),
+                "trial_daily_limit": 2,
+            },
+            uid_expired: {
+                "user_id": uid_expired,
+                "trial_active": True,
+                "trial_used": True,
+                "trial_expires_at": now - timedelta(minutes=5),
+                "trial_daily_limit": 2,
+            },
+        }
+        expired_calls: list[int] = []
+
+        async def _get_user_trial(uid: int):
+            return trials.get(int(uid))
+
+        async def _expire_user_trial(uid: int):
+            expired_calls.append(int(uid))
+            if int(uid) in trials:
+                trials[int(uid)]["trial_active"] = False
+
+        async def _try_consume_daily_usage(uid: int, limit: int, date_key: str = ""):
+            cur = daily.get(int(uid), 0)
+            if cur >= limit:
+                return False, cur
+            daily[int(uid)] = cur + 1
+            return True, daily[int(uid)]
+
+        async def _try_consume_extra_search(uid: int):
+            cur = extras.get(int(uid), 0)
+            if cur <= 0:
+                return False, 0
+            extras[int(uid)] = cur - 1
+            return True, extras[int(uid)]
+
+        repos = SimpleNamespace(
+            get_premium=AsyncMock(return_value=None),
+            get_extra_searches=AsyncMock(side_effect=lambda u: extras.get(int(u), 0)),
+            get_file_by_fingerprint=AsyncMock(return_value=doc),
+            get_user_trial=AsyncMock(side_effect=_get_user_trial),
+            expire_user_trial=AsyncMock(side_effect=_expire_user_trial),
+            try_consume_daily_usage=AsyncMock(side_effect=_try_consume_daily_usage),
+            try_consume_extra_search=AsyncMock(side_effect=_try_consume_extra_search),
+        )
+
+        async def run() -> None:
+            # Shared helper matches My Profile status for active trial
+            tier_trial = {"tier": "premium", "is_trial": True, "daily_limit": 2, "remaining": 2, "extra_searches": 0}
+            self.assertEqual(resolve_stream_access_from_tier(tier_trial), {
+                "allowed": True,
+                "mode": "trial",
+                "daily_limit": 2,
+                "remaining": 2,
+                "extra_searches": 0,
+            })
+
+            # Active trial user is eligible and NOT treated as free user
+            status = await get_stream_access_status(repos, settings, uid_active)
+            self.assertTrue(status["allowed"])
+            self.assertEqual(status["mode"], "trial")
+
+            # Stream 1 succeeds, consumes 1 trial daily credit, and does NOT expire trial
+            cb1 = SimpleNamespace(
+                from_user=SimpleNamespace(id=uid_active),
+                data="stream:fp_abc123def456",
+                answer=AsyncMock(),
+                message=SimpleNamespace(answer=AsyncMock()),
+            )
+            await cb_stream_online(cb1, repos, settings)
+            self.assertEqual(daily[uid_active], 1)
+            self.assertTrue(trials[uid_active]["trial_active"])
+            self.assertNotIn(uid_active, expired_calls)
+            reply_kb = cb1.message.answer.call_args.kwargs["reply_markup"]
+            self.assertTrue(reply_kb.inline_keyboard[0][0].url.startswith("https://stream.example.com/watch/"))
+
+            # Stream 2 succeeds (2/2)
+            cb2 = SimpleNamespace(
+                from_user=SimpleNamespace(id=uid_active),
+                data="stream:fp_abc123def456",
+                answer=AsyncMock(),
+                message=SimpleNamespace(answer=AsyncMock()),
+            )
+            await cb_stream_online(cb2, repos, settings)
+            self.assertEqual(daily[uid_active], 2)
+            self.assertTrue(trials[uid_active]["trial_active"])
+
+            # Stream 3 shows Quota Exhausted (NOT "Not available for Free users")
+            cb3 = SimpleNamespace(
+                from_user=SimpleNamespace(id=uid_active),
+                data="stream:fp_abc123def456",
+                answer=AsyncMock(),
+                message=SimpleNamespace(answer=AsyncMock()),
+            )
+            await cb_stream_online(cb3, repos, settings)
+            self.assertIn("Quota Exhausted", cb3.message.answer.call_args.args[0])
+            self.assertNotIn("Not available for Free users", cb3.message.answer.call_args.args[0])
+
+            # Expired trial user is cleanly expired and blocked as locked
+            exp_status = await get_stream_access_status(repos, settings, uid_expired)
+            self.assertFalse(exp_status["allowed"])
+            self.assertEqual(exp_status["mode"], "locked")
+            self.assertIn(uid_expired, expired_calls)
+
+            cb_exp = SimpleNamespace(
+                from_user=SimpleNamespace(id=uid_expired),
+                data="stream:fp_abc123def456",
+                answer=AsyncMock(),
+                message=SimpleNamespace(answer=AsyncMock()),
+            )
+            await cb_stream_online(cb_exp, repos, settings)
+            self.assertIn("Not available for Free users", cb_exp.message.answer.call_args.args[0])
+
+        asyncio.run(run())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -236,36 +236,31 @@ class PremiumService:
                 "history_limit": self._settings.history_limit_premium,
             }
 
-        if hasattr(self._repos, "get_user_trial"):
-            trial = await self._repos.get_user_trial(int(user_id))
-            if trial and trial.get("trial_active"):
-                trial_exp = ensure_utc(trial.get("trial_expires_at"))
-                now = utc_now()
-                if trial_exp is not None and trial_exp > now:
-                    raw_limit = int(trial.get("trial_daily_limit") or 0)
-                    limit = raw_limit if raw_limit > 0 else default_premium_limit
-                    return {
-                        "tier": "premium",
-                        "is_premium": True,
-                        "is_exempt": False,
-                        "is_trial": True,
-                        "badge": "TRIAL",
-                        "daily_limit": limit,
-                        "used_today": used,
-                        "remaining": max(0, limit - used),
-                        "extra_searches": extra_searches,
-                        "expires_at": trial_exp,
-                        "time_left_seconds": max(0, int((trial_exp - now).total_seconds())),
-                        "plan_id": "free_trial",
-                        "plan_name": "Free Trial",
-                        "reset_note": QUOTA_RESET_NOTE,
-                        "history_limit": self._settings.history_limit_premium,
-                    }
-                if hasattr(self._repos, "expire_user_trial"):
-                    try:
-                        await self._repos.expire_user_trial(int(user_id))
-                    except Exception:
-                        pass
+        from services.stream_links import get_active_trial_record
+
+        trial = await get_active_trial_record(self._repos, int(user_id))
+        if trial is not None:
+            trial_exp = ensure_utc(trial.get("trial_expires_at"))
+            now = utc_now()
+            raw_limit = int(trial.get("trial_daily_limit") or 0)
+            limit = raw_limit if raw_limit > 0 else default_premium_limit
+            return {
+                "tier": "premium",
+                "is_premium": True,
+                "is_exempt": False,
+                "is_trial": True,
+                "badge": "TRIAL",
+                "daily_limit": limit,
+                "used_today": used,
+                "remaining": max(0, limit - used),
+                "extra_searches": extra_searches,
+                "expires_at": trial_exp,
+                "time_left_seconds": max(0, int((trial_exp - now).total_seconds())) if trial_exp else 0,
+                "plan_id": "free_trial",
+                "plan_name": "Free Trial",
+                "reset_note": QUOTA_RESET_NOTE,
+                "history_limit": self._settings.history_limit_premium,
+            }
 
         return {
             "tier": "free",
