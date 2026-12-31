@@ -13,11 +13,12 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
-from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter
+from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter
 
 from database.collections import ALL_COLLECTIONS, Collections
 from handlers.admin.broadcast import (
     BroadcastWizard,
+    _show_preview,
     cb_broadcast_send,
     cb_broadcast_skip_media,
     cb_broadcast_skip_text,
@@ -250,6 +251,59 @@ class TestBroadcastWizard(unittest.TestCase):
             self.assertIn("Both (Users + Groups)", summary)
             self.assertIn("Users: <b>2 sent / 0 failed</b>", summary)
             self.assertIn("Groups: <b>1 sent / 0 failed</b>", summary)
+
+        asyncio.run(_run())
+
+    def test_preview_parse_mode_fallback_and_always_sends_confirm_buttons(self) -> None:
+        async def _run() -> None:
+            # Case 1: first preview fails with HTML parse error -> retries with parse_mode=None and sends confirm buttons
+            state = _MemoryFSMState()
+            await state.update_data(
+                target="both",
+                photo_file_id="pic_99",
+                video_file_id=None,
+                text="<b>Broken HTML",
+                buttons=[{"text": "Open", "url": "https://t.me/bot"}],
+            )
+            msg = MagicMock()
+            msg.answer = AsyncMock()
+            msg.answer_photo = AsyncMock(
+                side_effect=[TelegramBadRequest("can't parse entities"), True]
+            )
+            await _show_preview(msg, state)
+            self.assertEqual(msg.answer_photo.await_count, 2)
+            self.assertEqual(msg.answer_photo.await_args_list[1].kwargs.get("parse_mode"), None)
+            # Preview keeps custom link button only; separate confirmation message has bc:send / bc:cancel
+            preview_kb = msg.answer_photo.await_args_list[1].kwargs["reply_markup"]
+            self.assertEqual(preview_kb.inline_keyboard[0][0].url, "https://t.me/bot")
+            confirm_kb = msg.answer.await_args_list[-1].kwargs["reply_markup"]
+            confirm_cbs = [b.callback_data for row in confirm_kb.inline_keyboard for b in row]
+            self.assertEqual(confirm_cbs, ["bc:send", "bc:cancel"])
+
+            # Case 2: both preview attempts fail -> shows exact error reason AND still sends confirm buttons
+            msg_fail = MagicMock()
+            msg_fail.answer = AsyncMock()
+            msg_fail.answer_photo = AsyncMock(side_effect=TelegramBadRequest("BUTTON_URL_INVALID"))
+            await _show_preview(msg_fail, state)
+            last_text = msg_fail.answer.await_args_list[-1].args[0]
+            self.assertIn("BUTTON_URL_INVALID", last_text)
+            fail_kb = msg_fail.answer.await_args_list[-1].kwargs["reply_markup"]
+            fail_cbs = [b.callback_data for row in fail_kb.inline_keyboard for b in row]
+            self.assertEqual(fail_cbs, ["bc:send", "bc:cancel"])
+
+        asyncio.run(_run())
+
+    def test_deliver_payload_parse_mode_fallback(self) -> None:
+        async def _run() -> None:
+            repos = MagicMock()
+            bot = MagicMock()
+            bot.send_message = AsyncMock(
+                side_effect=[TelegramBadRequest("can't parse entities"), True]
+            )
+            svc = BroadcasterService(repos, delay_seconds=0.02)
+            await svc._deliver_payload(bot=bot, chat_id=42, text="<b>Unclosed", reply_markup=None)
+            self.assertEqual(bot.send_message.await_count, 2)
+            self.assertEqual(bot.send_message.await_args_list[1].kwargs.get("parse_mode"), None)
 
         asyncio.run(_run())
 

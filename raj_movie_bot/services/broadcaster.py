@@ -114,27 +114,33 @@ class BroadcasterService:
         video_file_id: str | None = None,
         text: str = "",
         reply_markup: Any | None = None,
+        parse_mode: str | None = "DEFAULT",
     ) -> None:
-        if photo_file_id:
-            await bot.send_photo(
-                chat_id=chat_id,
-                photo=photo_file_id,
-                caption=text or None,
-                reply_markup=reply_markup,
-            )
-        elif video_file_id:
-            await bot.send_video(
-                chat_id=chat_id,
-                video=video_file_id,
-                caption=text or None,
-                reply_markup=reply_markup,
-            )
-        else:
-            await bot.send_message(
-                chat_id=chat_id,
-                text=text,
-                reply_markup=reply_markup,
-            )
+        extra: dict[str, Any] = {"reply_markup": reply_markup}
+        if parse_mode is None:
+            extra["parse_mode"] = None
+        try:
+            if photo_file_id:
+                await bot.send_photo(chat_id=chat_id, photo=photo_file_id, caption=text or None, **extra)
+            elif video_id := video_file_id:
+                await bot.send_video(chat_id=chat_id, video=video_id, caption=text or None, **extra)
+            else:
+                await bot.send_message(chat_id=chat_id, text=text, **extra)
+        except TelegramBadRequest as exc:
+            msg = str(exc).lower()
+            if parse_mode is not None and ("parse" in msg or "entit" in msg):
+                logger.warning("Broadcast parse error for %d (%s); retrying with parse_mode=None.", chat_id, exc)
+                await self._deliver_payload(
+                    bot=bot,
+                    chat_id=chat_id,
+                    photo_file_id=photo_file_id,
+                    video_file_id=video_file_id,
+                    text=text,
+                    reply_markup=reply_markup,
+                    parse_mode=None,
+                )
+                return
+            raise
 
     async def _deliver_to_targets(
         self,

@@ -120,6 +120,26 @@ async def _send_button_prompt_step(message: Message, state: FSMContext) -> None:
     )
 
 
+async def _send_preview_media_or_text(
+    message: Message,
+    *,
+    photo_id: str | None,
+    video_id: str | None,
+    text: str,
+    markup: Any | None,
+    use_plain_fallback: bool = False,
+) -> None:
+    kwargs: dict[str, Any] = {"reply_markup": markup}
+    if use_plain_fallback:
+        kwargs["parse_mode"] = None
+    if photo_id:
+        await message.answer_photo(photo=photo_id, caption=text or None, **kwargs)
+    elif video_id:
+        await message.answer_video(video=video_id, caption=text or None, **kwargs)
+    else:
+        await message.answer(text=text, **kwargs)
+
+
 async def _show_preview(message: Message, state: FSMContext) -> None:
     data = await state.get_data()
     target = str(data.get("target") or "users")
@@ -146,17 +166,44 @@ async def _show_preview(message: Message, state: FSMContext) -> None:
         f"Buttons: <b>{len(buttons)}</b>\n\n"
         "Neeche exact preview hai 👇"
     )
-    if photo_id:
-        await message.answer_photo(photo=photo_id, caption=text or None, reply_markup=markup)
-    elif video_id:
-        await message.answer_video(video=video_id, caption=text or None, reply_markup=markup)
-    else:
-        await message.answer(text=text, reply_markup=markup)
 
-    await message.answer(
-        "Confirm karne ke liye <b>Send Broadcast</b> dabao:",
-        reply_markup=broadcast_preview_keyboard(),
-    )
+    preview_error: str | None = None
+    try:
+        try:
+            await _send_preview_media_or_text(
+                message,
+                photo_id=photo_id,
+                video_id=video_id,
+                text=text,
+                markup=markup,
+                use_plain_fallback=False,
+            )
+        except Exception as first_exc:
+            logger.warning("Broadcast preview failed (%s); retrying with parse_mode=None.", first_exc)
+            try:
+                await _send_preview_media_or_text(
+                    message,
+                    photo_id=photo_id,
+                    video_id=video_id,
+                    text=text,
+                    markup=markup,
+                    use_plain_fallback=True,
+                )
+            except Exception as second_exc:
+                logger.error("Broadcast preview fallback also failed: %s", second_exc)
+                preview_error = f"{type(second_exc).__name__}: {second_exc}"
+    finally:
+        if preview_error:
+            await message.answer(
+                f"⚠️ Preview render error:\n<code>{escape_html(preview_error[:500])}</code>\n\n"
+                "Aap phir bhi broadcast bhej sakte ho ya Cancel kar sakte ho:",
+                reply_markup=broadcast_preview_keyboard(),
+            )
+        else:
+            await message.answer(
+                "Confirm karne ke liye <b>Send Broadcast</b> dabao:",
+                reply_markup=broadcast_preview_keyboard(),
+            )
 
 
 @router.message(Command("broadcast"))
