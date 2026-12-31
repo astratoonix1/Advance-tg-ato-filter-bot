@@ -48,8 +48,8 @@
 
 Baaki variables `.env.example` mein dekhein.
 
-> [!WARNING]
-> Token aur passwords kabhi GitHub par commit na karein.
+> [tips]
+> Token aur passwords  GitHub par commit karein.
 
 ## 🚀 Deploy
 
