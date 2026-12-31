@@ -664,18 +664,42 @@ def request_admin_keyboard(
     *,
     suggestion: str | None = None,
     is_group: bool = False,
+    google_url: str = "",
+    attempt: int = 2,
     t: Translator | None = None,
 ) -> InlineKeyboardMarkup:
     """Keyboard shown when a movie search returns 0 DB hits (callback_data strictly <= 64 bytes)."""
-    rows: list[list[InlineKeyboardButton]] = [
-        [
-            InlineKeyboardButton(
-                text=tr(t, "btn_request_admin", "📩 Request Admin"),
-                callback_data=build_callback_data("reqadm", query_token),
-                style=STYLE_GREEN,
-            )
-        ]
-    ]
+    rows: list[list[InlineKeyboardButton]] = []
+    if attempt == 2 and google_url:
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text=tr(t, "btn_request_and_google", "📩 Request & Google"),
+                    callback_data=build_callback_data("reqadm", query_token),
+                    style=STYLE_GREEN,
+                )
+            ]
+        )
+    elif google_url:
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text=tr(t, "btn_search_google", "🔍 Search on Google"),
+                    url=google_url,
+                    style=STYLE_GREEN,
+                )
+            ]
+        )
+    else:
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text=tr(t, "btn_request_admin", "📩 Request Admin"),
+                    callback_data=build_callback_data("reqadm", query_token),
+                    style=STYLE_GREEN,
+                )
+            ]
+        )
     if suggestion:
         rows.append(
             [
@@ -686,6 +710,29 @@ def request_admin_keyboard(
                 )
             ]
         )
+    if is_group:
+        rows.append([InlineKeyboardButton(text=tr(t, "btn_close", "✖️ Close"), callback_data="msg:close", style=STYLE_RED)])
+    else:
+        rows.append([InlineKeyboardButton(text=tr(t, "btn_back_to_menu", "⬅️ Back to Menu"), callback_data="menu:home", style=STYLE_BLUE)])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def request_confirmed_google_keyboard(
+    google_url: str,
+    *,
+    is_group: bool = False,
+    t: Translator | None = None,
+) -> InlineKeyboardMarkup:
+    """Keyboard shown immediately after sending an admin request, exposing direct Google Search URL."""
+    rows: list[list[InlineKeyboardButton]] = [
+        [
+            InlineKeyboardButton(
+                text=tr(t, "btn_open_google", "🔍 Open Google Search"),
+                url=google_url,
+                style=STYLE_GREEN,
+            )
+        ]
+    ]
     if is_group:
         rows.append([InlineKeyboardButton(text=tr(t, "btn_close", "✖️ Close"), callback_data="msg:close", style=STYLE_RED)])
     else:

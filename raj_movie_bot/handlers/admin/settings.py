@@ -36,6 +36,7 @@ async def _render_settings(repos: DatabaseRepositories) -> tuple[str, object]:
     style_mode = normalize_button_style_mode(flags.get("button_style_mode", BUTTON_STYLE_COLORFUL))
     set_button_style_mode(style_mode)
     protect_on = set_protect_content_enabled(flags.get("protect_content", False))
+    ai_on = bool(flags.get("ai_assistant_enabled", True))
     style_label = "Colorful" if style_mode == BUTTON_STYLE_COLORFUL else "Clean White"
     text = (
         "<b>⚙️ Runtime Settings</b>\n\n"
@@ -44,6 +45,7 @@ async def _render_settings(repos: DatabaseRepositories) -> tuple[str, object]:
         f"• Fuzzy Search: <b>{'ON' if flags.get('fuzzy_search_enabled', True) else 'OFF'}</b>\n"
         f"• TMDB Poster: <b>{'ON' if tmdb_banner_on else 'OFF'}</b>\n"
         f"• Protect Content: <b>{'ON' if protect_on else 'OFF'}</b>\n"
+        f"• AI Assistant: <b>{'ON' if ai_on else 'OFF'}</b>\n"
         f"• Button Style: <b>{style_label}</b>\n"
         f"• Update Channel Autopost: <b>{'ON' if autopost_on else 'OFF'}</b>\n"
         f"• Free Daily Limit: <b>{flags.get('free_daily_search_limit', 3)}</b>\n"
@@ -61,6 +63,7 @@ async def _render_settings(repos: DatabaseRepositories) -> tuple[str, object]:
         update_channel_autopost=autopost_on,
         button_style_mode=style_mode,
         protect_content=protect_on,
+        ai_assistant_enabled=ai_on,
     )
     return text, kb
 
@@ -88,6 +91,7 @@ async def cb_toggle_flag(
         "tmdb_banner_enabled": True,
         "update_channel_autopost": True,
         "protect_content": False,
+        "ai_assistant_enabled": True,
     }
     if flag != "button_style_mode" and flag not in allowed_defaults:
         await callback.answer("Unknown setting.", show_alert=True)
@@ -108,7 +112,15 @@ async def cb_toggle_flag(
         answer_text = (
             f"TMDB Poster: {value_display}"
             if flag == "tmdb_banner_enabled"
-            else (f"Protect Content: {value_display}" if flag == "protect_content" else f"{flag}: {value_display}")
+            else (
+                f"Protect Content: {value_display}"
+                if flag == "protect_content"
+                else (
+                    f"AI Assistant: {value_display}"
+                    if flag == "ai_assistant_enabled"
+                    else f"{flag}: {value_display}"
+                )
+            )
         )
 
     await repos.update_setting_field("runtime_flags", flag, new_val)

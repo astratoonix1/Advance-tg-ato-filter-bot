@@ -69,6 +69,7 @@ def admin_settings_keyboard(
     update_channel_autopost: bool = True,
     button_style_mode: str = BUTTON_STYLE_COLORFUL,
     protect_content: bool = False,
+    ai_assistant_enabled: bool = True,
 ) -> InlineKeyboardMarkup:
     maint_label = "Maintenance: ON" if maintenance_mode else "Maintenance: OFF"
     fsub_label = "Force-Sub: ON" if force_sub_enabled else "Force-Sub: OFF"
@@ -82,6 +83,7 @@ def admin_settings_keyboard(
         else "📢 Update Channel Autopost: OFF"
     )
     protect_label = "🔒 Protect Content: ON" if protect_content else "🔓 Protect Content: OFF"
+    ai_label = "🤖 AI Assistant: ON" if ai_assistant_enabled else "🤖 AI Assistant: OFF"
     normalized_style = normalize_button_style_mode(button_style_mode)
     is_colorful = normalized_style == BUTTON_STYLE_COLORFUL
     btn_style_label = "🎨 Buttons: Colorful" if is_colorful else "⚪ Buttons: Clean White"
@@ -120,6 +122,13 @@ def admin_settings_keyboard(
                     text=protect_label,
                     callback_data="admin:toggle:protect_content",
                     style=STYLE_GREEN if protect_content else STYLE_RED,
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text=ai_label,
+                    callback_data="admin:toggle:ai_assistant_enabled",
+                    style=STYLE_GREEN if ai_assistant_enabled else STYLE_RED,
                 )
             ],
             [

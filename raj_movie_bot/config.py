@@ -118,6 +118,7 @@ class Settings:
     default_force_sub_channels: Tuple[int, ...] = field(default_factory=tuple)
     db_channel_ids: Tuple[int, ...] = field(default_factory=tuple)
     log_channel_id: int = 0
+    request_channel_id: int = 0
     update_channel_id: str = ""
     hosting_provider: str = "Docker / Cloud"
 
@@ -132,8 +133,9 @@ class Settings:
     redis_url: str = ""
     redis_key_prefix: str = "rajmovie:"
 
-    # Optional Gemini AI Message Variation
+    # Optional Gemini AI Message Variation & Support Assistant
     gemini_api_key: str = ""
+    gemini_api_keys: Tuple[str, ...] = field(default_factory=tuple)
     gemini_model: str = "gemini-2.5-flash"
     gemini_timeout_seconds: float = 4.0
 
@@ -277,6 +279,7 @@ def load_settings(env_file: Path | None = None, *, validate: bool = True) -> Set
         default_force_sub_channels=force_sub,
         db_channel_ids=db_channels,
         log_channel_id=_parse_int(os.getenv("LOG_CHANNEL_ID"), 0, name="LOG_CHANNEL_ID"),
+        request_channel_id=_parse_int(os.getenv("REQUEST_CHANNEL_ID"), 0, name="REQUEST_CHANNEL_ID"),
         update_channel_id=os.getenv("UPDATE_CHANNEL_ID", "").strip(),
         hosting_provider=os.getenv("HOSTING_PROVIDER", "Docker / Cloud").strip() or "Docker / Cloud",
         mongo_uri=os.getenv("MONGO_URI", "mongodb://localhost:27017").strip(),
@@ -287,6 +290,11 @@ def load_settings(env_file: Path | None = None, *, validate: bool = True) -> Set
         redis_url=os.getenv("REDIS_URL", "").strip(),
         redis_key_prefix=os.getenv("REDIS_KEY_PREFIX", "rajmovie:").strip() or "rajmovie:",
         gemini_api_key=os.getenv("GEMINI_API_KEY", "").strip(),
+        gemini_api_keys=tuple(
+            k.strip()
+            for k in (os.getenv("GEMINI_API_KEYS", "") or os.getenv("GEMINI_API_KEY", "")).split(",")
+            if k.strip()
+        ),
         gemini_model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash",
         gemini_timeout_seconds=_parse_float(os.getenv("GEMINI_TIMEOUT_SECONDS"), 4.0, min_value=1.0, name="GEMINI_TIMEOUT_SECONDS"),
         tmdb_api_key=os.getenv("TMDB_API_KEY", "").strip(),

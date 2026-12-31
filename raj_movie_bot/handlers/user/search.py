@@ -30,15 +30,23 @@ from keyboards.user_kb import (
     pm_start_deeplink_keyboard,
     quota_exceeded_keyboard,
     request_admin_keyboard,
+    request_confirmed_google_keyboard,
     search_results_keyboard,
 )
 from localization.manager import tr
 from services.ai_messages import get_friendly_message
+from services.ai_support import GeminiSupportService, is_bot_help_query
 from services.auto_delete import schedule_message_deletion
 from services.cache import CacheService
 from services.file_delivery import send_file_to_pm
-from services.movie_requests import format_movie_not_found_text, submit_movie_request
+from services.movie_requests import submit_movie_request
 from services.premium import PremiumService, format_quota_exceeded_text
+from services.search_tracker import (
+    build_google_search_url,
+    clean_display_name,
+    format_missing_movie_reply,
+    record_missing_search,
+)
 from tmdb.client import TMDBClient
 from tmdb.formatter import poster_url
 from utils.log_channel import LogChannelService
@@ -389,24 +397,25 @@ async def execute_search_screen(
     banner_poster: str | None = None
 
     if not paged.items:
-        default_msg = format_movie_not_found_text(query, t=t)
-        raw_default = (
-            f"Sorry, I couldn't find {query} right now. "
-            "It probably hasn't been uploaded yet. "
-            "Please submit a request below and our admin will check it."
-        )
-        varied = await get_friendly_message("movie_not_found", raw_default, query=query)
-        if varied and varied != raw_default:
-            safe_varied = escape_html(varied)
-            safe_q = escape_html(query)
-            not_found_text = safe_varied.replace(safe_q, f"<b>{safe_q}</b>", 1) if safe_q else safe_varied
-        else:
-            not_found_text = default_msg
-
+        clean_name = clean_display_name(query)
+        google_url = build_google_search_url(clean_name)
+        attempt = record_missing_search(user_id, clean_name) if count_quota else 1
+        not_found_text = format_missing_movie_reply(user_id, clean_name, attempt)
+        if attempt <= 1 and "\n" in not_found_text:
+            lead, code_line = not_found_text.split("\n", 1)
+            friendly_lead = await get_friendly_message("movie_not_found_lead", lead)
+            not_found_text = f"{escape_html(friendly_lead)}\n{code_line}"
         lines = [not_found_text]
-        if suggestion:
+        if suggestion and attempt <= 2:
             lines.append(t("search_did_you_mean", suggestion=escape_html(suggestion)))
-        kb = request_admin_keyboard(q_token, suggestion=suggestion, is_group=is_group, t=t)
+        kb = request_admin_keyboard(
+            q_token,
+            suggestion=suggestion if attempt <= 2 else None,
+            is_group=is_group,
+            google_url=google_url,
+            attempt=attempt,
+            t=t,
+        )
         return "\n\n".join(lines), kb, None
 
     banner_poster = await _fetch_search_tmdb_poster(
@@ -815,6 +824,10 @@ async def cb_request_admin(
 
     query = str(stored["query"]).strip()
     user = callback.from_user
+    clean_name = clean_display_name(query)
+    google_url = build_google_search_url(clean_name)
+    is_group = _is_group_chat(callback.message.chat) if callback.message and getattr(callback.message, "chat", None) else False
+    src_chat_id = int(callback.message.chat.id) if callback.message and getattr(callback.message, "chat", None) else int(user.id)
     full_name = " ".join(p for p in (getattr(user, "first_name", ""), getattr(user, "last_name", "")) if p).strip() or "User"
     username = str(getattr(user, "username", "") or "")
 
@@ -827,31 +840,33 @@ async def cb_request_admin(
             user_id=user.id,
             full_name=full_name,
             username=username,
-            query=query,
+            query=clean_name,
+            chat_id=src_chat_id,
         )
     except Exception as exc:
         logger.exception("Failed to submit admin movie request for user=%s query=%r: %s", user.id, query, exc)
         await callback.answer(tr(t, "req_error_toast", "Please try again shortly."), show_alert=False)
         await render_screen(
             callback,
-            text=tr(t, "req_error_text", title=escape_html(query)),
-            reply_markup=back_home_keyboard(t),
+            text=f"{tr(t, 'req_error_text', title=escape_html(clean_name))}\n<code>{escape_html(clean_name)}</code>",
+            reply_markup=request_confirmed_google_keyboard(google_url, is_group=is_group, t=t),
             photo=None,
             preserve_media=True,
         )
         return
 
     if res.get("status") == "duplicate":
-        confirm_text = tr(t, "req_duplicate_text", title=escape_html(query))
+        confirm_text = tr(t, "req_duplicate_text", title=escape_html(clean_name))
         await callback.answer(tr(t, "req_duplicate_toast", "Already requested recently."))
     else:
-        confirm_text = tr(t, "req_submitted_text", title=escape_html(query))
+        confirm_text = tr(t, "req_submitted_text", title=escape_html(clean_name))
         await callback.answer(tr(t, "req_submitted_toast", "Request sent!"))
 
+    final_text = f"{confirm_text}\n<code>{escape_html(clean_name)}</code>"
     await render_screen(
         callback,
-        text=confirm_text,
-        reply_markup=back_home_keyboard(t),
+        text=final_text,
+        reply_markup=request_confirmed_google_keyboard(google_url, is_group=is_group, t=t),
         photo=None,
         preserve_media=True,
     )
@@ -1057,6 +1072,7 @@ async def handle_plain_text_search(
     tmdb: TMDBClient,
     t: Translator,
     is_admin: bool = False,
+    ai_support: GeminiSupportService | None = None,
 ) -> None:
     """Handle movie searches across Private, Group, and Supergroup chats (never channels)."""
     if getattr(message.chat, "type", "") not in ("private", "group", "supergroup"):
@@ -1065,11 +1081,40 @@ async def handle_plain_text_search(
     if user is None or getattr(user, "is_bot", False):
         return
 
+    raw_text = message.text or ""
     is_group = _is_group_chat(message.chat)
     bot_uname = await _get_bot_username(bot) if is_group else ""
-    query = _strip_bot_mention(message.text or "", bot_uname)
+    is_mentioned = bool(is_group and bot_uname and re.search(rf"@{re.escape(bot_uname)}\b", raw_text, re.IGNORECASE))
+    reply_msg = getattr(message, "reply_to_message", None)
+    reply_from = getattr(reply_msg, "from_user", None) if reply_msg else None
+    is_reply_to_bot = bool(
+        reply_from is not None
+        and getattr(reply_from, "is_bot", False)
+        and (
+            not bot_uname
+            or str(getattr(reply_from, "username", "") or "").lower() == bot_uname.lower()
+        )
+    )
+    query = _strip_bot_mention(raw_text, bot_uname)
     if not query or query.startswith("/") or len(query) < 2:
         return
+
+    # Route bot-help questions to Tonny Gemini AI Support (when configured & enabled)
+    if ai_support is not None and ai_support.is_configured:
+        flags = await repos.get_setting("runtime_flags", {}) or {}
+        if bool(flags.get("ai_assistant_enabled", True)) and is_bot_help_query(
+            query,
+            is_group=is_group,
+            is_reply_to_bot=is_reply_to_bot,
+            is_mentioned=is_mentioned,
+        ):
+            tier_info = await premium.get_user_tier_info(user.id, is_admin=is_admin)
+            is_prem = bool(tier_info.get("is_premium") or is_admin)
+            ai_res = await ai_support.ask(user.id, query, is_premium=is_prem)
+            reply_txt = str(ai_res.get("text") or "").strip()
+            if reply_txt:
+                await message.answer(reply_txt, link_preview_options=_NO_PREVIEW)
+                return
 
     await react_with_like(bot, message.chat.id, getattr(message, "message_id", 0))
 

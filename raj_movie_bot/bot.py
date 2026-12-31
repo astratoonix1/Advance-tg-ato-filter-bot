@@ -55,6 +55,7 @@ from middlewares.i18n import I18nMiddleware
 from middlewares.throttle import ThrottleMiddleware
 from payments.workflow import PaymentWorkflow
 from services.ai_messages import GeminiMessageService, configure_ai_message_service
+from services.ai_support import GeminiSupportService
 from services.auto_delete import AUDIO_AUTO_DELETE_SECONDS, schedule_ephemeral_delete
 from services.broadcaster import BroadcasterService
 from services.cache import CacheService
@@ -218,11 +219,17 @@ async def main() -> None:
     broadcaster = BroadcasterService(repos, delay_seconds=settings.broadcast_delay_seconds)
     log_channel = LogChannelService(settings.log_channel_id)
     ai_messages = GeminiMessageService(
-        api_key=settings.gemini_api_key,
+        api_key=settings.gemini_api_key or (settings.gemini_api_keys[0] if settings.gemini_api_keys else ""),
         model=settings.gemini_model,
         timeout_seconds=settings.gemini_timeout_seconds,
     )
     configure_ai_message_service(ai_messages)
+    ai_support = GeminiSupportService(
+        api_keys=settings.gemini_api_keys,
+        api_key=settings.gemini_api_key,
+        model=settings.gemini_model,
+        timeout_seconds=max(settings.gemini_timeout_seconds, 6.0),
+    )
     stats_service = StatsService(
         repos=repos,
         db_manager=db_manager,
@@ -284,6 +291,7 @@ async def main() -> None:
             "broadcaster": broadcaster,
             "log_channel": log_channel,
             "ai_messages": ai_messages,
+            "ai_support": ai_support,
             "stats_service": stats_service,
             "started_at": started_at,
         }

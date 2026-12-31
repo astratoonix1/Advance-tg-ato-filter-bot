@@ -51,6 +51,7 @@ def format_movie_request_alert(
     username: str,
     query: str,
     tmdb_id: int | None = None,
+    chat_id: int | None = None,
 ) -> str:
     user_line = f"{escape_html(full_name or 'User')}"
     if username:
@@ -66,9 +67,11 @@ def format_movie_request_alert(
         [
             f"• <b>User:</b> {user_line}",
             f"• <b>User ID:</b> <code>{int(user_id)}</code>",
-            "• <b>Status:</b> <b>PENDING</b>",
         ]
     )
+    if chat_id:
+        lines.append(f"• <b>Chat ID:</b> <code>{int(chat_id)}</code>")
+    lines.append("• <b>Status:</b> <b>PENDING</b>")
     return "\n".join(lines)
 
 
@@ -85,6 +88,7 @@ async def submit_movie_request(
     username: str,
     query: str,
     tmdb_id: int | None = None,
+    chat_id: int | None = None,
     dedup_hours: int = 24,
 ) -> dict[str, Any]:
     """Persist a user movie request, deduplicate repeats, and notify log channel/admins safely.
@@ -122,7 +126,7 @@ async def submit_movie_request(
             "movie_request",
             f"User {user_id} requested '{clean_query}' (request_id={request_id}).",
             actor_id=int(user_id),
-            metadata={"request_id": request_id, "query": clean_query, "tmdb_id": tmdb_id or 0},
+            metadata={"request_id": request_id, "query": clean_query, "tmdb_id": tmdb_id or 0, "chat_id": chat_id or 0},
         )
     except Exception as exc:
         logger.warning("Failed to log activity for movie request %s (%s).", request_id, type(exc).__name__)
@@ -134,11 +138,13 @@ async def submit_movie_request(
         username=username,
         query=clean_query,
         tmdb_id=tmdb_id,
+        chat_id=chat_id,
     )
     kb = movie_request_admin_keyboard(request_id)
 
     notified = False
-    log_target = int(getattr(settings, "log_channel_id", 0) or 0)
+    req_ch_target = int(getattr(settings, "request_channel_id", 0) or 0)
+    log_target = req_ch_target or int(getattr(settings, "log_channel_id", 0) or 0)
     if (
         log_channel is not None
         and not log_target
