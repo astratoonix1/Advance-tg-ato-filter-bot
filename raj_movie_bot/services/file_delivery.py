@@ -52,8 +52,8 @@ async def resolve_auto_delete_minutes(
     *,
     is_privileged: bool = False,
 ) -> int:
-    """Return delivered-file auto-delete minutes: 10 min for Free, 220 min for Premium/Admin."""
-    free_minutes = max(0, int(getattr(settings, "auto_delete_minutes", 10) or 0))
+    """Return delivered-file auto-delete minutes: 3 min for Free, 220 min for Premium/Admin."""
+    free_minutes = max(0, int(getattr(settings, "auto_delete_minutes", 3) or 0))
     if free_minutes <= 0:
         return 0
     premium_minutes = int(getattr(settings, "premium_auto_delete_minutes", 220) or 0)

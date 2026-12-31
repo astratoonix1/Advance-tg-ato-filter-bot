@@ -113,7 +113,7 @@ def _build_free_credits_info_text(settings: Settings, t=None) -> str:
     streak_days = max(1, int(getattr(settings, "streak_target_days", 7) or 7))
     streak_reward = max(1, int(getattr(settings, "streak_reward_searches", 2) or 2))
     free_limit = int(getattr(settings, "free_daily_search_limit", 3) or 3)
-    free_del = int(getattr(settings, "auto_delete_minutes", 10) or 10)
+    free_del = int(getattr(settings, "auto_delete_minutes", 3) or 3)
     prem_del = int(getattr(settings, "premium_auto_delete_minutes", 220) or 220)
     return tr(
         t,

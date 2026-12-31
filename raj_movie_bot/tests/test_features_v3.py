@@ -242,10 +242,10 @@ class TestFeaturesV3(unittest.TestCase):
         }
         with patch.dict(os.environ, env, clear=True):
             cfg = load_settings(validate=True)
-        self.assertEqual(cfg.auto_delete_minutes, 10)
+        self.assertEqual(cfg.auto_delete_minutes, 3)
         self.assertEqual(cfg.premium_auto_delete_minutes, 220)
         self.assertIn("220 minutes (3h 40m)", format_auto_delete_notice(220))
-        self.assertIn("10 minutes", format_auto_delete_notice(10))
+        self.assertIn("3 minutes", format_auto_delete_notice(3))
 
         class _FakeRepos:
             def __init__(self, prem_users: set[int]) -> None:
@@ -256,7 +256,7 @@ class TestFeaturesV3(unittest.TestCase):
 
         async def _run() -> None:
             repos = _FakeRepos({200})
-            self.assertEqual(await resolve_auto_delete_minutes(repos, cfg, 100), 10)  # type: ignore[arg-type]
+            self.assertEqual(await resolve_auto_delete_minutes(repos, cfg, 100), 3)  # type: ignore[arg-type]
             self.assertEqual(await resolve_auto_delete_minutes(repos, cfg, 200), 220)  # type: ignore[arg-type]
             self.assertEqual(
                 await resolve_auto_delete_minutes(repos, cfg, 999, is_privileged=True), 220  # type: ignore[arg-type]

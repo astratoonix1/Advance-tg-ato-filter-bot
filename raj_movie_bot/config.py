@@ -157,7 +157,7 @@ class Settings:
     history_limit_premium: int = 100
     rate_limit_messages: int = 8
     rate_limit_window_seconds: int = 10
-    auto_delete_minutes: int = 10
+    auto_delete_minutes: int = 3
     premium_auto_delete_minutes: int = 220
 
     # Payments (Manual Verification Only)
@@ -310,7 +310,7 @@ def load_settings(env_file: Path | None = None, *, validate: bool = True) -> Set
         history_limit_premium=_parse_int(os.getenv("HISTORY_LIMIT_PREMIUM"), 100, min_value=1, name="HISTORY_LIMIT_PREMIUM"),
         rate_limit_messages=_parse_int(os.getenv("RATE_LIMIT_MESSAGES"), 8, min_value=1, name="RATE_LIMIT_MESSAGES"),
         rate_limit_window_seconds=_parse_int(os.getenv("RATE_LIMIT_WINDOW_SECONDS"), 10, min_value=1, name="RATE_LIMIT_WINDOW_SECONDS"),
-        auto_delete_minutes=_parse_int(os.getenv("AUTO_DELETE_MINUTES"), 10, min_value=0, name="AUTO_DELETE_MINUTES"),
+        auto_delete_minutes=_parse_int(os.getenv("AUTO_DELETE_MINUTES"), 3, min_value=0, name="AUTO_DELETE_MINUTES"),
         premium_auto_delete_minutes=_parse_int(
             os.getenv("PREMIUM_AUTO_DELETE_MINUTES"), 220, min_value=0, name="PREMIUM_AUTO_DELETE_MINUTES"
         ),
