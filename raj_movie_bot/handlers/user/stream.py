@@ -190,6 +190,65 @@ async def cb_stream_online(
     )
 
 
+def _extract_watch_button_target(reply_markup: object) -> tuple[str, str]:
+    """Read existing Watch Online / Stream Online URL or callback_data from a delivered file keyboard."""
+    rows = getattr(reply_markup, "inline_keyboard", None) or []
+    for row in rows:
+        for btn in row:
+            cb_data = str(getattr(btn, "callback_data", None) or "")
+            url = str(getattr(btn, "url", None) or "")
+            text = str(getattr(btn, "text", None) or "")
+            if cb_data.startswith("stream:"):
+                return "", cb_data
+            if url and ("watch" in text.lower() or "stream" in text.lower()):
+                return url, ""
+    return "", ""
+
+
+@router.callback_query(F.data.startswith("fmore:"))
+async def cb_file_more_toggle(
+    callback: CallbackQuery,
+    repos: DatabaseRepositories,
+    settings: Settings,
+    t: Translator | None = None,
+) -> None:
+    """Toggle delivered file buttons between compact 3-button layout and expanded menu."""
+    from aiogram.exceptions import TelegramAPIError
+    from core.remote_guard import resolve_operator_identity
+    from keyboards.user_kb import file_delivery_keyboard
+
+    raw = str(callback.data or "")
+    parts = raw.split(":", 2)
+    action = parts[1] if len(parts) >= 2 else "open"
+    tok = parts[2].strip() if len(parts) >= 3 else ""
+    expand = action == "open"
+
+    profile = await repos.get_setting("bot_profile", {}) or {}
+    ident = resolve_operator_identity(settings, profile)
+
+    existing_markup = getattr(callback.message, "reply_markup", None) if callback.message else None
+    stream_url, stream_callback = _extract_watch_button_target(existing_markup)
+    if not stream_url and not stream_callback and tok:
+        stream_callback = f"stream:{tok}"
+
+    new_kb = file_delivery_keyboard(
+        movie_group=ident["movie_group"],
+        update_channel=ident["update_channel"],
+        stream_url=stream_url,
+        stream_callback=stream_callback,
+        file_token=tok,
+        expanded=expand,
+        t=t,
+    )
+    if callback.message and hasattr(callback.message, "edit_reply_markup"):
+        try:
+            await callback.message.edit_reply_markup(reply_markup=new_kb)
+        except TelegramAPIError as exc:
+            if "message is not modified" not in str(exc).lower():
+                pass
+    await callback.answer()
+
+
 # ---------------------------------------------------------------------------
 # End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
 # [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.

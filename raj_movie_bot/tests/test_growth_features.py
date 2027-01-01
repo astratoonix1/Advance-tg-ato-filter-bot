@@ -191,8 +191,16 @@ class TestGrowthFeatures(unittest.TestCase):
             update_channel="https://t.me/u",
             stream_callback="stream:fp_1",
         )
-        self.assertEqual(deliv_kb.inline_keyboard[-1][0].text, "🎁 Free Credits")
-        self.assertEqual(deliv_kb.inline_keyboard[-1][0].callback_data, "menu:free_credits")
+        self.assertEqual(len(deliv_kb.inline_keyboard), 2)
+        self.assertEqual(deliv_kb.inline_keyboard[0][1].callback_data, "fmore:open")
+        deliv_expanded = file_delivery_keyboard(
+            movie_group="https://t.me/g",
+            update_channel="https://t.me/u",
+            stream_callback="stream:fp_1",
+            expanded=True,
+        )
+        exp_cbs = [getattr(btn, "callback_data", None) for row in deliv_expanded.inline_keyboard for btn in row]
+        self.assertIn("menu:free_credits", exp_cbs)
 
         # Compact Free Credits hub layout: Row 1 has [Invite][Bonus][Redeem], Row 2 has [Info & Rules]
         fc_kb = free_credits_keyboard(from_file=False)

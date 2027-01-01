@@ -58,8 +58,8 @@ class _MemCache:
 
 class TestSlidingAutoDeleteHelper(unittest.TestCase):
     def test_default_idle_timers(self) -> None:
-        self.assertEqual(SEARCH_IDLE_DELETE_SECONDS, 30.0)
-        self.assertEqual(SEARCH_IDLE_RESET_SECONDS, 30.0)
+        self.assertEqual(SEARCH_IDLE_DELETE_SECONDS, 120.0)
+        self.assertEqual(SEARCH_IDLE_RESET_SECONDS, 120.0)
         self.assertEqual(START_IDLE_RESET_SECONDS, 180.0)
 
     def test_reschedule_cancels_old_task_and_cleans_up_dict(self) -> None:

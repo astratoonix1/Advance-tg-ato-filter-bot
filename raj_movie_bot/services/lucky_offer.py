@@ -37,11 +37,19 @@ LOW_CREDIT_1_TEXT = (
 )
 
 
+LOW_CREDIT_0_TEXT = (
+    "┌─ Credits Finished ──────┐\n"
+    "⛔ You have 0 free credits left!\n"
+    "Upgrade or grab Free Credits below to continue.\n"
+    "└─────────────────────────┘"
+)
+
+
 def compute_total_remaining(tier_info: dict[str, Any] | None) -> int | None:
     """Return total remaining search+stream credits (daily + extra), or None for unlimited admins."""
     if not isinstance(tier_info, dict):
         return None
-    if str(tier_info.get("tier") or "") == "admin":
+    if str(tier_info.get("tier") or "") == "admin" or bool(tier_info.get("is_exempt")):
         return None
     daily_left = max(0, int(tier_info.get("remaining") or 0))
     extra_left = max(0, int(tier_info.get("extra_searches") or 0))
@@ -136,21 +144,38 @@ def lucky_offer_keyboard(
     return InlineKeyboardMarkup(inline_keyboard=[[btn]])
 
 
-def _topup_cta_keyboard(*, is_group: bool = False, bot_username: str = "") -> InlineKeyboardMarkup:
-    label = "⚡ Search Top-Up"
+def _make_credits_cta_btn(label: str, *, callback_data: str, topic: str, is_group: bool, bot_username: str, style: str) -> InlineKeyboardButton:
     if is_group:
-        url = build_private_redirect_url(bot_username, "wallet")
+        url = build_private_redirect_url(bot_username, topic)
         if url:
             try:
-                btn = InlineKeyboardButton(text=label, url=url, style=STYLE_BLUE)
+                return InlineKeyboardButton(text=label, url=url, style=style)
             except TypeError:
-                btn = InlineKeyboardButton(text=label, url=url)
-            return InlineKeyboardMarkup(inline_keyboard=[[btn]])
+                return InlineKeyboardButton(text=label, url=url)
     try:
-        btn = InlineKeyboardButton(text=label, callback_data="menu:topup", style=STYLE_BLUE)
+        return InlineKeyboardButton(text=label, callback_data=callback_data, style=style)
     except TypeError:
-        btn = InlineKeyboardButton(text=label, callback_data="menu:topup")
-    return InlineKeyboardMarkup(inline_keyboard=[[btn]])
+        return InlineKeyboardButton(text=label, callback_data=callback_data)
+
+
+def _topup_cta_keyboard(*, is_group: bool = False, bot_username: str = "") -> InlineKeyboardMarkup:
+    topup_btn = _make_credits_cta_btn(
+        "⚡ Search Top-Up",
+        callback_data="menu:topup",
+        topic="wallet",
+        is_group=is_group,
+        bot_username=bot_username,
+        style=STYLE_BLUE,
+    )
+    free_btn = _make_credits_cta_btn(
+        "🎁 Free Credits",
+        callback_data="menu:free_credits",
+        topic="credits",
+        is_group=is_group,
+        bot_username=bot_username,
+        style=STYLE_GREEN,
+    )
+    return InlineKeyboardMarkup(inline_keyboard=[[topup_btn, free_btn]])
 
 
 async def get_or_roll_lucky_offer(repos: Any, settings: Any, user_id: int) -> dict[str, Any] | None:
@@ -194,24 +219,32 @@ async def maybe_send_low_credit_reminder(
     is_group: bool = False,
     auto_delete_seconds: float = float(TEMP_ALERT_AUTO_DELETE_SECONDS),
 ) -> Any:
-    """Send sleek 2-left or 1-left (+ Lucky Offer card) reminder after quota consumption."""
+    """Send sleek 2-left, 1-left (+ Lucky Offer card), or 0-left reminder after quota consumption."""
     if bot is None or not chat_id or not user_id:
         return None
     total_left = compute_total_remaining(tier_info)
-    if total_left not in (1, 2):
+    if total_left is None or total_left > 2 or total_left < 0:
         return None
 
     bot_uname = await resolve_bot_username(bot) if is_group else ""
     if total_left == 2:
         text = LOW_CREDIT_2_TEXT
         kb = _topup_cta_keyboard(is_group=is_group, bot_username=bot_uname)
-    else:
+    elif total_left == 1:
         offer = await get_or_roll_lucky_offer(repos, settings, user_id)
         if offer:
             text = f"{LOW_CREDIT_1_TEXT}\n\n{format_lucky_offer_card(offer)}"
             kb = lucky_offer_keyboard(is_group=is_group, bot_username=bot_uname)
         else:
             text = LOW_CREDIT_1_TEXT
+            kb = _topup_cta_keyboard(is_group=is_group, bot_username=bot_uname)
+    else:
+        offer = await get_or_roll_lucky_offer(repos, settings, user_id)
+        if offer:
+            text = f"{LOW_CREDIT_0_TEXT}\n\n{format_lucky_offer_card(offer)}"
+            kb = lucky_offer_keyboard(is_group=is_group, bot_username=bot_uname)
+        else:
+            text = LOW_CREDIT_0_TEXT
             kb = _topup_cta_keyboard(is_group=is_group, bot_username=bot_uname)
 
     try:
@@ -222,9 +255,22 @@ async def maybe_send_low_credit_reminder(
             link_preview_options=_NO_PREVIEW,
         )
     except Exception as exc:
-        logger.debug("Low-credit reminder skipped for chat_id=%s (%s).", chat_id, type(exc).__name__)
+        logger.warning(
+            "[LOW_CREDIT] Reminder failed for user_id=%s chat_id=%s remaining=%s (%s).",
+            user_id,
+            chat_id,
+            total_left,
+            type(exc).__name__,
+        )
         return None
 
+    logger.info(
+        "[LOW_CREDIT] Reminder sent user_id=%s chat_id=%s remaining=%s is_group=%s.",
+        user_id,
+        chat_id,
+        total_left,
+        bool(is_group),
+    )
     if sent is not None and auto_delete_seconds > 0:
         schedule_object_delete(sent, delay_seconds=auto_delete_seconds, bot=bot)
     return sent

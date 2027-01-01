@@ -126,9 +126,20 @@ class TestNavigationAndSettings(unittest.TestCase):
             t=en_t,
         )
         deliv_btns = [b for row in deliv_kb.inline_keyboard for b in row]
-        self.assertTrue(any(b.text == "ℹ️ Info" and b.callback_data == "info:creator" for b in deliv_btns))
-        self.assertTrue(any(b.text == "🎬 Movie Group" for b in deliv_btns))
+        self.assertTrue(any(b.callback_data == "fmore:open" for b in deliv_btns))
         self.assertTrue(any(b.text == "📢 Update Channel" for b in deliv_btns))
+
+        exp_kb = file_delivery_keyboard(
+            movie_group="https://t.me/movie_group",
+            update_channel="https://t.me/update_channel",
+            expanded=True,
+            t=en_t,
+        )
+        exp_btns = [b for row in exp_kb.inline_keyboard for b in row]
+        self.assertTrue(any(b.text == "ℹ️ Info" and getattr(b, "callback_data", None) == "info:creator" for b in exp_btns))
+        self.assertTrue(any(b.text == "🎬 Movie Group" for b in exp_btns))
+        self.assertTrue(any(b.text == "📢 Update Channel" for b in exp_btns))
+        self.assertTrue(any(getattr(b, "callback_data", None) == "fmore:close" for b in exp_btns))
 
         delivery_py = (ROOT / "services" / "file_delivery.py").read_text(encoding="utf-8")
         self.assertEqual(delivery_py.count("reply_markup=delivery_kb"), 3)

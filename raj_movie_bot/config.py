@@ -166,8 +166,8 @@ class Settings:
     lucky_offer_discounts: Tuple[int, ...] = (10, 15, 20)
     auto_delete_minutes: int = 3
     premium_auto_delete_minutes: int = 220
-    search_idle_delete_seconds: float = 30.0
-    search_idle_reset_seconds: float = 30.0
+    search_idle_delete_seconds: float = 120.0
+    search_idle_reset_seconds: float = 120.0
     start_idle_reset_seconds: float = 180.0
     anti_link_exempt_admins: bool = False
 
@@ -341,10 +341,10 @@ def load_settings(env_file: Path | None = None, *, validate: bool = True) -> Set
             os.getenv("PREMIUM_AUTO_DELETE_MINUTES"), 220, min_value=0, name="PREMIUM_AUTO_DELETE_MINUTES"
         ),
         search_idle_delete_seconds=_parse_float(
-            os.getenv("SEARCH_IDLE_DELETE_SECONDS"), 30.0, min_value=0.0, name="SEARCH_IDLE_DELETE_SECONDS"
+            os.getenv("SEARCH_IDLE_DELETE_SECONDS"), 120.0, min_value=0.0, name="SEARCH_IDLE_DELETE_SECONDS"
         ),
         search_idle_reset_seconds=_parse_float(
-            os.getenv("SEARCH_IDLE_RESET_SECONDS"), 30.0, min_value=0.0, name="SEARCH_IDLE_RESET_SECONDS"
+            os.getenv("SEARCH_IDLE_RESET_SECONDS"), 120.0, min_value=0.0, name="SEARCH_IDLE_RESET_SECONDS"
         ),
         start_idle_reset_seconds=_parse_float(
             os.getenv("START_IDLE_RESET_SECONDS"), 180.0, min_value=0.0, name="START_IDLE_RESET_SECONDS"

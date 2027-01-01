@@ -450,14 +450,48 @@ async def cmd_start(
                     except Exception as exc:
                         logger.debug("Referral attribution skipped for user=%s: %s", uid, type(exc).__name__)
         if payload.startswith("done_"):
+            from middlewares.command_reaction import schedule_command_reaction
+            from services.auto_delete import schedule_message_deletion
+            from services.file_delivery import send_file_warning_reply
+
+            msg_chat_id = int(getattr(getattr(message, "chat", None), "id", 0) or uid)
+            msg_id_in = int(getattr(message, "message_id", 0) or 0)
+            if msg_chat_id and msg_id_in > 0:
+                schedule_command_reaction(bot, msg_chat_id, msg_id_in, deep_link=True)
+
             done_token = payload[5:].strip()
+            done_info: dict | None = None
             if cache and done_token:
+                raw_done = await cache.get_json(f"done:{done_token}")
+                if isinstance(raw_done, dict):
+                    done_info = raw_done
                 await cache.delete(f"done:{done_token}")
-            sent_done = await message.answer(
-                tr(t, "start_done_above", "✅ Your file has been sent above."),
-                link_preview_options=_NO_PREVIEW,
-            )
-            schedule_object_delete(sent_done, delay_seconds=TEMP_ALERT_AUTO_DELETE_SECONDS, bot=bot)
+            # Send the persistent Important Warning only if it wasn't already sent with the file.
+            if done_info and not int(done_info.get("warning_msg_id") or 0):
+                file_msg_id = int(done_info.get("file_msg_id") or 0)
+                del_mins = int(done_info.get("auto_delete_minutes") or 0)
+                if del_mins > 0:
+                    warn_id = await send_file_warning_reply(
+                        bot,
+                        chat_id=uid,
+                        file_message_id=file_msg_id,
+                        auto_delete_minutes=del_mins,
+                    )
+                    if warn_id > 0:
+                        try:
+                            await schedule_message_deletion(
+                                repos,
+                                chat_id=uid,
+                                message_id=warn_id,
+                                minutes=del_mins,
+                            )
+                        except Exception as exc:
+                            logger.warning(
+                                "Failed to persist done_ warning auto-delete (chat=%s msg=%s): %s",
+                                uid,
+                                warn_id,
+                                type(exc).__name__,
+                            )
             return
         if payload.startswith("mv_"):
             mv_token = payload[3:].strip()
@@ -576,6 +610,13 @@ async def cmd_start(
             schedule_object_delete(sent_fb, delay_seconds=TEMP_ALERT_AUTO_DELETE_SECONDS, bot=bot)
             return
         if payload.startswith(("get_", "file_")):
+            from middlewares.command_reaction import schedule_command_reaction
+
+            msg_chat_id = int(getattr(getattr(message, "chat", None), "id", 0) or uid)
+            msg_id_in = int(getattr(message, "message_id", 0) or 0)
+            if msg_chat_id and msg_id_in > 0:
+                schedule_command_reaction(bot, msg_chat_id, msg_id_in, deep_link=True)
+
             fp_token = payload.split("_", 1)[1].strip()
             resolved_fp = fp_token
             cached_dl = await cache.get_json(f"dlfile:{fp_token}") if cache else None
@@ -598,6 +639,7 @@ async def cmd_start(
                         await cache.delete(paid_key)
                         already_paid = True
             charged_now = False
+            tier_info_after: dict | None = None
             if not already_paid:
                 allowed, tier_info = await premium.consume_request(
                     uid,
@@ -616,17 +658,7 @@ async def cmd_start(
                     )
                     return
                 charged_now = True
-                from services.lucky_offer import maybe_send_low_credit_reminder
-
-                await maybe_send_low_credit_reminder(
-                    bot,
-                    chat_id=uid,
-                    user_id=uid,
-                    tier_info=tier_info,
-                    repos=repos,
-                    settings=settings,
-                    is_group=False,
-                )
+                tier_info_after = tier_info
 
             res = await send_file_to_pm(
                 bot,
@@ -643,6 +675,19 @@ async def cmd_start(
                         await cache.set_json(paid_key, {"ok": True}, ttl=900)
                 sent_nf = await message.answer(t("file_not_found"), link_preview_options=_NO_PREVIEW)
                 schedule_object_delete(sent_nf, delay_seconds=TEMP_ALERT_AUTO_DELETE_SECONDS, bot=bot)
+                return
+            if charged_now and tier_info_after is not None:
+                from services.lucky_offer import maybe_send_low_credit_reminder
+
+                await maybe_send_low_credit_reminder(
+                    bot,
+                    chat_id=uid,
+                    user_id=uid,
+                    tier_info=tier_info_after,
+                    repos=repos,
+                    settings=settings,
+                    is_group=False,
+                )
             return
 
     if uid > 0 and hasattr(premium, "maybe_activate_free_trial"):

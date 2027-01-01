@@ -342,7 +342,8 @@ async def main() -> None:
     async def _cancel_font_animation_middleware(handler, event, data):
         msg = getattr(event, "message", None)
         if msg is not None:
-            chat_id = getattr(getattr(msg, "chat", None), "id", None)
+            chat_obj = getattr(msg, "chat", None)
+            chat_id = getattr(chat_obj, "id", None)
             msg_id = getattr(msg, "message_id", None)
             if (
                 isinstance(chat_id, int)
@@ -350,9 +351,27 @@ async def main() -> None:
                 and isinstance(msg_id, int)
                 and not isinstance(msg_id, bool)
             ):
+                from services.auto_delete import (
+                    SEARCH_IDLE_RESET_SECONDS,
+                    START_IDLE_RESET_SECONDS,
+                    reset_if_sliding_active,
+                )
                 from utils.fonts import cancel_font_animation
 
                 cancel_font_animation(chat_id, msg_id)
+                chat_type = str(getattr(chat_obj, "type", "") or "").lower()
+                cb_data = str(getattr(event, "data", None) or "")
+                if cb_data != "msg:close":
+                    delay = (
+                        SEARCH_IDLE_RESET_SECONDS
+                        if chat_type in ("group", "supergroup")
+                        else START_IDLE_RESET_SECONDS
+                    )
+                    reset_if_sliding_active(
+                        event,
+                        delay_seconds=delay,
+                        bot=data.get("bot") or getattr(event, "bot", None),
+                    )
         return await handler(event, data)
 
     dp.callback_query.outer_middleware(_cancel_font_animation_middleware)

@@ -165,16 +165,17 @@ class TestStreamOnlineIntegration(unittest.TestCase):
             update_channel="https://t.me/u",
             stream_url="https://stream.example.com/watch/tok.sig",
         )
-        self.assertEqual(paid_kb.inline_keyboard[0][0].text, "📺 Stream Online")
+        self.assertEqual(paid_kb.inline_keyboard[0][0].text, "📺 Watch Online")
         self.assertEqual(paid_kb.inline_keyboard[0][0].url, "https://stream.example.com/watch/tok.sig")
-        self.assertEqual(paid_kb.inline_keyboard[1][0].callback_data, "info:creator")
+        self.assertEqual(paid_kb.inline_keyboard[0][1].callback_data, "fmore:open")
+        self.assertEqual(paid_kb.inline_keyboard[1][0].text, "📢 Update Channel")
 
         free_kb = file_delivery_keyboard(
             movie_group="https://t.me/g",
             update_channel="https://t.me/u",
             stream_callback="stream:fp_123",
         )
-        self.assertEqual(free_kb.inline_keyboard[0][0].text, "📺 Stream Online")
+        self.assertEqual(free_kb.inline_keyboard[0][0].text, "📺 Watch Online")
         self.assertEqual(free_kb.inline_keyboard[0][0].callback_data, "stream:fp_123")
         self.assertIsNone(getattr(free_kb.inline_keyboard[0][0], "url", None))
 
@@ -195,7 +196,7 @@ class TestStreamOnlineIntegration(unittest.TestCase):
         )
         self.assertTrue(res_admin["ok"])
         kb_admin = bot_admin.copy_message.call_args.kwargs["reply_markup"]
-        self.assertEqual(kb_admin.inline_keyboard[0][0].text, "📺 Stream Online")
+        self.assertEqual(kb_admin.inline_keyboard[0][0].text, "📺 Watch Online")
         self.assertTrue(kb_admin.inline_keyboard[0][0].url.startswith("https://stream.example.com/watch/"))
 
         # Non-admin paid (Top-Up/Premium) gets metered callback (prevents bypassing stream credit limit)
@@ -211,7 +212,7 @@ class TestStreamOnlineIntegration(unittest.TestCase):
         )
         self.assertTrue(res_paid["ok"])
         kb_paid = bot_paid.copy_message.call_args.kwargs["reply_markup"]
-        self.assertEqual(kb_paid.inline_keyboard[0][0].text, "📺 Stream Online")
+        self.assertEqual(kb_paid.inline_keyboard[0][0].text, "📺 Watch Online")
         self.assertIsNone(getattr(kb_paid.inline_keyboard[0][0], "url", None))
         self.assertEqual(kb_paid.inline_keyboard[0][0].callback_data, "stream:fp_abc123def456")
 
@@ -228,7 +229,7 @@ class TestStreamOnlineIntegration(unittest.TestCase):
         )
         self.assertTrue(res_free["ok"])
         kb_free = bot_free.copy_message.call_args.kwargs["reply_markup"]
-        self.assertEqual(kb_free.inline_keyboard[0][0].text, "📺 Stream Online")
+        self.assertEqual(kb_free.inline_keyboard[0][0].text, "📺 Watch Online")
         self.assertIsNone(getattr(kb_free.inline_keyboard[0][0], "url", None))
         self.assertEqual(kb_free.inline_keyboard[0][0].callback_data, "stream:fp_abc123def456")
 

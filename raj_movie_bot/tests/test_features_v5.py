@@ -933,14 +933,19 @@ class TestFeaturesV5(unittest.TestCase):
             self.assertEqual(set(pending_removed), {(-100777, 201), (-100777, 202), (-100777, 203)})
             self.assertEqual(len(_bg_tasks), 0)
 
-            # 2. User is now at 3/3 — /start done_<token> MUST succeed with no re-send and no extra quota charge
+            # 2. User is now at 3/3 — /start done_<token> MUST succeed with no re-send, no green-tick spam, and no extra quota charge
             bot.copy_message.reset_mock()
-            pm_done = MagicMock(text=f"/start {done_payload}", from_user=types.SimpleNamespace(id=701))
+            pm_done = MagicMock(
+                text=f"/start {done_payload}",
+                from_user=types.SimpleNamespace(id=701),
+                chat=types.SimpleNamespace(id=701, type="private"),
+                message_id=999,
+            )
             pm_done.answer = AsyncMock()
             await cmd_start(pm_done, bot, settings, repos, MagicMock(), cache, premium, None, _fake_t, is_admin=False)
             bot.copy_message.assert_not_awaited()
             self.assertEqual(await repos.get_daily_usage(701), 3)
-            self.assertIn("sent above", pm_done.answer.call_args.args[0])
+            pm_done.answer.assert_not_awaited()
 
             # 3. Quota-blocked click (4/3) does NOT redirect via url= and does NOT schedule 5s deletion
             pending_scheduled.clear()

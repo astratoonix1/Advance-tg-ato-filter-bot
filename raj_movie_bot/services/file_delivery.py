@@ -13,7 +13,7 @@ from typing import Any, Callable
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError, TelegramForbiddenError
-from aiogram.types import Message
+from aiogram.types import LinkPreviewOptions, Message
 
 from config import Settings
 from core.remote_guard import resolve_operator_identity
@@ -25,9 +25,89 @@ from utils.content_protect import get_protect_content_enabled
 from utils.pagination import build_callback_data
 from utils.security import escape_html
 from utils.telegram_ui import react_with_like
+from utils.time_utils import utc_now
 
 logger = logging.getLogger(__name__)
 Translator = Callable[..., str]
+_NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
+
+
+def _format_duration_label(minutes: int) -> str:
+    mins = max(0, int(minutes or 0))
+    if mins <= 0:
+        return ""
+    unit = "minute" if mins == 1 else "minutes"
+    if mins >= 60:
+        hrs, rem = divmod(mins, 60)
+        hr_text = f"{hrs}h {rem}m" if rem else f"{hrs}h"
+        return f"{mins} {unit} ({hr_text})"
+    return f"{mins} {unit}"
+
+
+def format_file_warning_text(auto_delete_minutes: int) -> str:
+    """Build separate Important Warning message synced with the file auto-delete timer."""
+    label = _format_duration_label(auto_delete_minutes)
+    if not label:
+        return ""
+    return (
+        "<b>⚠️ 𝗜𝗠𝗣𝗢𝗥𝗧𝗔𝗡𝗧 𝗪𝗔𝗥𝗡𝗜𝗡𝗚</b>\n"
+        "━━━━━━━━━━━━━━━━\n"
+        f"⏳ This file will be automatically deleted after <b>{label}</b>.\n"
+        "📥 Please forward it to your <b>Saved Messages</b> now so you don't lose it."
+    )
+
+
+async def send_file_warning_reply(
+    bot: Bot,
+    *,
+    chat_id: int,
+    file_message_id: int = 0,
+    auto_delete_minutes: int = 0,
+) -> int:
+    """Send persistent Important Warning reply for a delivered file; returns warning message_id."""
+    warning_text = format_file_warning_text(auto_delete_minutes)
+    if not warning_text or bot is None or not chat_id:
+        return 0
+    send_fn = getattr(bot, "send_message", None)
+    if not callable(send_fn):
+        return 0
+    sent_warn: Any = None
+    try:
+        kwargs: dict[str, Any] = {
+            "chat_id": int(chat_id),
+            "text": warning_text,
+            "link_preview_options": _NO_PREVIEW,
+        }
+        if file_message_id > 0:
+            kwargs["reply_to_message_id"] = int(file_message_id)
+        sent_warn = await send_fn(**kwargs)
+    except TypeError:
+        try:
+            sent_warn = await send_fn(
+                chat_id=int(chat_id),
+                text=warning_text,
+                link_preview_options=_NO_PREVIEW,
+            )
+        except Exception as exc:
+            logger.debug("Warning reply fallback skipped (chat=%s): %s", chat_id, type(exc).__name__)
+            return 0
+    except TelegramAPIError:
+        if file_message_id > 0:
+            try:
+                sent_warn = await send_fn(
+                    chat_id=int(chat_id),
+                    text=warning_text,
+                    link_preview_options=_NO_PREVIEW,
+                )
+            except Exception as exc:
+                logger.debug("Warning reply retry skipped (chat=%s): %s", chat_id, type(exc).__name__)
+                return 0
+        else:
+            return 0
+    except Exception as exc:
+        logger.debug("Warning reply skipped (chat=%s): %s", chat_id, type(exc).__name__)
+        return 0
+    return int(getattr(sent_warn, "message_id", 0) or 0)
 
 
 def build_file_caption(doc: dict[str, Any], *, auto_delete_minutes: int = 0) -> str:
@@ -83,7 +163,8 @@ async def send_file_to_pm(
 ) -> dict[str, Any]:
     """Deliver an indexed movie/file strictly to a user's Private Chat (PM).
 
-    Returns {"ok": bool, "reason": "sent" | "forbidden" | "failed", "message_id": int}.
+    Returns {"ok": bool, "reason": "sent" | "forbidden" | "failed", "message_id": int,
+    "warning_msg_id": int, "auto_delete_minutes": int}.
     Never dumps movie files into groups or leaks raw API errors.
     """
     profile = await repos.get_setting("bot_profile", {}) or {}
@@ -92,6 +173,7 @@ async def send_file_to_pm(
     stream_url = ""
     stream_callback = ""
     fp = str(doc.get("fingerprint") or "").strip()[:56]
+    file_token = fp[:32]
     owner_id = int(getattr(settings, "owner_id", 0) or 0)
     all_admins = {int(aid) for aid in (getattr(settings, "all_admin_ids", ()) or ())}
     is_privileged = (owner_id > 0 and target_uid == owner_id) or target_uid in all_admins
@@ -105,6 +187,8 @@ async def send_file_to_pm(
         update_channel=ident["update_channel"],
         stream_url=stream_url,
         stream_callback=stream_callback,
+        file_token=file_token,
+        expanded=False,
     )
     auto_delete_minutes = await resolve_auto_delete_minutes(
         repos,
@@ -127,7 +211,7 @@ async def send_file_to_pm(
         )
     except TelegramForbiddenError:
         logger.info("PM delivery blocked (user=%s has not started bot in PM).", target_uid)
-        return {"ok": False, "reason": "forbidden", "message_id": 0}
+        return {"ok": False, "reason": "forbidden", "message_id": 0, "warning_msg_id": 0, "auto_delete_minutes": auto_delete_minutes}
     except TelegramAPIError:
         try:
             if doc.get("media_type") == "video":
@@ -148,23 +232,33 @@ async def send_file_to_pm(
                 )
         except TelegramForbiddenError:
             logger.info("PM fallback delivery blocked (user=%s has not started bot in PM).", target_uid)
-            return {"ok": False, "reason": "forbidden", "message_id": 0}
+            return {"ok": False, "reason": "forbidden", "message_id": 0, "warning_msg_id": 0, "auto_delete_minutes": auto_delete_minutes}
         except TelegramAPIError as exc:
             logger.warning("PM file delivery failed for fp=%s: %s", doc.get("fingerprint"), type(exc).__name__)
-            return {"ok": False, "reason": "failed", "message_id": 0}
+            return {"ok": False, "reason": "failed", "message_id": 0, "warning_msg_id": 0, "auto_delete_minutes": auto_delete_minutes}
 
     await repos.increment_file_access(str(doc["fingerprint"]))
 
     msg_id = int(getattr(sent_msg, "message_id", 0) or 0)
     if msg_id > 0:
         await react_with_like(bot, target_uid, msg_id)
+
+    warning_msg_id = 0
     if msg_id > 0 and auto_delete_minutes > 0:
+        warning_msg_id = await send_file_warning_reply(
+            bot,
+            chat_id=target_uid,
+            file_message_id=msg_id,
+            auto_delete_minutes=auto_delete_minutes,
+        )
+        shared_now = utc_now()
         try:
             await schedule_message_deletion(
                 repos,
                 chat_id=target_uid,
                 message_id=msg_id,
                 minutes=auto_delete_minutes,
+                now=shared_now,
             )
         except Exception as exc:
             logger.warning(
@@ -173,7 +267,29 @@ async def send_file_to_pm(
                 msg_id,
                 type(exc).__name__,
             )
-    return {"ok": True, "reason": "sent", "message_id": msg_id}
+        if warning_msg_id > 0:
+            try:
+                await schedule_message_deletion(
+                    repos,
+                    chat_id=target_uid,
+                    message_id=warning_msg_id,
+                    minutes=auto_delete_minutes,
+                    now=shared_now,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Failed to persist warning auto-delete record (chat=%s msg=%s): %s",
+                    target_uid,
+                    warning_msg_id,
+                    type(exc).__name__,
+                )
+    return {
+        "ok": True,
+        "reason": "sent",
+        "message_id": msg_id,
+        "warning_msg_id": warning_msg_id,
+        "auto_delete_minutes": auto_delete_minutes,
+    }
 
 
 async def deliver_indexed_file(

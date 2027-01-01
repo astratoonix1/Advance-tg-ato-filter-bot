@@ -123,25 +123,57 @@ def file_delivery_keyboard(
     update_channel: str = "",
     stream_url: str = "",
     stream_callback: str = "",
+    file_token: str = "",
+    expanded: bool = False,
     t: Translator | None = None,
 ) -> InlineKeyboardMarkup:
-    """Inline keyboard attached below every delivered movie/file message."""
-    rows: list[list[InlineKeyboardButton]] = []
-    if stream_url:
-        rows.append([InlineKeyboardButton(text=tr(t, "btn_stream_online", "📺 Stream Online"), url=stream_url, style=STYLE_GREEN)])
-    elif stream_callback:
-        rows.append([InlineKeyboardButton(text=tr(t, "btn_stream_online", "📺 Stream Online"), callback_data=stream_callback, style=STYLE_GREEN)])
-    rows.append([InlineKeyboardButton(text=tr(t, "btn_info", "ℹ️ Info"), callback_data="info:creator", style=STYLE_BLUE)])
-    ch_row: list[InlineKeyboardButton] = []
+    """Inline keyboard attached below every delivered movie/file message.
+
+    Default (expanded=False): compact 3-button layout (2 rows):
+      Row 1: [Watch Online] [More]
+      Row 2: [Update Channel]
+    Expanded (expanded=True): shows Info, Movie Group, Update Channel, Free Credits, and Back.
+    """
     movie_url = normalize_tg_link(movie_group)
     update_url = normalize_tg_link(update_channel)
+    watch_label = tr(t, "btn_watch_online", "📺 Watch Online")
+    watch_btn: InlineKeyboardButton | None = None
+    if stream_url:
+        watch_btn = InlineKeyboardButton(text=watch_label, url=stream_url, style=STYLE_GREEN)
+    elif stream_callback:
+        watch_btn = InlineKeyboardButton(text=watch_label, callback_data=stream_callback, style=STYLE_GREEN)
+
+    tok = str(file_token or "").strip()[:32]
+    more_cb = f"fmore:open:{tok}" if tok else "fmore:open"
+    back_cb = f"fmore:close:{tok}" if tok else "fmore:close"
+
+    rows: list[list[InlineKeyboardButton]] = []
+    if not expanded:
+        row1: list[InlineKeyboardButton] = []
+        if watch_btn is not None:
+            row1.append(watch_btn)
+        row1.append(InlineKeyboardButton(text=tr(t, "btn_more", "More"), callback_data=more_cb, style=STYLE_BLUE))
+        rows.append(row1)
+        if update_url:
+            rows.append([InlineKeyboardButton(text=tr(t, "btn_update_channel", "📢 Update Channel"), url=update_url, style=STYLE_BLUE)])
+        return InlineKeyboardMarkup(inline_keyboard=rows)
+
+    if watch_btn is not None:
+        rows.append([watch_btn])
+    rows.append(
+        [
+            InlineKeyboardButton(text=tr(t, "btn_info", "ℹ️ Info"), callback_data="info:creator", style=STYLE_BLUE),
+            InlineKeyboardButton(text=tr(t, "btn_free_credits", "🎁 Free Credits"), callback_data="menu:free_credits", style=STYLE_GREEN),
+        ]
+    )
+    ch_row: list[InlineKeyboardButton] = []
     if movie_url:
         ch_row.append(InlineKeyboardButton(text=tr(t, "btn_movie_group", "🎬 Movie Group"), url=movie_url, style=STYLE_GREEN))
     if update_url:
         ch_row.append(InlineKeyboardButton(text=tr(t, "btn_update_channel", "📢 Update Channel"), url=update_url, style=STYLE_BLUE))
     if ch_row:
         rows.append(ch_row)
-    rows.append([InlineKeyboardButton(text=tr(t, "btn_free_credits", "🎁 Free Credits"), callback_data="menu:free_credits", style=STYLE_GREEN)])
+    rows.append([InlineKeyboardButton(text=tr(t, "btn_back", "⬅️ Back"), callback_data=back_cb, style=STYLE_BLUE)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 

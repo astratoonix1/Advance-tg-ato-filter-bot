@@ -21,7 +21,10 @@ from utils.telegram_ui import react_with_like
 logger = logging.getLogger(__name__)
 
 COMMAND_REACTION_EMOJIS: tuple[str, ...] = ("⚡", "🔥", "❤️", "😜", "🤪")
+DEEP_LINK_REACTION_EMOJIS: tuple[str, ...] = ("⚡", "🔥", "🎬", "✨")
 _bg_reaction_tasks: set[asyncio.Task[Any]] = set()
+_reacted_message_keys: set[tuple[int, int]] = set()
+_MAX_REACTED_CACHE = 512
 
 
 async def _run_reaction_safely(
@@ -30,15 +33,18 @@ async def _run_reaction_safely(
     message_id: int,
     emoji: str,
 ) -> None:
+    key = (int(chat_id), int(message_id))
     try:
-        await react_with_like(bot, chat_id, message_id, emoji=emoji, is_big=False)
+        await react_with_like(bot, key[0], key[1], emoji=emoji, is_big=False)
     except Exception as exc:
         logger.debug(
             "Command reaction skipped for chat_id=%s msg_id=%s (%s).",
-            chat_id,
-            message_id,
+            key[0],
+            key[1],
             type(exc).__name__,
         )
+    finally:
+        _reacted_message_keys.discard(key)
 
 
 def schedule_command_reaction(
@@ -47,16 +53,24 @@ def schedule_command_reaction(
     message_id: int,
     *,
     emoji: str | None = None,
+    deep_link: bool = False,
 ) -> asyncio.Task[Any] | None:
     """Fire-and-forget background emoji reaction on a command message."""
     if bot is None or not chat_id or not message_id:
+        return None
+    key = (int(chat_id), int(message_id))
+    if key in _reacted_message_keys:
         return None
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
         return None
-    chosen = emoji if emoji else random.choice(COMMAND_REACTION_EMOJIS)
-    task = loop.create_task(_run_reaction_safely(bot, int(chat_id), int(message_id), chosen))
+    if len(_reacted_message_keys) >= _MAX_REACTED_CACHE:
+        _reacted_message_keys.clear()
+    _reacted_message_keys.add(key)
+    pool = DEEP_LINK_REACTION_EMOJIS if deep_link else COMMAND_REACTION_EMOJIS
+    chosen = emoji if emoji else random.choice(pool)
+    task = loop.create_task(_run_reaction_safely(bot, key[0], key[1], chosen))
     _bg_reaction_tasks.add(task)
     task.add_done_callback(_bg_reaction_tasks.discard)
     return task
@@ -84,7 +98,9 @@ class CommandReactionMiddleware(BaseMiddleware):
                 chat_id = int(getattr(chat, "id", 0) or 0)
                 msg_id = int(getattr(event, "message_id", 0) or 0)
                 if bot is not None and chat_id != 0 and msg_id > 0:
-                    schedule_command_reaction(bot, chat_id, msg_id)
+                    lower_txt = text.lower()
+                    is_start_deeplink = lower_txt.startswith("/start ") and len(text.split(maxsplit=1)) > 1
+                    schedule_command_reaction(bot, chat_id, msg_id, deep_link=is_start_deeplink)
         return await handler(event, data)
 
 # ---------------------------------------------------------------------------

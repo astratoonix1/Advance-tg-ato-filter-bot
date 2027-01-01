@@ -485,7 +485,7 @@ async def execute_search_screen(
                 quota_exceeded_keyboard(is_group=is_group, t=t),
                 None,
             )
-        if bot is not None and not is_group:
+        if bot is not None:
             await maybe_send_low_credit_reminder(
                 bot,
                 chat_id=user_id,
@@ -1526,16 +1526,9 @@ async def handle_file_delivery_callback(
                     pass
             return
         charged_now = True
-        rem_chat_id = callback.message.chat.id if (callback.message and getattr(callback.message, "chat", None)) else uid
-        await maybe_send_low_credit_reminder(
-            bot,
-            chat_id=rem_chat_id,
-            user_id=uid,
-            tier_info=tier_info,
-            repos=repos,
-            settings=settings,
-            is_group=is_group,
-        )
+        tier_info_after = tier_info
+    else:
+        tier_info_after = None
 
     res = await send_file_to_pm(
         bot,
@@ -1545,6 +1538,16 @@ async def handle_file_delivery_callback(
         repos=repos,
     )
     if res["ok"]:
+        if charged_now and tier_info_after is not None:
+            await maybe_send_low_credit_reminder(
+                bot,
+                chat_id=uid,
+                user_id=uid,
+                tier_info=tier_info_after,
+                repos=repos,
+                settings=settings,
+                is_group=False,
+            )
         if is_group:
             if callback.message:
                 await _schedule_group_click_cleanup(
@@ -1556,7 +1559,17 @@ async def handle_file_delivery_callback(
                     clicked_msg_id=int(getattr(callback.message, "message_id", 0) or 0),
                 )
             done_token = secrets.token_hex(6)
-            await cache.set_json(f"done:{done_token}", {"ok": True, "uid": uid}, ttl=600)
+            await cache.set_json(
+                f"done:{done_token}",
+                {
+                    "ok": True,
+                    "uid": uid,
+                    "file_msg_id": int(res.get("message_id") or 0),
+                    "warning_msg_id": int(res.get("warning_msg_id") or 0),
+                    "auto_delete_minutes": int(res.get("auto_delete_minutes") or 0),
+                },
+                ttl=600,
+            )
             bot_username = (await _get_bot_username(bot)).lstrip("@")
             if bot_username:
                 redirect_url = f"https://t.me/{bot_username}?start=done_{done_token}"
