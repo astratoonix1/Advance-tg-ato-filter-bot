@@ -4,15 +4,16 @@
 #                             Keep original copyright & creator credit intact.
 # ---------------------------------------------------------------------------
 
-"""Outer middleware enforcing Admin Bot Settings: Group & Private Chat Mode."""
+"""Outer middleware & helpers enforcing Admin Bot Settings: Group & Private Chat Mode."""
 
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict
 
 from aiogram import BaseMiddleware, Bot
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message, TelegramObject
+from aiogram.types import CallbackQuery, FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup, Message, TelegramObject
 
 from database.repositories import DatabaseRepositories
 from keyboards.styles import STYLE_BLUE
@@ -22,11 +23,29 @@ from utils.group_redirect import build_private_redirect_url
 
 logger = logging.getLogger(__name__)
 
-CHAT_MODE_GROUP_ONLY_NOTICE = "👥 Bot is currently in Group Only mode. Please search in our official group!"
-CHAT_MODE_PRIVATE_ONLY_NOTICE = "🔒 Bot is currently in Private Only mode. Please search in Private Chat!"
-CHAT_MODE_GROUP_ONLY_ALERT = "👥 Bot is currently in Group Only mode."
-CHAT_MODE_PRIVATE_ONLY_ALERT = "🔒 Bot is currently in Private Only mode."
+GROUP_ONLY_BANNER_PATH = Path(__file__).resolve().parents[1] / "assets" / "group_only_banner.jpg"
+_cached_group_only_file_id: str = ""
 
+CHAT_MODE_GROUP_ONLY_NOTICE = (
+    "┌────────────────────┐\n"
+    "  👥 𝗚𝗥𝗢𝗨𝗣 𝗢𝗡𝗟𝗬 𝗠𝗢𝗗𝗘\n"
+    "└────────────────────┘\n"
+    "▸ Movie search is currently OFF in Private Chat.\n"
+    "▸ Please join and search in our official group to get instant movies!\n\n"
+    "👇 <b>Tap below to continue:</b>"
+)
+CHAT_MODE_PRIVATE_ONLY_NOTICE = (
+    "┌────────────────────┐\n"
+    "  💬 𝗣𝗥𝗜𝗩𝗔𝗧𝗘 𝗖𝗛𝗔𝗧 𝗢𝗡𝗟𝗬\n"
+    "└────────────────────┘\n"
+    "▸ Group movie search is currently OFF.\n"
+    "▸ Please message me personally in DM to search and get movies!\n\n"
+    "👇 <b>Tap below to open Private Chat:</b>"
+)
+CHAT_MODE_GROUP_ONLY_ALERT = "👥 Movie search is OFF in Private Chat. Please search in our official group!"
+CHAT_MODE_PRIVATE_ONLY_ALERT = "💬 Group search is OFF. Please message me personally in DM!"
+
+_DM_SEARCH_CALLBACK_PREFIXES = ("reqadm:", "reqmv:")
 _EXEMPT_START_PAYLOADS = frozenset(
     {
         "premium",
@@ -88,6 +107,12 @@ _EXEMPT_CALLBACK_PREFIXES = (
 _EXEMPT_FSM_PREFIXES = ("PaymentForm:", "RedeemForm:")
 
 
+def clear_chat_mode_media_cache() -> None:
+    """Reset cached Telegram file_id for the Group Only banner (useful for tests)."""
+    global _cached_group_only_file_id
+    _cached_group_only_file_id = ""
+
+
 def resolve_chat_mode(flags: dict[str, Any] | None) -> tuple[bool, bool, str]:
     """Return (group_enabled, private_enabled, label). Never leaves both modes disabled."""
     data = flags if isinstance(flags, dict) else {}
@@ -100,6 +125,18 @@ def resolve_chat_mode(flags: dict[str, Any] | None) -> tuple[bool, bool, str]:
     if group_on:
         return True, False, "Group Only"
     return False, True, "Private Only"
+
+
+def is_group_only_mode(flags: dict[str, Any] | None) -> bool:
+    """Return True when runtime_flags configures Group Only mode (Group=ON, Private=OFF)."""
+    group_on, private_on, _ = resolve_chat_mode(flags)
+    return bool(group_on and not private_on)
+
+
+def is_private_only_mode(flags: dict[str, Any] | None) -> bool:
+    """Return True when runtime_flags configures Private Only mode (Group=OFF, Private=ON)."""
+    group_on, private_on, _ = resolve_chat_mode(flags)
+    return bool(private_on and not group_on)
 
 
 def _is_valid_url(raw: str) -> bool:
@@ -119,6 +156,126 @@ def _extract_command_and_arg(text: str) -> tuple[str, str]:
     cmd = parts[0].split("@", 1)[0].lower()
     arg = parts[1].strip() if len(parts) > 1 else ""
     return cmd, arg
+
+
+def _normalize_group_url(raw: str) -> str:
+    s = (raw or "").strip()
+    if not s:
+        return ""
+    if s.startswith(("https://", "http://")):
+        return s
+    if s.startswith("@") and len(s) > 1 and " " not in s:
+        return f"https://t.me/{s[1:]}"
+    if s.startswith(("t.me/", "telegram.me/")):
+        return f"https://{s}"
+    return ""
+
+
+def build_group_only_keyboard(settings: Any) -> InlineKeyboardMarkup | None:
+    """Build Official Group CTA inline keyboard when settings.movie_group resolves to a valid URL."""
+    group_url = _normalize_group_url(str(getattr(settings, "movie_group", "") or ""))
+    if not group_url:
+        return None
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="👥 Open Official Group", url=group_url, style=STYLE_BLUE)]
+        ]
+    )
+
+
+async def build_private_only_keyboard(bot: Bot | None) -> InlineKeyboardMarkup | None:
+    """Build a direct DM button so group users can message the bot personally."""
+    if bot is None:
+        return None
+    try:
+        me = await bot.get_me()
+        uname = _clean_bot_username(str(getattr(me, "username", "") or ""))
+        if not uname:
+            return None
+        url = build_private_redirect_url(uname, "premium").split("?start=", 1)[0]
+        return InlineKeyboardMarkup(
+            inline_keyboard=[
+                [InlineKeyboardButton(text="💬 Message Me in DM", url=url, style=STYLE_BLUE)]
+            ]
+        )
+    except Exception:
+        return None
+
+
+def _extract_sent_photo_file_id(sent: Any) -> str:
+    photos = getattr(sent, "photo", None)
+    if isinstance(photos, (list, tuple)) and photos:
+        fid = getattr(photos[-1], "file_id", None)
+        if isinstance(fid, str) and fid.strip():
+            return fid.strip()
+    return ""
+
+
+async def send_group_only_notice(
+    message: Any,
+    *,
+    settings: Any,
+    bot: Bot | None = None,
+) -> Any:
+    """Send the bundled Group Only Mode banner photo + English caption (with text fallback)."""
+    global _cached_group_only_file_id
+    kb = build_group_only_keyboard(settings)
+    sent = None
+
+    answer_photo = getattr(message, "answer_photo", None)
+    if callable(answer_photo) and GROUP_ONLY_BANNER_PATH.is_file():
+        attempts: list[Any] = []
+        if _cached_group_only_file_id:
+            attempts.append(_cached_group_only_file_id)
+        attempts.append(FSInputFile(str(GROUP_ONLY_BANNER_PATH)))
+        for idx, photo_src in enumerate(attempts):
+            try:
+                sent = await answer_photo(
+                    photo=photo_src,
+                    caption=CHAT_MODE_GROUP_ONLY_NOTICE,
+                    reply_markup=kb,
+                )
+                fid = _extract_sent_photo_file_id(sent)
+                if fid:
+                    _cached_group_only_file_id = fid
+                break
+            except Exception as exc:
+                if idx == 0 and isinstance(photo_src, str):
+                    _cached_group_only_file_id = ""
+                    continue
+                logger.warning(
+                    "Group Only banner photo send failed (%s); falling back to text.",
+                    type(exc).__name__,
+                )
+                sent = None
+
+    if sent is None:
+        sent = await message.answer(CHAT_MODE_GROUP_ONLY_NOTICE, reply_markup=kb)
+
+    if sent is not None:
+        schedule_object_delete(
+            sent,
+            delay_seconds=TEMP_ALERT_AUTO_DELETE_SECONDS,
+            bot=bot,
+        )
+    return sent
+
+
+async def send_private_only_notice(
+    message: Any,
+    *,
+    bot: Bot | None = None,
+) -> Any:
+    """Send the English DM redirect notice in groups when Group Mode is OFF."""
+    kb = await build_private_only_keyboard(bot)
+    sent = await message.answer(CHAT_MODE_PRIVATE_ONLY_NOTICE, reply_markup=kb)
+    if sent is not None:
+        schedule_object_delete(
+            sent,
+            delay_seconds=TEMP_ALERT_AUTO_DELETE_SECONDS,
+            bot=bot,
+        )
+    return sent
 
 
 def is_chat_mode_exempt(
@@ -159,7 +316,15 @@ def is_chat_mode_exempt(
 # --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
 class ChatModeMiddleware(BaseMiddleware):
-    """Enforces Group Only / Private Only / Both chat modes from MongoDB runtime_flags."""
+    """Enforces Group Only / Private Only / Both chat modes from MongoDB runtime_flags.
+
+    - Group Only mode (Group=ON, Private=OFF): ALL private features (/start, AI chat,
+      profile, plans, payments, wallet, credits, redeem, inline menus, admin commands)
+      stay open. ONLY DM movie search (/search, plain-text search) and movie requests
+      (reqadm:, reqmv:) send the Group Only banner photo + English notice.
+    - Private Only mode (Group=OFF, Private=ON): Group movie searches & requests are
+      blocked with an English notice asking the user to message the bot personally in DM.
+    """
 
     def __init__(
         self,
@@ -204,33 +369,6 @@ class ChatModeMiddleware(BaseMiddleware):
         except Exception:
             return None
 
-    async def _build_group_button_kb(self) -> InlineKeyboardMarkup | None:
-        group_url = str(getattr(self._settings, "movie_group", "") or "").strip()
-        if not _is_valid_url(group_url):
-            return None
-        return InlineKeyboardMarkup(
-            inline_keyboard=[
-                [InlineKeyboardButton(text="👥 Open Official Group", url=group_url, style=STYLE_BLUE)]
-            ]
-        )
-
-    async def _build_private_button_kb(self, bot: Bot | None) -> InlineKeyboardMarkup | None:
-        if bot is None:
-            return None
-        try:
-            me = await bot.get_me()
-            uname = _clean_bot_username(str(getattr(me, "username", "") or ""))
-            if not uname:
-                return None
-            url = build_private_redirect_url(uname, "premium").split("?start=", 1)[0]
-            return InlineKeyboardMarkup(
-                inline_keyboard=[
-                    [InlineKeyboardButton(text="🔒 Open Private Chat", url=url, style=STYLE_BLUE)]
-                ]
-            )
-        except Exception:
-            return None
-
     async def __call__(
         self,
         handler: Callable[[TelegramObject, Dict[str, Any]], Awaitable[Any]],
@@ -263,23 +401,27 @@ class ChatModeMiddleware(BaseMiddleware):
             isinstance(event, Message) or (hasattr(event, "chat") and hasattr(event, "answer"))
         )
 
-        # 1. Group Only mode (Group=ON, Private=OFF): block normal DM interactions
+        # 1. Group Only mode (Group=ON, Private=OFF):
+        #    ONLY restrict DM movie search (/search) and movie request callbacks (reqadm:/reqmv:).
         if group_on and not private_on and chat_type == "private":
             if is_cb:
-                await event.answer(CHAT_MODE_GROUP_ONLY_ALERT, show_alert=True)
-                return None
+                cb_data = str(getattr(event, "data", "") or "")
+                if any(cb_data.startswith(prefix) for prefix in _DM_SEARCH_CALLBACK_PREFIXES):
+                    await event.answer(CHAT_MODE_GROUP_ONLY_ALERT, show_alert=True)
+                    msg = getattr(event, "message", None)
+                    if msg is not None and hasattr(msg, "answer"):
+                        await send_group_only_notice(msg, settings=self._settings, bot=bot)
+                    return None
+                return await handler(event, data)
             if is_msg:
-                kb = await self._build_group_button_kb()
-                sent = await event.answer(CHAT_MODE_GROUP_ONLY_NOTICE, reply_markup=kb)
-                if sent is not None:
-                    schedule_object_delete(
-                        sent,
-                        delay_seconds=TEMP_ALERT_AUTO_DELETE_SECONDS,
-                        bot=bot,
-                    )
-                return None
+                cmd, _ = _extract_command_and_arg(str(getattr(event, "text", None) or ""))
+                if cmd == "/search":
+                    await send_group_only_notice(event, settings=self._settings, bot=bot)
+                    return None
+                return await handler(event, data)
+            return await handler(event, data)
 
-        # 2. Private Only mode (Group=OFF, Private=ON): ignore/redirect group searches
+        # 2. Private Only mode (Group=OFF, Private=ON): redirect group searches to personal DM
         if private_on and not group_on and chat_type in ("group", "supergroup"):
             if is_cb:
                 await event.answer(CHAT_MODE_PRIVATE_ONLY_ALERT, show_alert=True)
@@ -287,16 +429,8 @@ class ChatModeMiddleware(BaseMiddleware):
             if is_msg:
                 text = str(getattr(event, "text", None) or "").strip()
                 if not text:
-                    # Quietly ignore non-text service messages in groups
                     return None
-                kb = await self._build_private_button_kb(bot)
-                sent = await event.answer(CHAT_MODE_PRIVATE_ONLY_NOTICE, reply_markup=kb)
-                if sent is not None:
-                    schedule_object_delete(
-                        sent,
-                        delay_seconds=TEMP_ALERT_AUTO_DELETE_SECONDS,
-                        bot=bot,
-                    )
+                await send_private_only_notice(event, bot=bot)
                 return None
 
         return await handler(event, data)

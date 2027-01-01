@@ -29,7 +29,9 @@ from middlewares.chat_mode import (  # noqa: E402
     CHAT_MODE_GROUP_ONLY_ALERT,
     CHAT_MODE_GROUP_ONLY_NOTICE,
     CHAT_MODE_PRIVATE_ONLY_NOTICE,
+    GROUP_ONLY_BANNER_PATH,
     ChatModeMiddleware,
+    clear_chat_mode_media_cache,
     resolve_chat_mode,
 )
 from services.anti_link import (  # noqa: E402
@@ -70,12 +72,17 @@ def _group_msg(
 
 
 def _pm_msg(text: str = "Avatar 2009", *, user_id: int = 5555) -> MagicMock:
-    sent = types.SimpleNamespace(chat=types.SimpleNamespace(id=user_id), message_id=900)
+    sent = types.SimpleNamespace(
+        chat=types.SimpleNamespace(id=user_id),
+        message_id=900,
+        photo=[types.SimpleNamespace(file_id="cached_group_only_fid")],
+    )
     return MagicMock(
         text=text,
         chat=types.SimpleNamespace(type="private", id=user_id),
         from_user=types.SimpleNamespace(id=user_id, first_name="User", is_bot=False),
         answer=AsyncMock(return_value=sent),
+        answer_photo=AsyncMock(return_value=sent),
     )
 
 
@@ -303,74 +310,188 @@ class TestChatModeToggleAndEnforcement(unittest.TestCase):
 
         asyncio.run(_run())
 
-    def test_group_only_mode_blocks_pm_but_keeps_admin_and_payment_redeem_exempt(self) -> None:
+    def test_group_only_mode_pauses_only_dm_search_and_keeps_all_private_features_open(self) -> None:
+        from handlers.user.search import cmd_search, handle_plain_text_search
+
         async def _run() -> None:
+            clear_chat_mode_media_cache()
+            self.assertTrue(GROUP_ONLY_BANNER_PATH.is_file(), "group_only_banner.jpg must be bundled in assets/")
+
             repos = _FakeRepos({"group_chat_mode": True, "private_chat_mode": False})
             settings = types.SimpleNamespace(movie_group="https://t.me/official_group")
             mw = ChatModeMiddleware(repos, settings)
 
-            # Normal user in PM -> blocked with clean auto-deleting notice + official group button
-            pm_user = _pm_msg("Avatar 2009")
-            downstream = AsyncMock(return_value="search_ran")
-            with patch("middlewares.chat_mode.schedule_object_delete") as mock_del:
-                res = await mw(downstream, pm_user, {"bot": MagicMock(), "is_admin": False, "is_owner": False})
-            self.assertIsNone(res)
-            downstream.assert_not_awaited()
-            mock_del.assert_called_once()
-            self.assertEqual(pm_user.answer.call_args.args[0], CHAT_MODE_GROUP_ONLY_NOTICE)
-            kb = pm_user.answer.call_args.kwargs["reply_markup"]
-            self.assertEqual(kb.inline_keyboard[0][0].url, "https://t.me/official_group")
+            # 1. Option 2 sleek English box frame format check
+            self.assertIn("┌────────────────────┐", CHAT_MODE_GROUP_ONLY_NOTICE)
+            self.assertIn("👥 𝗚𝗥𝗢𝗨𝗣 𝗢𝗡𝗟𝗬 𝗠𝗢𝗗𝗘", CHAT_MODE_GROUP_ONLY_NOTICE)
+            self.assertIn("└────────────────────┘", CHAT_MODE_GROUP_ONLY_NOTICE)
+            self.assertIn("▸ Movie search is currently OFF in Private Chat.", CHAT_MODE_GROUP_ONLY_NOTICE)
+            self.assertIn("▸ Please join and search in our official group to get instant movies!", CHAT_MODE_GROUP_ONLY_NOTICE)
+            self.assertIn("👇 <b>Tap below to continue:</b>", CHAT_MODE_GROUP_ONLY_NOTICE)
 
-            # Group message -> allowed
+            # 2. /search in PM -> sends bundled banner PHOTO + English caption + Official Group button
+            pm_search_cmd = _pm_msg("/search Avatar 2009")
+            downstream_cmd = AsyncMock(return_value="search_ran")
+            with patch("middlewares.chat_mode.schedule_object_delete") as mock_del:
+                res = await mw(downstream_cmd, pm_search_cmd, {"bot": MagicMock(), "is_admin": False, "is_owner": False})
+            self.assertIsNone(res)
+            downstream_cmd.assert_not_awaited()
+            mock_del.assert_called_once()
+            pm_search_cmd.answer_photo.assert_awaited_once()
+            self.assertEqual(pm_search_cmd.answer_photo.call_args.kwargs["caption"], CHAT_MODE_GROUP_ONLY_NOTICE)
+            kb = pm_search_cmd.answer_photo.call_args.kwargs["reply_markup"]
+            self.assertEqual(kb.inline_keyboard[0][0].url, "https://t.me/official_group")
+            from middlewares.chat_mode import build_group_only_keyboard
+
+            kb_at = build_group_only_keyboard(types.SimpleNamespace(movie_group="@official_group"))
+            self.assertEqual(kb_at.inline_keyboard[0][0].url, "https://t.me/official_group")
+            kb_bare = build_group_only_keyboard(types.SimpleNamespace(movie_group="t.me/official_group"))
+            self.assertEqual(kb_bare.inline_keyboard[0][0].url, "https://t.me/official_group")
+
+            # 2b. Second call reuses cached Telegram file_id (no re-upload)
+            pm_search_cmd2 = _pm_msg("/search Inception")
+            with patch("middlewares.chat_mode.schedule_object_delete"):
+                await mw(AsyncMock(), pm_search_cmd2, {"bot": MagicMock(), "is_admin": False, "is_owner": False})
+            self.assertEqual(pm_search_cmd2.answer_photo.call_args.kwargs["photo"], "cached_group_only_fid")
+
+            # 2c. Graceful text fallback when answer_photo raises
+            clear_chat_mode_media_cache()
+            pm_search_fb = _pm_msg("/search Interstellar")
+            pm_search_fb.answer_photo = AsyncMock(side_effect=RuntimeError("photo upload failed"))
+            with patch("middlewares.chat_mode.schedule_object_delete"):
+                await mw(AsyncMock(), pm_search_fb, {"bot": MagicMock(), "is_admin": False, "is_owner": False})
+            pm_search_fb.answer.assert_awaited_once()
+            self.assertEqual(pm_search_fb.answer.call_args.args[0], CHAT_MODE_GROUP_ONLY_NOTICE)
+
+            # 3. Movie request callbacks (reqadm:/reqmv:) in PM -> blocked for normal users
+            for req_cb_data in ("reqadm:tok123", "reqmv:456"):
+                cb_req = MagicMock(
+                    data=req_cb_data,
+                    message=MagicMock(
+                        chat=types.SimpleNamespace(type="private", id=5555),
+                        answer=AsyncMock(return_value=types.SimpleNamespace(chat=types.SimpleNamespace(id=5555), message_id=910)),
+                        answer_photo=AsyncMock(return_value=types.SimpleNamespace(chat=types.SimpleNamespace(id=5555), message_id=910)),
+                    ),
+                    answer=AsyncMock(),
+                )
+                with patch("middlewares.chat_mode.schedule_object_delete") as mock_del:
+                    self.assertIsNone(await mw(AsyncMock(), cb_req, {"bot": MagicMock(), "is_admin": False}))
+                cb_req.answer.assert_awaited_once_with(CHAT_MODE_GROUP_ONLY_ALERT, show_alert=True)
+                cb_req.message.answer_photo.assert_awaited_once()
+                self.assertEqual(cb_req.message.answer_photo.call_args.kwargs["caption"], CHAT_MODE_GROUP_ONLY_NOTICE)
+                mock_del.assert_called_once()
+
+            # 4. ALL private features & callbacks ALWAYS stay open in DM under Group Only mode
+            for open_cmd in ("/start", "/start premium", "/start wallet", "/start redeem", "/start credits", "/account", "/myplan", "/plans", "/redeem", "/help"):
+                open_handler = AsyncMock(return_value=f"ok:{open_cmd}")
+                self.assertEqual(
+                    await mw(open_handler, _pm_msg(open_cmd), {"bot": MagicMock(), "is_admin": False}),
+                    f"ok:{open_cmd}",
+                )
+
+            for open_cb in ("menu:home", "menu:account", "menu:premium", "menu:topup", "menu:redeem", "menu:free_credits", "menu:trending", "menu:language", "plan:plan_30d"):
+                cb_open = MagicMock(
+                    data=open_cb,
+                    message=types.SimpleNamespace(chat=types.SimpleNamespace(type="private", id=5555)),
+                    answer=AsyncMock(),
+                )
+                open_cb_handler = AsyncMock(return_value=f"cb:{open_cb}")
+                self.assertEqual(
+                    await mw(open_cb_handler, cb_open, {"bot": MagicMock(), "is_admin": False}),
+                    f"cb:{open_cb}",
+                )
+
+            # 5. Plain text in PM passes middleware to handle_plain_text_search:
+            #    - Movie search text -> paused with Option 2 box notice
+            #    - AI Chat (emoji or bot help query) -> answered normally by AI!
+            pm_movie = _pm_msg("Avatar 2009")
+            ai_stub = MagicMock(is_configured=True, ask=AsyncMock(return_value={"text": "🤖 AI Reply OK"}))
+            premium_stub = MagicMock(get_user_tier_info=AsyncMock(return_value={"is_premium": False}))
+            with (
+                patch("handlers.user.search.execute_search_screen", new=AsyncMock()) as mock_exec,
+                patch("middlewares.chat_mode.schedule_object_delete") as mock_del,
+            ):
+                await handle_plain_text_search(
+                    pm_movie,
+                    bot=MagicMock(),
+                    repos=repos,
+                    cache=MagicMock(),
+                    premium=premium_stub,
+                    settings=settings,
+                    tmdb=MagicMock(),
+                    t=lambda k, **kw: k,
+                    is_admin=False,
+                    ai_support=ai_stub,
+                    force_sub=None,
+                )
+            mock_exec.assert_not_awaited()
+            mock_del.assert_called_once()
+            pm_movie.answer_photo.assert_awaited_once()
+            self.assertEqual(pm_movie.answer_photo.call_args.kwargs["caption"], CHAT_MODE_GROUP_ONLY_NOTICE)
+
+            pm_ai_emoji = _pm_msg("Hello bhai 😊")
+            with patch("handlers.user.search.execute_search_screen", new=AsyncMock()) as mock_exec:
+                await handle_plain_text_search(
+                    pm_ai_emoji,
+                    bot=MagicMock(),
+                    repos=repos,
+                    cache=MagicMock(),
+                    premium=premium_stub,
+                    settings=settings,
+                    tmdb=MagicMock(),
+                    t=lambda k, **kw: k,
+                    is_admin=False,
+                    ai_support=ai_stub,
+                    force_sub=None,
+                )
+            mock_exec.assert_not_awaited()
+            pm_ai_emoji.answer.assert_awaited_once()
+            self.assertEqual(pm_ai_emoji.answer.call_args.args[0], "🤖 AI Reply OK")
+
+            pm_ai_help = _pm_msg("how do I buy premium subscription plan")
+            with patch("handlers.user.search.execute_search_screen", new=AsyncMock()) as mock_exec:
+                await handle_plain_text_search(
+                    pm_ai_help,
+                    bot=MagicMock(),
+                    repos=repos,
+                    cache=MagicMock(),
+                    premium=premium_stub,
+                    settings=settings,
+                    tmdb=MagicMock(),
+                    t=lambda k, **kw: k,
+                    is_admin=False,
+                    ai_support=ai_stub,
+                    force_sub=None,
+                )
+            mock_exec.assert_not_awaited()
+            self.assertEqual(pm_ai_help.answer.call_args.args[0], "🤖 AI Reply OK")
+
+            # 6. Admin /search in PM -> still allowed
+            pm_adm_search = _pm_msg("/search Avatar 2009")
+            with (
+                patch("handlers.user.search.execute_search_screen", new=AsyncMock(return_value=("results", None, None))) as mock_exec,
+                patch("handlers.user.search._send_search_output", new=AsyncMock()) as mock_send,
+                patch("handlers.user.search.react_with_like", new=AsyncMock()),
+            ):
+                await cmd_search(
+                    pm_adm_search,
+                    bot=MagicMock(),
+                    repos=repos,
+                    cache=MagicMock(),
+                    premium=premium_stub,
+                    settings=settings,
+                    tmdb=MagicMock(),
+                    t=lambda k, **kw: k,
+                    is_admin=True,
+                    force_sub=None,
+                )
+            mock_exec.assert_awaited_once()
+            mock_send.assert_awaited_once()
+
+            # 7. Group message -> still allowed when Group=ON
             grp = _group_msg("Avatar 2009")
             downstream_grp = AsyncMock(return_value="grp_ok")
-            res_grp = await mw(downstream_grp, grp, {"bot": MagicMock(), "is_admin": False})
-            self.assertEqual(res_grp, "grp_ok")
-
-            # Admin in PM -> exempt
-            downstream_adm = AsyncMock(return_value="adm_ok")
-            self.assertEqual(
-                await mw(downstream_adm, _pm_msg("/admin"), {"bot": MagicMock(), "is_admin": True}),
-                "adm_ok",
-            )
-
-            # /start deep-links for premium, wallet, redeem, credits -> exempt
-            for payload in ("premium", "wallet", "redeem", "credits"):
-                dl_handler = AsyncMock(return_value=f"ok_{payload}")
-                res_dl = await mw(
-                    dl_handler,
-                    _pm_msg(f"/start {payload}"),
-                    {"bot": MagicMock(), "is_admin": False},
-                )
-                self.assertEqual(res_dl, f"ok_{payload}")
-
-            # Active PaymentForm / RedeemForm FSM -> exempt
-            for state_name in ("PaymentForm:waiting_screenshot", "RedeemForm:waiting_code"):
-                state = MagicMock(get_state=AsyncMock(return_value=state_name))
-                fsm_handler = AsyncMock(return_value="fsm_ok")
-                res_fsm = await mw(
-                    fsm_handler,
-                    _pm_msg("MYPROMO123"),
-                    {"bot": MagicMock(), "is_admin": False, "state": state},
-                )
-                self.assertEqual(res_fsm, "fsm_ok")
-
-            # Normal PM callback blocked, payment callback allowed
-            cb_blocked = MagicMock(
-                data="menu:trending",
-                message=types.SimpleNamespace(chat=types.SimpleNamespace(type="private", id=5555)),
-                answer=AsyncMock(),
-            )
-            self.assertIsNone(await mw(AsyncMock(), cb_blocked, {"bot": MagicMock(), "is_admin": False}))
-            cb_blocked.answer.assert_awaited_once_with(CHAT_MODE_GROUP_ONLY_ALERT, show_alert=True)
-
-            cb_pay = MagicMock(
-                data="menu:premium",
-                message=types.SimpleNamespace(chat=types.SimpleNamespace(type="private", id=5555)),
-                answer=AsyncMock(),
-            )
-            pay_handler = AsyncMock(return_value="pay_ok")
-            self.assertEqual(await mw(pay_handler, cb_pay, {"bot": MagicMock(), "is_admin": False}), "pay_ok")
+            self.assertEqual(await mw(downstream_grp, grp, {"bot": MagicMock(), "is_admin": False}), "grp_ok")
 
         asyncio.run(_run())
 
@@ -392,7 +513,10 @@ class TestChatModeToggleAndEnforcement(unittest.TestCase):
             self.assertIsNone(res)
             mock_del.assert_called_once()
             self.assertEqual(grp.answer.call_args.args[0], CHAT_MODE_PRIVATE_ONLY_NOTICE)
-            self.assertIn("t.me/raj_test_bot", grp.answer.call_args.kwargs["reply_markup"].inline_keyboard[0][0].url)
+            self.assertIn("message me personally in DM", CHAT_MODE_PRIVATE_ONLY_NOTICE)
+            btn = grp.answer.call_args.kwargs["reply_markup"].inline_keyboard[0][0]
+            self.assertEqual(btn.text, "💬 Message Me in DM")
+            self.assertIn("t.me/raj_test_bot", btn.url)
 
             pm_handler = AsyncMock(return_value="pm_ok")
             self.assertEqual(await mw(pm_handler, _pm_msg("Leo 2023"), {"bot": bot, "is_admin": False}), "pm_ok")

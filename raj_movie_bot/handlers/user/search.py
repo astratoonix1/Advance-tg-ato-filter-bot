@@ -40,6 +40,12 @@ from keyboards.user_kb import (
     year_picker_keyboard,
 )
 from localization.manager import tr
+from middlewares.chat_mode import (
+    is_group_only_mode,
+    is_private_only_mode,
+    send_group_only_notice,
+    send_private_only_notice,
+)
 from services.ai_messages import get_friendly_message
 from services.ai_support import GeminiSupportService, contains_emoji, is_bot_help_query
 from services.auto_delete import (
@@ -842,6 +848,14 @@ async def cmd_search(
     force_sub: ForceSubscribeService | None = None,
 ) -> None:
     is_group = _is_group_chat(message.chat)
+    if not is_admin:
+        rt_flags = await repos.get_setting("runtime_flags", {}) or {}
+        if not is_group and is_group_only_mode(rt_flags):
+            await send_group_only_notice(message, settings=settings, bot=bot)
+            return
+        if is_group and is_private_only_mode(rt_flags):
+            await send_private_only_notice(message, bot=bot)
+            return
     if message.from_user and not await _enforce_force_sub_guard(
         message,
         bot=bot,
@@ -1747,6 +1761,25 @@ async def handle_plain_text_search(
 
     if len(query) < 2:
         return
+
+    # Enforce Group Only / Private Only movie search modes for non-admins
+    if not is_admin:
+        rt_flags = await repos.get_setting("runtime_flags", {}) or {}
+        if not is_group and is_group_only_mode(rt_flags):
+            if ai_support is not None and ai_support.is_configured and bool(rt_flags.get("ai_assistant_enabled", True)):
+                if is_bot_help_query(query, is_group=False):
+                    tier_info = await premium.get_user_tier_info(user.id, is_admin=is_admin)
+                    is_prem = bool(tier_info.get("is_premium") or is_admin)
+                    ai_res = await ai_support.ask(user.id, query, is_premium=is_prem)
+                    reply_txt = str(ai_res.get("text") or "").strip()
+                    if reply_txt:
+                        await message.answer(reply_txt, link_preview_options=_NO_PREVIEW)
+                        return
+            await send_group_only_notice(message, settings=settings, bot=bot)
+            return
+        if is_group and is_private_only_mode(rt_flags):
+            await send_private_only_notice(message, bot=bot)
+            return
 
     # Direct pre-DB AI trigger only for explicit group @mentions or replies to the bot
     if (
