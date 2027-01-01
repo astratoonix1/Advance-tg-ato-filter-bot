@@ -25,6 +25,7 @@ from keyboards.admin_kb import (
     user_detail_keyboard,
     users_list_keyboard,
 )
+from keyboards.styles import cancel_inline_keyboard
 from services.cache import CacheService
 from utils.log_channel import LogChannelService
 from utils.pagination import parse_callback_data
@@ -140,7 +141,8 @@ async def cb_users_search(callback: CallbackQuery, state: FSMContext) -> None:
     await callback.answer()
     if callback.message:
         await callback.message.answer(
-            "🔎 Send the numeric Telegram <b>User ID</b> to inspect.\nSend /cancel to abort."
+            "🔎 Send the numeric Telegram <b>User ID</b> to inspect.\nSend /cancel to abort.",
+            reply_markup=cancel_inline_keyboard(),
         )
 
 
@@ -158,7 +160,10 @@ async def handle_user_search_input(
         return
     uid = validate_telegram_id(raw)
     if uid is None or uid <= 0:
-        await message.answer("Please send a valid positive numeric Telegram User ID.")
+        await message.answer(
+            "Please send a valid positive numeric Telegram User ID.",
+            reply_markup=cancel_inline_keyboard(),
+        )
         return
     await state.clear()
     text, kb = await _render_user_detail(uid, repos, settings)

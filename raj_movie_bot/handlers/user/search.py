@@ -56,6 +56,7 @@ from services.file_delivery import send_file_to_pm
 from services.force_sub import ForceSubscribeService
 from services.movie_requests import submit_movie_request
 from services.premium import PremiumService, format_quota_exceeded_text
+from utils.group_redirect import detect_private_redirect_topic, send_group_private_redirect
 from services.search_tracker import (
     build_google_search_url,
     clean_display_name,
@@ -1688,6 +1689,18 @@ async def handle_plain_text_search(
     query = _strip_bot_mention(raw_text, bot_uname)
     if not query or query.startswith("/"):
         return
+
+    # Group -> Private Chat redirect for premium, payment, subscription, wallet, redeem & credits
+    if is_group:
+        redirect_topic = detect_private_redirect_topic(query)
+        if redirect_topic:
+            await send_group_private_redirect(
+                message,
+                topic=redirect_topic,
+                bot=bot,
+                t=t,
+            )
+            return
 
     # Always route any message containing an emoji directly to AI (skip movie search)
     if contains_emoji(query) and ai_support is not None and ai_support.is_configured:

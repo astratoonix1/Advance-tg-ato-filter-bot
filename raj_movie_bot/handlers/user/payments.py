@@ -24,7 +24,9 @@ from aiogram.types import CallbackQuery, FSInputFile, LinkPreviewOptions, Messag
 from config import Settings
 from database.repositories import DatabaseRepositories
 from keyboards.admin_kb import admin_payment_review_keyboard
+from keyboards.styles import cancel_inline_keyboard
 from keyboards.user_kb import payment_qr_keyboard, plans_keyboard, topup_keyboard, topup_qr_keyboard
+from utils.group_redirect import is_group_event, send_group_private_redirect
 from localization.manager import tr
 from payments.plans import (
     TOPUP_PACKS,
@@ -432,6 +434,9 @@ async def cmd_myplan(
     premium: PremiumService | None = None,
     is_admin: bool = False,
 ) -> None:
+    if is_group_event(message):
+        await send_group_private_redirect(message, topic="premium", bot=getattr(message, "bot", None), t=t)
+        return
     text, kb = await _render_plans(repos, settings, t)
     plans_header_line = text.split("\n", 1)[0] if text else ""
     if (
@@ -484,6 +489,9 @@ async def cb_premium_menu(
     t: Translator,
 ) -> None:
     _cancel_msg_font_animation(callback)
+    if is_group_event(callback):
+        await send_group_private_redirect(callback, topic="premium", bot=getattr(callback, "bot", None), t=t)
+        return
     text, kb = await _render_plans(repos, settings, t)
     reset_if_sliding_active(callback, delay_seconds=START_IDLE_RESET_SECONDS)
     sent_msg = await safe_edit_or_send(callback, text, reply_markup=kb)
@@ -513,6 +521,9 @@ async def cb_topup_menu(
     t: Translator,
 ) -> None:
     _cancel_msg_font_animation(callback)
+    if is_group_event(callback):
+        await send_group_private_redirect(callback, topic="wallet", bot=getattr(callback, "bot", None), t=t)
+        return
     balance = await repos.get_extra_searches(callback.from_user.id)
     pay_cfg = await repos.get_setting("payment_config", {}) or {}
     upi_display = str(settings.upi_id or pay_cfg.get("upi_id") or _DEFAULT_UPI_ID).strip()
@@ -563,6 +574,9 @@ async def cb_select_topup(
     t: Translator | None = None,
 ) -> None:
     _cancel_msg_font_animation(callback)
+    if is_group_event(callback):
+        await send_group_private_redirect(callback, topic="wallet", bot=getattr(callback, "bot", None), t=t)
+        return
     parts = parse_callback_data(callback.data, "topup")
     if not parts:
         await callback.answer()
@@ -607,6 +621,9 @@ async def cb_submit_topup_proof(
     state: FSMContext,
     t: Translator | None = None,
 ) -> None:
+    if is_group_event(callback):
+        await send_group_private_redirect(callback, topic="wallet", bot=getattr(callback, "bot", None), t=t)
+        return
     parts = parse_callback_data(callback.data, "topupproof")
     if not parts:
         await callback.answer()
@@ -628,6 +645,7 @@ async def cb_submit_topup_proof(
                 amount=escape_html(format_amount(pack["price"], pack.get("currency", "INR"))),
                 total=int(pack["total_searches"]),
             ),
+            reply_markup=cancel_inline_keyboard(),
             link_preview_options=_NO_PREVIEW,
         )
 
@@ -644,6 +662,9 @@ async def cb_select_plan(
     t: Translator | None = None,
 ) -> None:
     _cancel_msg_font_animation(callback)
+    if is_group_event(callback):
+        await send_group_private_redirect(callback, topic="premium", bot=getattr(callback, "bot", None), t=t)
+        return
     parts = parse_callback_data(callback.data, "plan")
     if not parts:
         await callback.answer()
@@ -689,6 +710,9 @@ async def cb_submit_payment_proof(
     repos: DatabaseRepositories,
     t: Translator | None = None,
 ) -> None:
+    if is_group_event(callback):
+        await send_group_private_redirect(callback, topic="premium", bot=getattr(callback, "bot", None), t=t)
+        return
     parts = parse_callback_data(callback.data, "payproof")
     if not parts:
         await callback.answer()
@@ -709,6 +733,7 @@ async def cb_submit_payment_proof(
                 name=escape_html(plan["name"]),
                 amount=escape_html(format_amount(plan["price"], plan.get("currency", "INR"))),
             ),
+            reply_markup=cancel_inline_keyboard(),
             link_preview_options=_NO_PREVIEW,
         )
 
@@ -744,6 +769,7 @@ async def handle_payment_reference(
     if not proof_id:
         await message.answer(
             "📸 Please send your <b>payment screenshot (photo)</b> to submit your payment.\nSend /cancel to abort.",
+            reply_markup=cancel_inline_keyboard(),
             link_preview_options=_NO_PREVIEW,
         )
         return
@@ -759,6 +785,7 @@ async def handle_payment_reference(
     except ValueError as exc:
         await message.answer(
             tr(t, "payment_invalid_input", error=escape_html(exc)),
+            reply_markup=cancel_inline_keyboard(),
             link_preview_options=_NO_PREVIEW,
         )
         return
@@ -815,7 +842,11 @@ async def handle_payment_reference(
     if not ref_text:
         await state.set_state(PaymentForm.waiting_optional_utr)
         await state.update_data(pending_payment_id=payment["payment_id"])
-        await message.answer(OPTIONAL_UTR_FOLLOWUP_TEXT, link_preview_options=_NO_PREVIEW)
+        await message.answer(
+            OPTIONAL_UTR_FOLLOWUP_TEXT,
+            reply_markup=cancel_inline_keyboard(),
+            link_preview_options=_NO_PREVIEW,
+        )
     else:
         await state.clear()
 

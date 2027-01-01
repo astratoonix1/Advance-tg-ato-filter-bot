@@ -24,10 +24,11 @@ from handlers.user.payments import (
     _VOICE_COOLDOWN_SECONDS,
     _send_promo_audio,
 )
-from keyboards.styles import STYLE_BLUE, STYLE_GREEN
+from keyboards.styles import STYLE_BLUE, STYLE_GREEN, make_cancel_button
 from keyboards.user_kb import free_credits_keyboard
 from localization.manager import tr
 from utils.fonts import SHOWCASE_ANIMATION_STYLES, cancel_font_animation, start_font_cycle
+from utils.group_redirect import is_group_event, send_group_private_redirect
 from utils.security import escape_html
 from utils.telegram_ui import is_media_message, safe_edit_or_send
 from utils.time_utils import format_datetime
@@ -71,6 +72,15 @@ def _redeem_back_keyboard(t=None) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [InlineKeyboardButton(text=tr(t, "btn_back_to_free_credits", "⬅️ Back to Free Credits"), callback_data="menu:free_credits", style=STYLE_BLUE)]
+        ]
+    )
+
+
+def _redeem_prompt_keyboard(t=None) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [make_cancel_button()],
+            [InlineKeyboardButton(text=tr(t, "btn_back_to_free_credits", "⬅️ Back to Free Credits"), callback_data="menu:free_credits", style=STYLE_BLUE)],
         ]
     )
 
@@ -366,6 +376,9 @@ async def _send_free_credits_voice(target: CallbackQuery | Message, settings: Se
 
 @router.message(Command("freecredits"))
 async def cmd_free_credits(message: Message, settings: Settings, t=None) -> None:
+    if is_group_event(message):
+        await send_group_private_redirect(message, topic="credits", bot=getattr(message, "bot", None), t=t)
+        return
     text = _build_free_credits_text(settings, t=t)
     kb = free_credits_keyboard(from_file=False, t=t)
     sent_msg = await message.answer(
@@ -380,6 +393,9 @@ async def cmd_free_credits(message: Message, settings: Settings, t=None) -> None
 @router.callback_query(F.data == "menu:free_credits")
 async def cb_free_credits_menu(callback: CallbackQuery, settings: Settings, t=None) -> None:
     _cancel_hub_font_animation(callback)
+    if is_group_event(callback):
+        await send_group_private_redirect(callback, topic="credits", bot=getattr(callback, "bot", None), t=t)
+        return
     text = _build_free_credits_text(settings, t=t)
     msg = callback.message
     # When opened from a delivered movie/video/document, reply below so the movie file is never deleted.
@@ -524,6 +540,9 @@ async def cmd_redeem(
 ) -> None:
     if not message.from_user:
         return
+    if is_group_event(message):
+        await send_group_private_redirect(message, topic="redeem", bot=getattr(message, "bot", None), t=t)
+        return
     parts = (message.text or "").split(maxsplit=1)
     if len(parts) < 2 or not parts[1].strip():
         await state.set_state(RedeemForm.waiting_code)
@@ -537,7 +556,7 @@ async def cmd_redeem(
                 "▸ 📢 <b>Note:</b> <i>Remember, joining our official channel is mandatory to redeem any promo code.</i>\n"
                 "▸ ❌ Send <code>/cancel</code> to abort.",
             ),
-            reply_markup=_redeem_back_keyboard(t=t),
+            reply_markup=_redeem_prompt_keyboard(t=t),
             link_preview_options=_NO_PREVIEW,
         )
         return
@@ -557,6 +576,9 @@ async def cmd_redeem(
 @router.callback_query(F.data == "menu:redeem")
 async def cb_redeem_menu(callback: CallbackQuery, state: FSMContext, t=None) -> None:
     _cancel_hub_font_animation(callback)
+    if is_group_event(callback):
+        await send_group_private_redirect(callback, topic="redeem", bot=getattr(callback, "bot", None), t=t)
+        return
     await state.set_state(RedeemForm.waiting_code)
     await safe_edit_or_send(
         callback,
@@ -569,7 +591,7 @@ async def cb_redeem_menu(callback: CallbackQuery, state: FSMContext, t=None) -> 
             "▸ 📢 <b>Note:</b> <i>Remember, joining our official channel is mandatory to redeem any promo code.</i>\n"
             "▸ ❌ Send <code>/cancel</code> to abort.",
         ),
-        reply_markup=_redeem_back_keyboard(t=t),
+        reply_markup=_redeem_prompt_keyboard(t=t),
     )
     await callback.answer()
 
@@ -597,6 +619,7 @@ async def handle_redeem_code_input(
     if not raw_code:
         await message.answer(
             tr(t, "redeem_invalid_input", "Please send a valid promo code text or /cancel."),
+            reply_markup=_redeem_prompt_keyboard(t=t),
             link_preview_options=_NO_PREVIEW,
         )
         return

@@ -17,6 +17,7 @@ from typing import Callable
 from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import Command
+from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, FSInputFile, LinkPreviewOptions, Message
 
 from branding import (
@@ -303,11 +304,80 @@ async def cmd_start(
     tmdb,
     t: Translator,
     is_admin: bool = False,
+    state: FSMContext | None = None,
 ) -> None:
     parts = (message.text or "").split(maxsplit=1)
     uid = message.from_user.id if message.from_user else 0
     if len(parts) == 2:
         payload = parts[1].strip()
+        payload_low = payload.lower()
+        if payload_low in ("premium", "plans", "myplan"):
+            from handlers.user.payments import _maybe_start_font_animation, _render_plans
+
+            text, kb = await _render_plans(repos, settings, t)
+            sent_msg = await message.answer(text, reply_markup=kb, link_preview_options=_NO_PREVIEW)
+            _maybe_start_font_animation(
+                message,
+                sent_msg,
+                base_text=text,
+                reply_markup=kb,
+                header_only=True,
+            )
+            return
+        if payload_low in ("wallet", "topup"):
+            from handlers.user.payments import _DEFAULT_UPI_ID, _maybe_start_font_animation
+            from keyboards.user_kb import topup_keyboard
+            from payments.plans import TOPUP_PACKS, format_topup_showcase_line
+
+            balance = await repos.get_extra_searches(uid)
+            pay_cfg = await repos.get_setting("payment_config", {}) or {}
+            upi_display = str(getattr(settings, "upi_id", "") or pay_cfg.get("upi_id") or _DEFAULT_UPI_ID).strip()
+            lines = [tr(t, "topup_header_text", balance=balance)]
+            for pack in TOPUP_PACKS:
+                lines.append(format_topup_showcase_line(pack))
+            lines.append("━━━━━━━━━━━━━━━━━━")
+            if upi_display:
+                lines.append(tr(t, "upi_id_label", upi_id=escape_html(upi_display)))
+            lines.append(f"🔒 <i>{escape_html(t('payment_pending_note'))}</i>")
+            rendered_text = "\n".join(lines)
+            topup_kb = topup_keyboard(TOPUP_PACKS, t=t)
+            sent_msg = await message.answer(rendered_text, reply_markup=topup_kb, link_preview_options=_NO_PREVIEW)
+            _maybe_start_font_animation(
+                message,
+                sent_msg,
+                base_text=rendered_text,
+                reply_markup=topup_kb,
+                header_only=True,
+            )
+            return
+        if payload_low == "redeem":
+            from handlers.user.growth import RedeemForm, _redeem_prompt_keyboard
+
+            if state is not None:
+                await state.set_state(RedeemForm.waiting_code)
+            await message.answer(
+                tr(
+                    t,
+                    "redeem_prompt_text",
+                    "<b>🎟 𝗥𝗘𝗗𝗘𝗘𝗠 𝗣𝗥𝗢𝗠𝗢 𝗖𝗢𝗗𝗘</b>\n"
+                    "━━━━━━━━━━━━━━━━━━\n"
+                    "✍️ Send your promo code now (e.g. <code>DIWALI10</code>), or use <code>/redeem CODE</code>.\n"
+                    "▸ 📢 <b>Note:</b> <i>Remember, joining our official channel is mandatory to redeem any promo code.</i>\n"
+                    "▸ ❌ Tap Cancel below or send <code>/cancel</code> to abort.",
+                ),
+                reply_markup=_redeem_prompt_keyboard(t=t),
+                link_preview_options=_NO_PREVIEW,
+            )
+            return
+        if payload_low in ("credits", "freecredits", "free_credits"):
+            from handlers.user.growth import _build_free_credits_text, _maybe_start_hub_font_animation
+            from keyboards.user_kb import free_credits_keyboard
+
+            text = _build_free_credits_text(settings, t=t)
+            kb = free_credits_keyboard(from_file=False, t=t)
+            sent_msg = await message.answer(text, reply_markup=kb, link_preview_options=_NO_PREVIEW)
+            _maybe_start_hub_font_animation(message, sent_msg, text, kb)
+            return
         if payload.startswith("ref_"):
             raw_ref = payload[4:].strip()
             if raw_ref.isdigit() and uid > 0:
@@ -1001,6 +1071,38 @@ async def cb_developer_from_file(
 ) -> None:
     await _send_developer_profile(callback, settings, repos, t, back_callback="info:creator")
     await callback.answer()
+
+
+@router.callback_query(F.data == "fsm:cancel")
+async def cb_fsm_cancel(
+    callback: CallbackQuery,
+    state: FSMContext | None = None,
+) -> None:
+    """Global red inline Cancel button handler: clears FSM state & cancels active animations."""
+    _cancel_start_font_cycle(callback)
+    if state is not None:
+        try:
+            await state.clear()
+        except Exception:
+            pass
+    try:
+        await callback.answer("❌ Action cancelled.", show_alert=False)
+    except Exception:
+        pass
+    if callback.message is not None:
+        try:
+            await render_screen(
+                callback,
+                text="❌ <b>Action cancelled.</b>",
+                reply_markup=None,
+                photo=None,
+                preserve_media=True,
+            )
+        except Exception:
+            try:
+                await callback.message.answer("❌ <b>Action cancelled.</b>", link_preview_options=_NO_PREVIEW)
+            except Exception:
+                pass
 
 
 @router.callback_query(F.data == "noop")

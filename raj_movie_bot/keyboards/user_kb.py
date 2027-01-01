@@ -13,7 +13,7 @@ from typing import Any, Callable, Sequence
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-from keyboards.styles import STYLE_BLUE, STYLE_GREEN, STYLE_RED
+from keyboards.styles import STYLE_BLUE, STYLE_GREEN, STYLE_RED, make_cancel_button
 from localization.manager import SUPPORTED_LANGUAGES, tr
 from payments.plans import plan_button_label, topup_button_label
 from utils.pagination import PageResult, build_callback_data
@@ -1016,7 +1016,10 @@ def font_style_prompt_keyboard(t: Translator | None = None) -> InlineKeyboardMar
     """Keyboard shown while waiting for text to convert into stylish Unicode fonts."""
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text=tr(t, "btn_back", "🔙 Back"), callback_data="menu:more", style=STYLE_BLUE)]
+            [
+                make_cancel_button(),
+                InlineKeyboardButton(text=tr(t, "btn_back", "🔙 Back"), callback_data="menu:more", style=STYLE_BLUE),
+            ]
         ]
     )
 

@@ -23,16 +23,30 @@ TelegramForbiddenError = getattr(_aiogram_exceptions, "TelegramForbiddenError", 
 from utils.log_channel import LogChannelService
 from utils.security import escape_html
 
+try:
+    from services.auto_delete import TEMP_ALERT_AUTO_DELETE_SECONDS
+except Exception:
+    TEMP_ALERT_AUTO_DELETE_SECONDS = 15
+
 logger = logging.getLogger(__name__)
 
 ANTI_LINK_WARNING_TEXT = "⚠️ Links allowed nahi hain."
-ANTI_LINK_WARNING_DELETE_SECONDS = 12.0
+ANTI_LINK_WARNING_DELETE_SECONDS = float(TEMP_ALERT_AUTO_DELETE_SECONDS)
 _ADMIN_STATUSES = frozenset({"administrator", "creator"})
 _ADMIN_CACHE_TTL_SECONDS = 60.0
 _ADMIN_CACHE_MAX_SIZE = 2000
 
 _LINK_RE = re.compile(
-    r"(?i)(?:https?://\S+|(?:^|[\s(\[])(?:www\.|(?:t|telegram)\.(?:me|dog)/)\S+)"
+    r"(?i)(?:"
+    r"(?:https?|tg)://\S+"
+    r"|(?:^|[\s(\[:;,])(?:"
+    r"www\.\S+"
+    r"|(?:t|telegram)\.(?:me|dog)/(?:\+|joinchat/)?\S+"
+    r"|chat\.whatsapp\.com/\S+"
+    r"|discord\.(?:gg|com/invite)/\S+"
+    r"|(?:bit\.ly|tinyurl\.com|youtu\.be)/\S+"
+    r")"
+    r")"
 )
 _SPAM_MENTION_SUFFIX_RE = re.compile(r"(?i)(?:bot|channel|channels|group|groups|movies?|links?|hub)$")
 
@@ -282,9 +296,14 @@ async def enforce_group_anti_link(
                 exc,
             )
 
-        if log_channel is not None and log_channel.enabled:
+        target_log_ch = log_channel
+        if target_log_ch is None and settings is not None:
+            raw_log_id = int(getattr(settings, "log_channel_id", 0) or 0)
+            if raw_log_id != 0:
+                target_log_ch = LogChannelService(raw_log_id)
+        if target_log_ch is not None and target_log_ch.enabled:
             alert = _format_log_alert(message, snippet=snippet, is_edited=is_edited)
-            await log_channel.send(bot, alert)
+            await target_log_ch.send(bot, alert)
 
     return True
 

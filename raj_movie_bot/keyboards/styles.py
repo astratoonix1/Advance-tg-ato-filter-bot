@@ -105,6 +105,37 @@ def apply_button_style_mode(reply_markup: Any, mode: str | None = None) -> Any:
     return markup_cls(inline_keyboard=new_rows)
 
 
+CANCEL_CALLBACK_DATA: Final[str] = "fsm:cancel"
+CANCEL_BUTTON_TEXT: Final[str] = "🔴 Cancel"
+
+
+def make_cancel_button(
+    *,
+    text: str = CANCEL_BUTTON_TEXT,
+    callback_data: str = CANCEL_CALLBACK_DATA,
+) -> Any:
+    """Build a red inline Cancel button using style='danger' when supported by aiogram."""
+    from aiogram.types import InlineKeyboardButton
+
+    try:
+        return InlineKeyboardButton(text=text, callback_data=callback_data, style=STYLE_RED)
+    except TypeError:
+        return InlineKeyboardButton(text=text, callback_data=callback_data)
+
+
+def cancel_inline_keyboard(
+    *,
+    text: str = CANCEL_BUTTON_TEXT,
+    callback_data: str = CANCEL_CALLBACK_DATA,
+) -> Any:
+    """Single-row inline keyboard containing the reusable red Cancel button."""
+    from aiogram.types import InlineKeyboardMarkup
+
+    return InlineKeyboardMarkup(
+        inline_keyboard=[[make_cancel_button(text=text, callback_data=callback_data)]]
+    )
+
+
 # ---------------------------------------------------------------------------
 # End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
 # [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.

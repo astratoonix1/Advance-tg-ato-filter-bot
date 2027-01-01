@@ -29,6 +29,7 @@ from keyboards.admin_kb import (
     forward_index_confirm_keyboard,
     indexing_cancel_keyboard,
 )
+from keyboards.styles import cancel_inline_keyboard
 from services.update_channel import publish_new_upload_to_update_channel
 from tmdb.client import TMDBClient
 from utils.log_channel import LogChannelService
@@ -320,7 +321,8 @@ async def cb_index_custom_range(callback: CallbackQuery, state: FSMContext) -> N
         await callback.message.answer(
             f"🔢 Send the custom message ID range for <code>{channel_id}</code>:\n"
             f"Example: <code>100 {last_msg_id}</code> or <code>100-{last_msg_id}</code>\n"
-            "Send /cancel to abort."
+            "Send /cancel to abort.",
+            reply_markup=cancel_inline_keyboard(),
         )
 
 
@@ -342,7 +344,10 @@ async def handle_custom_range_input(
 
     match = _RANGE_INPUT_RE.match(raw)
     if not match:
-        await message.answer("Please send two positive integers, e.g. <code>50 500</code> or <code>50-500</code>.")
+        await message.answer(
+            "Please send two positive integers, e.g. <code>50 500</code> or <code>50-500</code>.",
+            reply_markup=cancel_inline_keyboard(),
+        )
         return
 
     start_id = int(match.group(1))

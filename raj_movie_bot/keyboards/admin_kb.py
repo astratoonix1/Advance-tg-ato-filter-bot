@@ -18,6 +18,7 @@ from keyboards.styles import (
     STYLE_GREEN,
     STYLE_RED,
     apply_button_style_mode,
+    make_cancel_button,
     normalize_button_style_mode,
 )
 from utils.pagination import build_callback_data
@@ -505,7 +506,8 @@ def admin_trial_cancel_keyboard() -> InlineKeyboardMarkup:
     """Cancel keyboard shown while awaiting Free Trial duration input."""
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text="⬅️ Back to Free Trial", callback_data="admin:trial", style=STYLE_RED)]
+            [make_cancel_button()],
+            [InlineKeyboardButton(text="⬅️ Back to Free Trial", callback_data="admin:trial", style=STYLE_BLUE)],
         ]
     )
 
@@ -525,7 +527,10 @@ def admin_trial_limit_keyboard() -> InlineKeyboardMarkup:
                 InlineKeyboardButton(text=f"🚀 {n}/day", callback_data=f"admin:trial:limit:{n}", style=STYLE_GREEN)
                 for n in TRIAL_LIMIT_PRESETS[3:]
             ],
-            [InlineKeyboardButton(text="⬅️ Back to Free Trial", callback_data="admin:trial", style=STYLE_RED)],
+            [
+                make_cancel_button(),
+                InlineKeyboardButton(text="⬅️ Back to Free Trial", callback_data="admin:trial", style=STYLE_BLUE),
+            ],
         ]
     )
 
@@ -537,7 +542,7 @@ def broadcast_target_keyboard() -> InlineKeyboardMarkup:
             [InlineKeyboardButton(text="👤 Users Only", callback_data="bc:tgt:users", style=STYLE_BLUE)],
             [InlineKeyboardButton(text="👥 Groups Only", callback_data="bc:tgt:groups", style=STYLE_BLUE)],
             [InlineKeyboardButton(text="🌐 Both (Users + Groups)", callback_data="bc:tgt:both", style=STYLE_GREEN)],
-            [InlineKeyboardButton(text="❌ Cancel", callback_data="bc:cancel", style=STYLE_RED)],
+            [make_cancel_button(callback_data="bc:cancel")],
         ]
     )
 
@@ -548,7 +553,7 @@ def broadcast_skip_cancel_keyboard(step: str) -> InlineKeyboardMarkup:
         inline_keyboard=[
             [
                 InlineKeyboardButton(text="⏭ Skip", callback_data=build_callback_data("bc", "skip", step), style=STYLE_BLUE),
-                InlineKeyboardButton(text="❌ Cancel", callback_data="bc:cancel", style=STYLE_RED),
+                make_cancel_button(callback_data="bc:cancel"),
             ]
         ]
     )
@@ -558,7 +563,7 @@ def broadcast_cancel_only_keyboard() -> InlineKeyboardMarkup:
     """Cancel-only keyboard used while awaiting button title or URL."""
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text="❌ Cancel", callback_data="bc:cancel", style=STYLE_RED)]
+            [make_cancel_button(callback_data="bc:cancel")]
         ]
     )
 
@@ -570,7 +575,7 @@ def broadcast_button_prompt_keyboard() -> InlineKeyboardMarkup:
             [InlineKeyboardButton(text="➕ Add Button", callback_data="bc:btn:add", style=STYLE_GREEN)],
             [
                 InlineKeyboardButton(text="⏭ Skip", callback_data="bc:skip:buttons", style=STYLE_BLUE),
-                InlineKeyboardButton(text="❌ Cancel", callback_data="bc:cancel", style=STYLE_RED),
+                make_cancel_button(callback_data="bc:cancel"),
             ],
         ]
     )
@@ -582,7 +587,7 @@ def broadcast_after_button_keyboard() -> InlineKeyboardMarkup:
         inline_keyboard=[
             [InlineKeyboardButton(text="➕ Add Another Button", callback_data="bc:btn:add", style=STYLE_BLUE)],
             [InlineKeyboardButton(text="✅ Preview & Send", callback_data="bc:preview", style=STYLE_GREEN)],
-            [InlineKeyboardButton(text="❌ Cancel", callback_data="bc:cancel", style=STYLE_RED)],
+            [make_cancel_button(callback_data="bc:cancel")],
         ]
     )
 
@@ -592,7 +597,7 @@ def broadcast_preview_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [InlineKeyboardButton(text="🚀 Send Broadcast", callback_data="bc:send", style=STYLE_GREEN)],
-            [InlineKeyboardButton(text="❌ Cancel", callback_data="bc:cancel", style=STYLE_RED)],
+            [make_cancel_button(callback_data="bc:cancel")],
         ]
     )
 
