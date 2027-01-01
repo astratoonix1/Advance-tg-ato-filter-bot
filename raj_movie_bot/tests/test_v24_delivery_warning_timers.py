@@ -266,15 +266,102 @@ class TestV24DeliveryWarningAndTimers(unittest.TestCase):
         asyncio.run(_run())
 
     def test_default_timers_and_global_callback_reset_wiring(self) -> None:
+        from services.auto_delete import LOW_CREDIT_AUTO_DELETE_SECONDS
+        from services.lucky_offer import LOW_CREDIT_DELAY_SECONDS
+
         self.assertEqual(START_WELCOME_AUTO_DELETE_SECONDS, 180)
         self.assertEqual(START_IDLE_RESET_SECONDS, 180.0)
         self.assertEqual(SEARCH_IDLE_DELETE_SECONDS, 120.0)
         self.assertEqual(SEARCH_IDLE_RESET_SECONDS, 120.0)
+        self.assertEqual(LOW_CREDIT_AUTO_DELETE_SECONDS, 300)
+        self.assertEqual(LOW_CREDIT_DELAY_SECONDS, 5.0)
 
         bot_src = (ROOT / "bot.py").read_text(encoding="utf-8")
         self.assertIn("reset_if_sliding_active(", bot_src)
         self.assertIn("SEARCH_IDLE_RESET_SECONDS", bot_src)
         self.assertIn("START_IDLE_RESET_SECONDS", bot_src)
+
+    def test_low_credit_delayed_5s_and_300s_not_shortened_by_menu_reset(self) -> None:
+        from services.auto_delete import (
+            LOW_CREDIT_AUTO_DELETE_SECONDS,
+            _SLIDING_DELETE_DEADLINES,
+            cancel_sliding_delete,
+            reset_if_sliding_active,
+            schedule_or_reset_delete,
+        )
+        from services.lucky_offer import LOW_CREDIT_DELAY_SECONDS, schedule_low_credit_reminder
+
+        async def _run() -> None:
+            events: list[str] = []
+            sent_msg = types.SimpleNamespace(chat=types.SimpleNamespace(id=88), message_id=901)
+
+            async def _fake_sleep(secs: float) -> None:
+                events.append(f"sleep:{secs}")
+
+            async def _fake_send(**kwargs):
+                events.append("send")
+                return sent_msg
+
+            bot = MagicMock(send_message=AsyncMock(side_effect=_fake_send), delete_message=AsyncMock())
+            repos = MagicMock(get_or_create_lucky_offer=AsyncMock(return_value=None))
+            settings = _make_settings()
+
+            # Admin/exempt and >2 remaining do NOT spawn a background task
+            self.assertIsNone(
+                schedule_low_credit_reminder(
+                    bot,
+                    chat_id=88,
+                    user_id=88,
+                    tier_info={"tier": "admin", "is_exempt": True, "remaining": 0, "extra_searches": 0},
+                    repos=repos,
+                    settings=settings,
+                )
+            )
+            self.assertIsNone(
+                schedule_low_credit_reminder(
+                    bot,
+                    chat_id=88,
+                    user_id=88,
+                    tier_info={"tier": "free", "remaining": 3, "extra_searches": 0},
+                    repos=repos,
+                    settings=settings,
+                )
+            )
+
+            # Free user with 2 credits -> non-blocking task sleeps 5.0s, then sends with 300s auto-delete
+            with patch("services.lucky_offer.asyncio.sleep", side_effect=_fake_sleep), patch(
+                "services.lucky_offer.schedule_object_delete"
+            ) as mock_del:
+                task = schedule_low_credit_reminder(
+                    bot,
+                    chat_id=88,
+                    user_id=88,
+                    tier_info={"tier": "free", "remaining": 2, "extra_searches": 0},
+                    repos=repos,
+                    settings=settings,
+                )
+                self.assertIsNotNone(task)
+                events.append("file_delivery_done")
+                await task
+
+            # File delivery finished BEFORE sleep:5.0 and send
+            self.assertEqual(events, ["file_delivery_done", f"sleep:{LOW_CREDIT_DELAY_SECONDS}", "send"])
+            mock_del.assert_called_once()
+            self.assertEqual(mock_del.call_args.kwargs["delay_seconds"], float(LOW_CREDIT_AUTO_DELETE_SECONDS))
+
+            # Sliding 180s menu reset must NOT shorten an active 300s low-credit timer
+            schedule_or_reset_delete(bot, 88, 901, delay_seconds=300.0)
+            before_deadline = _SLIDING_DELETE_DEADLINES[(88, 901)]
+            cb = types.SimpleNamespace(
+                bot=bot,
+                message=types.SimpleNamespace(chat=types.SimpleNamespace(id=88), message_id=901, delete=AsyncMock()),
+            )
+            reset_if_sliding_active(cb, delay_seconds=180.0)
+            after_deadline = _SLIDING_DELETE_DEADLINES[(88, 901)]
+            self.assertGreaterEqual(after_deadline, before_deadline - 0.5)
+            cancel_sliding_delete(88, 901)
+
+        asyncio.run(_run())
 
 
 if __name__ == "__main__":

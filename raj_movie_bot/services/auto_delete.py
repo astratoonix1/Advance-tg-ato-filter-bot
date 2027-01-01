@@ -37,11 +37,13 @@ START_WELCOME_AUTO_DELETE_SECONDS = 180
 START_IDLE_RESET_SECONDS = _env_float("START_IDLE_RESET_SECONDS", 180.0)
 SEARCH_IDLE_DELETE_SECONDS = _env_float("SEARCH_IDLE_DELETE_SECONDS", 120.0)
 SEARCH_IDLE_RESET_SECONDS = _env_float("SEARCH_IDLE_RESET_SECONDS", 120.0)
+LOW_CREDIT_AUTO_DELETE_SECONDS = 300
 TEMP_ALERT_AUTO_DELETE_SECONDS = 15
 
 _BACKGROUND_DELETE_TASKS: set[asyncio.Task[None]] = set()
 _PENDING_EPHEMERAL_KEYS: set[tuple[int, int]] = set()
 _SLIDING_DELETE_TASKS: dict[tuple[int, int], asyncio.Task[None]] = {}
+_SLIDING_DELETE_DEADLINES: dict[tuple[int, int], float] = {}
 
 
 def cancel_sliding_delete(chat_id: int, message_id: int) -> bool:
@@ -54,6 +56,7 @@ def cancel_sliding_delete(chat_id: int, message_id: int) -> bool:
     except Exception:
         pass
     task = _SLIDING_DELETE_TASKS.pop(key, None)
+    _SLIDING_DELETE_DEADLINES.pop(key, None)
     if task is not None and not task.done():
         task.cancel()
         return True
@@ -133,9 +136,11 @@ def schedule_or_reset_delete(
         finally:
             if _SLIDING_DELETE_TASKS.get(key) is current:
                 _SLIDING_DELETE_TASKS.pop(key, None)
+                _SLIDING_DELETE_DEADLINES.pop(key, None)
 
     task = loop.create_task(_delete_later())
     _SLIDING_DELETE_TASKS[key] = task
+    _SLIDING_DELETE_DEADLINES[key] = loop.time() + delay
     _BACKGROUND_DELETE_TASKS.add(task)
     task.add_done_callback(_BACKGROUND_DELETE_TASKS.discard)
     return task
@@ -181,8 +186,17 @@ def reset_if_sliding_active(
     mid = int(getattr(msg, "message_id", 0) or 0)
     if not has_sliding_delete(cid, mid):
         return None
+    effective_delay = float(delay_seconds or 0)
+    try:
+        deadline = _SLIDING_DELETE_DEADLINES.get((cid, mid))
+        if deadline is not None:
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining > effective_delay:
+                effective_delay = remaining
+    except RuntimeError:
+        pass
     bot_obj = bot or getattr(callback, "bot", None) or getattr(msg, "bot", None)
-    return schedule_or_reset_object_delete(msg, delay_seconds=delay_seconds, bot=bot_obj)
+    return schedule_or_reset_object_delete(msg, delay_seconds=effective_delay, bot=bot_obj)
 
 
 def schedule_object_delete(

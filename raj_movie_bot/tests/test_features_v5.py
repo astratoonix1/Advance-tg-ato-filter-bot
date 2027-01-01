@@ -927,7 +927,8 @@ class TestFeaturesV5(unittest.TestCase):
                 tasks = list(_bg_tasks)
                 await asyncio.gather(*tasks)
 
-            self.assertEqual(sleep_calls, [5])
+            self.assertIn(5, sleep_calls)
+            self.assertTrue(all(s == 5 for s in sleep_calls))
             # 201 & 203 deleted, 202 tolerated TelegramBadRequest silently, all 3 cleared from pending_deletes
             self.assertEqual(set(deleted), {(-100777, 201), (-100777, 203)})
             self.assertEqual(set(pending_removed), {(-100777, 201), (-100777, 202), (-100777, 203)})

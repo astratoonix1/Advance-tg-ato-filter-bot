@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
 from typing import Any
@@ -15,12 +16,14 @@ from typing import Any
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions
 
 from keyboards.styles import STYLE_BLUE, STYLE_GREEN
-from services.auto_delete import TEMP_ALERT_AUTO_DELETE_SECONDS, schedule_object_delete
+from services.auto_delete import LOW_CREDIT_AUTO_DELETE_SECONDS, schedule_object_delete
 from utils.group_redirect import build_private_redirect_url, resolve_bot_username
 from utils.time_utils import ensure_utc, utc_now
 
 logger = logging.getLogger(__name__)
 _NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
+LOW_CREDIT_DELAY_SECONDS: float = 5.0
+_bg_low_credit_tasks: set[asyncio.Task[Any]] = set()
 
 LOW_CREDIT_2_TEXT = (
     "┌─ Low Credit Alert ──────┐\n"
@@ -217,7 +220,7 @@ async def maybe_send_low_credit_reminder(
     repos: Any,
     settings: Any,
     is_group: bool = False,
-    auto_delete_seconds: float = float(TEMP_ALERT_AUTO_DELETE_SECONDS),
+    auto_delete_seconds: float = float(LOW_CREDIT_AUTO_DELETE_SECONDS),
 ) -> Any:
     """Send sleek 2-left, 1-left (+ Lucky Offer card), or 0-left reminder after quota consumption."""
     if bot is None or not chat_id or not user_id:
@@ -274,6 +277,62 @@ async def maybe_send_low_credit_reminder(
     if sent is not None and auto_delete_seconds > 0:
         schedule_object_delete(sent, delay_seconds=auto_delete_seconds, bot=bot)
     return sent
+
+
+def schedule_low_credit_reminder(
+    bot: Any,
+    *,
+    chat_id: int,
+    user_id: int,
+    tier_info: dict[str, Any] | None,
+    repos: Any,
+    settings: Any,
+    is_group: bool = False,
+    delay_seconds: float = LOW_CREDIT_DELAY_SECONDS,
+    auto_delete_seconds: float = float(LOW_CREDIT_AUTO_DELETE_SECONDS),
+) -> asyncio.Task[Any] | None:
+    """Schedule a non-blocking low-credit reminder sent after ``delay_seconds`` (default 5s).
+
+    Ensures the user receives their movie file and Important Warning first without blocking,
+    then delivers the reminder below with a 5-minute (300s) auto-delete timer.
+    """
+    if bot is None or not chat_id or not user_id:
+        return None
+    total_left = compute_total_remaining(tier_info)
+    if total_left is None or total_left > 2 or total_left < 0:
+        return None
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return None
+
+    async def _send_delayed() -> None:
+        try:
+            if delay_seconds > 0:
+                await asyncio.sleep(float(delay_seconds))
+            await maybe_send_low_credit_reminder(
+                bot,
+                chat_id=chat_id,
+                user_id=user_id,
+                tier_info=tier_info,
+                repos=repos,
+                settings=settings,
+                is_group=is_group,
+                auto_delete_seconds=auto_delete_seconds,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning(
+                "[LOW_CREDIT] Delayed reminder task failed for user_id=%s (%s).",
+                user_id,
+                type(exc).__name__,
+            )
+
+    task = loop.create_task(_send_delayed())
+    _bg_low_credit_tasks.add(task)
+    task.add_done_callback(_bg_low_credit_tasks.discard)
+    return task
 
 
 # ---------------------------------------------------------------------------

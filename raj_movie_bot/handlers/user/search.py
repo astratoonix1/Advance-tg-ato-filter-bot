@@ -62,7 +62,7 @@ from services.file_delivery import send_file_to_pm
 from services.force_sub import ForceSubscribeService
 from services.movie_requests import submit_movie_request
 from services.premium import PremiumService, format_quota_exceeded_text
-from services.lucky_offer import format_lucky_offer_card, get_or_roll_lucky_offer, maybe_send_low_credit_reminder
+from services.lucky_offer import format_lucky_offer_card, get_or_roll_lucky_offer, schedule_low_credit_reminder
 from utils.group_redirect import detect_private_redirect_topic, send_group_private_redirect
 from services.search_tracker import (
     build_google_search_url,
@@ -486,7 +486,7 @@ async def execute_search_screen(
                 None,
             )
         if bot is not None:
-            await maybe_send_low_credit_reminder(
+            schedule_low_credit_reminder(
                 bot,
                 chat_id=user_id,
                 user_id=user_id,
@@ -1539,7 +1539,7 @@ async def handle_file_delivery_callback(
     )
     if res["ok"]:
         if charged_now and tier_info_after is not None:
-            await maybe_send_low_credit_reminder(
+            schedule_low_credit_reminder(
                 bot,
                 chat_id=uid,
                 user_id=uid,

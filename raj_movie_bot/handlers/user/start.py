@@ -511,9 +511,9 @@ async def cmd_start(
                     link_preview_options=_NO_PREVIEW,
                 )
                 return
-            from services.lucky_offer import maybe_send_low_credit_reminder
+            from services.lucky_offer import schedule_low_credit_reminder
 
-            await maybe_send_low_credit_reminder(
+            schedule_low_credit_reminder(
                 bot,
                 chat_id=uid,
                 user_id=uid,
@@ -677,9 +677,9 @@ async def cmd_start(
                 schedule_object_delete(sent_nf, delay_seconds=TEMP_ALERT_AUTO_DELETE_SECONDS, bot=bot)
                 return
             if charged_now and tier_info_after is not None:
-                from services.lucky_offer import maybe_send_low_credit_reminder
+                from services.lucky_offer import schedule_low_credit_reminder
 
-                await maybe_send_low_credit_reminder(
+                schedule_low_credit_reminder(
                     bot,
                     chat_id=uid,
                     user_id=uid,
