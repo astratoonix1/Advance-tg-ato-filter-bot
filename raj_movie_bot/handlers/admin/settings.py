@@ -20,6 +20,7 @@ from keyboards.styles import (
     normalize_button_style_mode,
     set_button_style_mode,
 )
+from middlewares.chat_mode import resolve_chat_mode
 from utils.content_protect import set_protect_content_enabled
 from utils.log_channel import LogChannelService
 from utils.pagination import parse_callback_data
@@ -37,9 +38,13 @@ async def _render_settings(repos: DatabaseRepositories) -> tuple[str, object]:
     set_button_style_mode(style_mode)
     protect_on = set_protect_content_enabled(flags.get("protect_content", False))
     ai_on = bool(flags.get("ai_assistant_enabled", True))
+    group_mode_on, private_mode_on, chat_mode_label = resolve_chat_mode(flags)
     style_label = "Colorful" if style_mode == BUTTON_STYLE_COLORFUL else "Clean White"
     text = (
         "<b>⚙️ 𝗥𝗨𝗡𝗧𝗜𝗠𝗘 𝗦𝗘𝗧𝗧𝗜𝗡𝗚𝗦</b>\n━━━━━━━━━━━━━━━━\n"
+        f"▸ Chat Mode: <b>{chat_mode_label}</b>\n"
+        f"▸ Group Chat Mode: <b>{'ON' if group_mode_on else 'OFF'}</b>\n"
+        f"▸ Private Chat Mode: <b>{'ON' if private_mode_on else 'OFF'}</b>\n"
         f"▸ Maintenance Mode: <b>{'ON' if flags.get('maintenance_mode') else 'OFF'}</b>\n"
         f"▸ Force-Subscribe: <b>{'ON' if flags.get('force_sub_enabled') else 'OFF'}</b>\n"
         f"▸ Fuzzy Search: <b>{'ON' if flags.get('fuzzy_search_enabled', True) else 'OFF'}</b>\n"
@@ -64,6 +69,8 @@ async def _render_settings(repos: DatabaseRepositories) -> tuple[str, object]:
         button_style_mode=style_mode,
         protect_content=protect_on,
         ai_assistant_enabled=ai_on,
+        group_chat_mode=group_mode_on,
+        private_chat_mode=private_mode_on,
     )
     return text, kb
 
@@ -92,12 +99,15 @@ async def cb_toggle_flag(
         "update_channel_autopost": True,
         "protect_content": False,
         "ai_assistant_enabled": True,
+        "group_chat_mode": True,
+        "private_chat_mode": True,
     }
     if flag != "button_style_mode" and flag not in allowed_defaults:
         await callback.answer("Unknown setting.", show_alert=True)
         return
 
     flags = await repos.get_setting("runtime_flags", {}) or {}
+    extra_updates: dict[str, bool] = {}
     if flag == "button_style_mode":
         current_mode = normalize_button_style_mode(flags.get("button_style_mode", BUTTON_STYLE_COLORFUL))
         new_val = BUTTON_STYLE_DEFAULT if current_mode == BUTTON_STYLE_COLORFUL else BUTTON_STYLE_COLORFUL
@@ -106,6 +116,10 @@ async def cb_toggle_flag(
         answer_text = f"Buttons: {value_display}"
     else:
         new_val = not bool(flags.get(flag, allowed_defaults[flag]))
+        if flag == "group_chat_mode" and not new_val and not bool(flags.get("private_chat_mode", True)):
+            extra_updates["private_chat_mode"] = True
+        elif flag == "private_chat_mode" and not new_val and not bool(flags.get("group_chat_mode", True)):
+            extra_updates["group_chat_mode"] = True
         if flag == "protect_content":
             set_protect_content_enabled(new_val)
         value_display = "ON" if new_val else "OFF"
@@ -118,12 +132,22 @@ async def cb_toggle_flag(
                 else (
                     f"AI Assistant: {value_display}"
                     if flag == "ai_assistant_enabled"
-                    else f"{flag}: {value_display}"
+                    else (
+                        f"Group Mode: {value_display}"
+                        if flag == "group_chat_mode"
+                        else (
+                            f"Private Mode: {value_display}"
+                            if flag == "private_chat_mode"
+                            else f"{flag}: {value_display}"
+                        )
+                    )
                 )
             )
         )
 
     await repos.update_setting_field("runtime_flags", flag, new_val)
+    for k, v in extra_updates.items():
+        await repos.update_setting_field("runtime_flags", k, v)
     if flag == "force_sub_enabled":
         await repos.update_setting_field("runtime_flags", "force_sub_manual_off", not bool(new_val))
     if cache is not None:

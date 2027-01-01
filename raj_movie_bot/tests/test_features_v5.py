@@ -28,6 +28,8 @@ def _install_stubs() -> None:
         aiogram.F = MagicMock()
         sys.modules["aiogram"] = aiogram
     aiogram_mod = sys.modules["aiogram"]
+    if not hasattr(aiogram_mod, "BaseMiddleware"):
+        aiogram_mod.BaseMiddleware = object
 
     class _FakeHandlerRegistry:
         def __call__(self, *args, **kwargs):
@@ -133,6 +135,7 @@ def _install_stubs() -> None:
         "BufferedInputFile",
         "CallbackQuery",
         "Message",
+        "TelegramObject",
         "MessageOriginChannel",
         "ChatMemberUpdated",
         "BotCommand",

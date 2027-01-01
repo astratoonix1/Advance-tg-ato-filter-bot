@@ -167,6 +167,7 @@ class Settings:
     search_idle_delete_seconds: float = 30.0
     search_idle_reset_seconds: float = 30.0
     start_idle_reset_seconds: float = 180.0
+    anti_link_exempt_admins: bool = False
 
     # Payments (Manual Verification Only)
     payment_qr_url: str = "assets/upi_qr.png"
@@ -344,6 +345,7 @@ def load_settings(env_file: Path | None = None, *, validate: bool = True) -> Set
         start_idle_reset_seconds=_parse_float(
             os.getenv("START_IDLE_RESET_SECONDS"), 180.0, min_value=0.0, name="START_IDLE_RESET_SECONDS"
         ),
+        anti_link_exempt_admins=_parse_bool(os.getenv("ANTI_LINK_EXEMPT_ADMINS"), False),
         payment_qr_url=(os.getenv("PAYMENT_QR_URL") or "assets/upi_qr.png").strip(),
         upi_id=resolved_upi,
         payment_note=os.getenv("PAYMENT_NOTE", "").strip(),

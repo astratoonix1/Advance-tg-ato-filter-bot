@@ -75,6 +75,8 @@ def admin_settings_keyboard(
     button_style_mode: str = BUTTON_STYLE_COLORFUL,
     protect_content: bool = False,
     ai_assistant_enabled: bool = True,
+    group_chat_mode: bool = True,
+    private_chat_mode: bool = True,
 ) -> InlineKeyboardMarkup:
     maint_label = "Maintenance: ON" if maintenance_mode else "Maintenance: OFF"
     fsub_label = "Force-Sub: ON" if force_sub_enabled else "Force-Sub: OFF"
@@ -89,11 +91,25 @@ def admin_settings_keyboard(
     )
     protect_label = "🔒 Protect Content: ON" if protect_content else "🔓 Protect Content: OFF"
     ai_label = "🤖 AI Assistant: ON" if ai_assistant_enabled else "🤖 AI Assistant: OFF"
+    group_mode_label = "👥 Group Mode: ON" if group_chat_mode else "👥 Group Mode: OFF"
+    private_mode_label = "💬 Private Mode: ON" if private_chat_mode else "💬 Private Mode: OFF"
     normalized_style = normalize_button_style_mode(button_style_mode)
     is_colorful = normalized_style == BUTTON_STYLE_COLORFUL
     btn_style_label = "🎨 Buttons: Colorful" if is_colorful else "⚪ Buttons: Clean White"
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text=group_mode_label,
+                    callback_data="admin:toggle:group_chat_mode",
+                    style=STYLE_GREEN if group_chat_mode else STYLE_RED,
+                ),
+                InlineKeyboardButton(
+                    text=private_mode_label,
+                    callback_data="admin:toggle:private_chat_mode",
+                    style=STYLE_GREEN if private_chat_mode else STYLE_RED,
+                ),
+            ],
             [
                 InlineKeyboardButton(
                     text=maint_label,

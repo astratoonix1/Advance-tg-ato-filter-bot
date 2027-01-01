@@ -8,6 +8,7 @@
 
 from middlewares.anti_link import AntiLinkMiddleware
 from middlewares.auth import AuthContextMiddleware
+from middlewares.chat_mode import ChatModeMiddleware
 from middlewares.error_handler import ErrorLoggingMiddleware
 from middlewares.force_sub import ForceSubscribeMiddleware
 from middlewares.i18n import I18nMiddleware
@@ -16,6 +17,7 @@ from middlewares.throttle import ThrottleMiddleware
 __all__ = [
     "AntiLinkMiddleware",
     "AuthContextMiddleware",
+    "ChatModeMiddleware",
     "ErrorLoggingMiddleware",
     "ForceSubscribeMiddleware",
     "I18nMiddleware",

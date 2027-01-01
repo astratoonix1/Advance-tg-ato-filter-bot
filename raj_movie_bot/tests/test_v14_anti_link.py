@@ -24,8 +24,17 @@ from services.anti_link import (
 from utils.log_channel import LogChannelService
 
 
-def _make_settings(*, owner_id: int = 100, admin_ids: tuple[int, ...] = (200,)) -> SimpleNamespace:
-    return SimpleNamespace(owner_id=owner_id, admin_ids=admin_ids)
+def _make_settings(
+    *,
+    owner_id: int = 100,
+    admin_ids: tuple[int, ...] = (200,),
+    anti_link_exempt_admins: bool = False,
+) -> SimpleNamespace:
+    return SimpleNamespace(
+        owner_id=owner_id,
+        admin_ids=admin_ids,
+        anti_link_exempt_admins=anti_link_exempt_admins,
+    )
 
 
 def _group_msg(
@@ -183,7 +192,7 @@ class TestGroupAntiLink(unittest.TestCase):
                 await enforce_group_anti_link(
                     bot,
                     _group_msg(text="https://owner.link", user_id=100),
-                    settings=_make_settings(owner_id=100),
+                    settings=_make_settings(owner_id=100, anti_link_exempt_admins=True),
                     log_channel=log_ch,
                 )
             )
@@ -192,7 +201,7 @@ class TestGroupAntiLink(unittest.TestCase):
                 await enforce_group_anti_link(
                     bot,
                     _group_msg(text="https://admin.link", user_id=200),
-                    settings=_make_settings(admin_ids=(200,)),
+                    settings=_make_settings(admin_ids=(200,), anti_link_exempt_admins=True),
                     log_channel=log_ch,
                 )
             )
@@ -201,7 +210,7 @@ class TestGroupAntiLink(unittest.TestCase):
                 await enforce_group_anti_link(
                     bot,
                     _group_msg(text="https://anon.link", user_id=9999, sender_chat=SimpleNamespace(id=-100777888)),
-                    settings=_make_settings(),
+                    settings=_make_settings(anti_link_exempt_admins=True),
                     log_channel=log_ch,
                 )
             )
@@ -211,7 +220,7 @@ class TestGroupAntiLink(unittest.TestCase):
                 await enforce_group_anti_link(
                     bot,
                     _group_msg(text="https://grpadmin.link", user_id=300),
-                    settings=_make_settings(),
+                    settings=_make_settings(anti_link_exempt_admins=True),
                     log_channel=log_ch,
                 )
             )
@@ -221,7 +230,7 @@ class TestGroupAntiLink(unittest.TestCase):
                 await enforce_group_anti_link(
                     bot,
                     _group_msg(text="https://creator.link", user_id=301),
-                    settings=_make_settings(),
+                    settings=_make_settings(anti_link_exempt_admins=True),
                     log_channel=log_ch,
                 )
             )

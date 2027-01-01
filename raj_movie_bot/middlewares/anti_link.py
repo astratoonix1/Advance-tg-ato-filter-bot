@@ -4,7 +4,7 @@
 #                             Keep original copyright & creator credit intact.
 # ---------------------------------------------------------------------------
 
-"""Outer middleware enforcing Group Anti-Link protection on messages and edited messages."""
+"""Highest-priority outer middleware enforcing universal Group Anti-Link protection."""
 
 from __future__ import annotations
 
@@ -38,7 +38,12 @@ class AntiLinkMiddleware(BaseMiddleware):
         data: Dict[str, Any],
     ) -> Any:
         bot: Bot | None = data.get("bot")
-        if isinstance(event, Message) and bot is not None:
+        if bot is None:
+            bot = getattr(event, "bot", None)
+        is_msg = isinstance(event, Message) or (
+            hasattr(event, "chat") and hasattr(event, "message_id")
+        )
+        if is_msg and bot is not None:
             blocked = await enforce_group_anti_link(
                 bot,
                 event,
