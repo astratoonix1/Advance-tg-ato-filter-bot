@@ -265,12 +265,17 @@ def _build_topup_caption(
     payment_note: str,
     instructions: str,
     t: Translator | None = None,
+    lucky_offer: dict | None = None,
 ) -> str:
     """Build clean HTML caption for the Search Top-Up INR QR code card."""
+    from services.lucky_offer import apply_lucky_offer_to_pack
+
+    priced = apply_lucky_offer_to_pack(pack, lucky_offer)
     base = int(pack.get("base_searches", 0))
     bonus = int(pack.get("bonus_searches", 0))
-    total = int(pack.get("total_searches", base + bonus))
-    amount_text = escape_html(format_amount(int(pack.get("price", 0)), str(pack.get("currency", "INR"))))
+    total = int(priced["total_searches"])
+    currency = str(pack.get("currency", "INR"))
+    amount_text = escape_html(format_amount(int(priced["final_price"]), currency))
     bonus_line = tr(t, "topup_bonus_suffix", bonus=bonus) if bonus > 0 else ""
 
     lines = [
@@ -283,6 +288,12 @@ def _build_topup_caption(
             amount=amount_text,
         ),
     ]
+    if priced.get("applied"):
+        orig_text = escape_html(format_amount(int(priced["original_price"]), currency))
+        lines.append(
+            f"🎲 <b>Lucky Offer Applied:</b> <code>+{int(priced['lucky_bonus'])} FREE</code> searches · "
+            f"<b>{int(priced['discount_percent'])}% OFF</b> (<s>{orig_text}</s> → <b>{amount_text}</b>)"
+        )
     if upi_id:
         lines.append("\n" + tr(t, "upi_id_copy_label", upi_id=escape_html(upi_id)))
     if payment_note:
@@ -528,11 +539,25 @@ async def cb_topup_menu(
     pay_cfg = await repos.get_setting("payment_config", {}) or {}
     upi_display = str(settings.upi_id or pay_cfg.get("upi_id") or _DEFAULT_UPI_ID).strip()
 
-    lines = [
-        tr(t, "topup_header_text", balance=balance),
-    ]
+    from services.lucky_offer import apply_lucky_offer_to_pack, format_lucky_offer_card, get_or_roll_lucky_offer
+
+    active_offer = await get_or_roll_lucky_offer(repos, settings, callback.from_user.id)
+    lines: list[str] = []
+    if active_offer:
+        lines.append(format_lucky_offer_card(active_offer))
+        lines.append("")
+    lines.append(tr(t, "topup_header_text", balance=balance))
     for pack in TOPUP_PACKS:
-        lines.append(format_topup_showcase_line(pack))
+        priced = apply_lucky_offer_to_pack(pack, active_offer)
+        if priced.get("applied"):
+            orig_amt = escape_html(format_amount(int(priced["original_price"]), str(pack.get("currency", "INR"))))
+            new_amt = escape_html(format_amount(int(priced["final_price"]), str(pack.get("currency", "INR"))))
+            lines.append(
+                f"▸ ⚡ <b>{int(pack['base_searches'])} Searches</b> — <s>{orig_amt}</s> <code>{new_amt}</code>"
+                f" 🎲 <i>(+{int(priced['lucky_bonus'])} Lucky Free)</i> · <b>{int(priced['total_searches'])} total</b>"
+            )
+        else:
+            lines.append(format_topup_showcase_line(pack))
     lines.append("━━━━━━━━━━━━━━━━━━")
     if upi_display:
         lines.append(tr(t, "upi_id_label", upi_id=escape_html(upi_display)))
@@ -598,12 +623,16 @@ async def cb_select_topup(
     await state.set_state(PaymentForm.waiting_reference)
     await state.update_data(plan_id=pack["pack_id"], payment_type="topup")
 
+    from services.lucky_offer import get_existing_lucky_offer
+
+    active_offer = await get_existing_lucky_offer(repos, callback.from_user.id)
     caption = _build_topup_caption(
         pack,
         upi_id=upi_id,
         payment_note=payment_note,
         instructions=instructions,
         t=t,
+        lucky_offer=active_offer,
     )
     kb = topup_qr_keyboard(str(pack["pack_id"]), t=t)
     await _send_payment_qr_card(

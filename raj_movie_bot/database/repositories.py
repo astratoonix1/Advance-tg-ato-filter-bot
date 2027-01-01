@@ -303,6 +303,84 @@ class DatabaseRepositories:
             return False, current
         return True, max(0, int(updated.get("extra_searches", 0) or 0))
 
+    async def get_active_lucky_offer(self, user_id: int) -> dict[str, Any] | None:
+        """Return active, unexpired, unclaimed Lucky Offer saved on the user record."""
+        from utils.time_utils import ensure_utc
+
+        doc = await self.db[Collections.USERS].find_one(
+            {"user_id": int(user_id)},
+            {"lucky_offer": 1},
+        )
+        offer = (doc or {}).get("lucky_offer")
+        if not isinstance(offer, dict) or offer.get("claimed"):
+            return None
+        expires_at = offer.get("expires_at")
+        if expires_at is None:
+            return None
+        if ensure_utc(expires_at) <= utc_now():
+            return None
+        return dict(offer)
+
+    async def get_or_create_lucky_offer(
+        self,
+        user_id: int,
+        *,
+        bonus_min: int = 1,
+        bonus_max: int = 10,
+        discount_choices: tuple[int, ...] = (10, 15, 20),
+        expiry_minutes: int = 60,
+    ) -> dict[str, Any]:
+        """Return existing active Lucky Offer or roll & persist a new one (prevents refresh cheating)."""
+        import random
+        from datetime import timedelta
+
+        existing = await self.get_active_lucky_offer(user_id)
+        if existing is not None:
+            return existing
+
+        low_b = max(1, int(bonus_min))
+        high_b = max(low_b, int(bonus_max))
+        safe_discounts = tuple(int(d) for d in discount_choices if 0 < int(d) <= 90) or (10, 15, 20)
+        safe_expiry = max(1, int(expiry_minutes))
+        now = utc_now()
+        offer: dict[str, Any] = {
+            "lucky_bonus": random.randint(low_b, high_b),
+            "discount_percent": random.choice(safe_discounts),
+            "expiry_minutes": safe_expiry,
+            "created_at": now,
+            "expires_at": now + timedelta(minutes=safe_expiry),
+            "claimed": False,
+        }
+        await self.db[Collections.USERS].update_one(
+            {"user_id": int(user_id)},
+            {
+                "$set": {"lucky_offer": offer, "last_active_at": now},
+                "$setOnInsert": {
+                    "user_id": int(user_id),
+                    "first_name": "User",
+                    "last_name": "",
+                    "username": "",
+                    "language": "en",
+                    "is_banned": False,
+                    "ban_reason": "",
+                    "daily_searches": 0,
+                    "daily_search_date": today_key(now),
+                    "total_searches": 0,
+                    "extra_searches": 0,
+                    "joined_at": now,
+                },
+            },
+            upsert=True,
+        )
+        return dict(offer)
+
+    async def mark_lucky_offer_claimed(self, user_id: int) -> None:
+        """Mark the user's current Lucky Offer as claimed after admin payment approval."""
+        await self.db[Collections.USERS].update_one(
+            {"user_id": int(user_id)},
+            {"$set": {"lucky_offer.claimed": True, "lucky_offer.claimed_at": utc_now()}},
+        )
+
     async def increment_user_search(self, user_id: int) -> int:
         """Atomically increment daily & total searches, resetting on a new IST day."""
         day = today_key()
@@ -525,6 +603,20 @@ class DatabaseRepositories:
 
     async def get_file_by_fingerprint(self, fingerprint: str) -> dict[str, Any] | None:
         return await self.db[Collections.FILES].find_one({"fingerprint": fingerprint})
+
+    async def get_file_by_unique_id(self, file_unique_id: str) -> dict[str, Any] | None:
+        clean_uid = str(file_unique_id or "").strip()
+        if not clean_uid:
+            return None
+        return await self.db[Collections.FILES].find_one({"file_unique_id": clean_uid})
+
+    async def file_exists_by_identity(self, *, file_unique_id: str = "", fingerprint: str = "") -> bool:
+        """Fast pre-clone duplicate check against fingerprint or Telegram file_unique_id."""
+        if fingerprint and await self.get_file_by_fingerprint(fingerprint):
+            return True
+        if file_unique_id and await self.get_file_by_unique_id(file_unique_id):
+            return True
+        return False
 
     async def increment_file_access(self, fingerprint: str) -> None:
         await self.db[Collections.FILES].update_one(
@@ -798,6 +890,8 @@ class DatabaseRepositories:
         proof_file_id: str = "",
         payment_type: str = "premium",
         topup_searches: int = 0,
+        lucky_bonus: int = 0,
+        discount_percent: int = 0,
         status_chat_id: int = 0,
         status_message_id: int = 0,
     ) -> dict[str, Any]:
@@ -809,6 +903,8 @@ class DatabaseRepositories:
             "plan_id": plan_id,
             "payment_type": str(payment_type or "premium"),
             "topup_searches": max(0, int(topup_searches or 0)),
+            "lucky_bonus": max(0, int(lucky_bonus or 0)),
+            "discount_percent": max(0, int(discount_percent or 0)),
             "duration_days": duration_days,
             "amount": amount,
             "currency": currency,

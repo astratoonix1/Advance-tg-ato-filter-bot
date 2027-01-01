@@ -35,6 +35,9 @@ def admin_dashboard_keyboard(*, is_owner: bool = False) -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="🗂 Indexing Jobs", callback_data="index:jobs", style=STYLE_BLUE),
         ],
         [
+            InlineKeyboardButton(text="📥 Clone & Index to DB", callback_data="index:clone:help", style=STYLE_GREEN),
+        ],
+        [
             InlineKeyboardButton(text="👥 Manage Users", callback_data="users:list:1", style=STYLE_BLUE),
             InlineKeyboardButton(text="💳 Pending Payments", callback_data="admin:payments", style=STYLE_GREEN),
         ],
@@ -224,9 +227,18 @@ def forward_index_confirm_keyboard(
         rows.append(
             [
                 InlineKeyboardButton(
+                    text=f"📥 Clone & Index to My DB (1 → {last_msg_id})",
+                    callback_data=build_callback_data("index", "clone", channel_id, 1, last_msg_id),
+                    style=STYLE_GREEN,
+                )
+            ]
+        )
+        rows.append(
+            [
+                InlineKeyboardButton(
                     text="➕ Add as Auto-Index DB Channel",
                     callback_data=build_callback_data("channels", "adddb", channel_id),
-                    style=STYLE_GREEN,
+                    style=STYLE_BLUE,
                 )
             ]
         )

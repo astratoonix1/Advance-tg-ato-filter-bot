@@ -56,6 +56,7 @@ from services.file_delivery import send_file_to_pm
 from services.force_sub import ForceSubscribeService
 from services.movie_requests import submit_movie_request
 from services.premium import PremiumService, format_quota_exceeded_text
+from services.lucky_offer import format_lucky_offer_card, get_or_roll_lucky_offer, maybe_send_low_credit_reminder
 from utils.group_redirect import detect_private_redirect_topic, send_group_private_redirect
 from services.search_tracker import (
     build_google_search_url,
@@ -468,10 +469,25 @@ async def execute_search_screen(
         if not allowed:
             if tier_info.get("error"):
                 return tr(t, "quota_error_text"), None, None
+            exceeded_text = format_quota_exceeded_text(tier_info["daily_limit"], t=t)
+            if not is_group and bot is not None:
+                offer = await get_or_roll_lucky_offer(repos, settings, user_id)
+                if offer:
+                    exceeded_text = f"{exceeded_text}\n\n{format_lucky_offer_card(offer)}"
             return (
-                format_quota_exceeded_text(tier_info["daily_limit"], t=t),
+                exceeded_text,
                 quota_exceeded_keyboard(is_group=is_group, t=t),
                 None,
+            )
+        if bot is not None and not is_group:
+            await maybe_send_low_credit_reminder(
+                bot,
+                chat_id=user_id,
+                user_id=user_id,
+                tier_info=tier_info,
+                repos=repos,
+                settings=settings,
+                is_group=False,
             )
 
     query_hash = _query_token(query)
@@ -1482,8 +1498,13 @@ async def handle_file_delivery_callback(
             await callback.answer(tr(t, "quota_expired_toast", "Free quota expired."), show_alert=True)
             if callback.message:
                 try:
+                    exceeded_text = format_quota_exceeded_text(tier_info["daily_limit"], t=t)
+                    if not is_group:
+                        offer = await get_or_roll_lucky_offer(repos, settings, uid)
+                        if offer:
+                            exceeded_text = f"{exceeded_text}\n\n{format_lucky_offer_card(offer)}"
                     await callback.message.answer(
-                        format_quota_exceeded_text(tier_info["daily_limit"], t=t),
+                        exceeded_text,
                         reply_markup=quota_exceeded_keyboard(is_group=is_group, t=t),
                         link_preview_options=_NO_PREVIEW,
                     )
@@ -1491,6 +1512,16 @@ async def handle_file_delivery_callback(
                     pass
             return
         charged_now = True
+        rem_chat_id = callback.message.chat.id if (callback.message and getattr(callback.message, "chat", None)) else uid
+        await maybe_send_low_credit_reminder(
+            bot,
+            chat_id=rem_chat_id,
+            user_id=uid,
+            tier_info=tier_info,
+            repos=repos,
+            settings=settings,
+            is_group=is_group,
+        )
 
     res = await send_file_to_pm(
         bot,

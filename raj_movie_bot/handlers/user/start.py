@@ -327,14 +327,29 @@ async def cmd_start(
         if payload_low in ("wallet", "topup"):
             from handlers.user.payments import _DEFAULT_UPI_ID, _maybe_start_font_animation
             from keyboards.user_kb import topup_keyboard
-            from payments.plans import TOPUP_PACKS, format_topup_showcase_line
+            from payments.plans import TOPUP_PACKS, format_amount, format_topup_showcase_line
+            from services.lucky_offer import apply_lucky_offer_to_pack, format_lucky_offer_card, get_or_roll_lucky_offer
 
             balance = await repos.get_extra_searches(uid)
             pay_cfg = await repos.get_setting("payment_config", {}) or {}
             upi_display = str(getattr(settings, "upi_id", "") or pay_cfg.get("upi_id") or _DEFAULT_UPI_ID).strip()
-            lines = [tr(t, "topup_header_text", balance=balance)]
+            active_offer = await get_or_roll_lucky_offer(repos, settings, uid)
+            lines: list[str] = []
+            if active_offer:
+                lines.append(format_lucky_offer_card(active_offer))
+                lines.append("")
+            lines.append(tr(t, "topup_header_text", balance=balance))
             for pack in TOPUP_PACKS:
-                lines.append(format_topup_showcase_line(pack))
+                priced = apply_lucky_offer_to_pack(pack, active_offer)
+                if priced.get("applied"):
+                    orig_amt = escape_html(format_amount(int(priced["original_price"]), str(pack.get("currency", "INR"))))
+                    new_amt = escape_html(format_amount(int(priced["final_price"]), str(pack.get("currency", "INR"))))
+                    lines.append(
+                        f"▸ ⚡ <b>{int(pack['base_searches'])} Searches</b> — <s>{orig_amt}</s> <code>{new_amt}</code>"
+                        f" 🎲 <i>(+{int(priced['lucky_bonus'])} Lucky Free)</i> · <b>{int(priced['total_searches'])} total</b>"
+                    )
+                else:
+                    lines.append(format_topup_showcase_line(pack))
             lines.append("━━━━━━━━━━━━━━━━━━")
             if upi_display:
                 lines.append(tr(t, "upi_id_label", upi_id=escape_html(upi_display)))
@@ -415,6 +430,17 @@ async def cmd_start(
                     link_preview_options=_NO_PREVIEW,
                 )
                 return
+            from services.lucky_offer import maybe_send_low_credit_reminder
+
+            await maybe_send_low_credit_reminder(
+                bot,
+                chat_id=uid,
+                user_id=uid,
+                tier_info=tier_info,
+                repos=repos,
+                settings=settings,
+                is_group=False,
+            )
             post = await repos.get_update_post_by_token(mv_token) if mv_token else None
             if post and post.get("query"):
                 from handlers.user.search import execute_search_screen
@@ -543,6 +569,17 @@ async def cmd_start(
                     )
                     return
                 charged_now = True
+                from services.lucky_offer import maybe_send_low_credit_reminder
+
+                await maybe_send_low_credit_reminder(
+                    bot,
+                    chat_id=uid,
+                    user_id=uid,
+                    tier_info=tier_info,
+                    repos=repos,
+                    settings=settings,
+                    is_group=False,
+                )
 
             res = await send_file_to_pm(
                 bot,

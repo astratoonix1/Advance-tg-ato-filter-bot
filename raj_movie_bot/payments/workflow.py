@@ -76,19 +76,36 @@ class PaymentWorkflow:
                 raise ValueError("Selected search top-up pack is not available.")
             amount = int(pack.get("price", 0))
             total_searches = int(pack.get("total_searches", 0))
+            lucky_bonus = 0
+            discount_percent = 0
+            get_offer = getattr(self._repos, "get_active_lucky_offer", None)
+            if callable(get_offer):
+                from services.lucky_offer import apply_lucky_offer_to_pack
+
+                offer = await get_offer(user_id)
+                priced = apply_lucky_offer_to_pack(pack, offer)
+                if priced.get("applied"):
+                    amount = int(priced["final_price"])
+                    total_searches = int(priced["total_searches"])
+                    lucky_bonus = int(priced["lucky_bonus"])
+                    discount_percent = int(priced["discount_percent"])
             if amount <= 0 or total_searches <= 0:
                 raise ValueError("Selected search top-up pack has invalid pricing configuration.")
-            payment = await self._repos.create_payment_request(
-                user_id=user_id,
-                plan_id=str(pack["pack_id"]),
-                duration_days=0,
-                amount=amount,
-                currency=str(pack.get("currency", "INR")),
-                reference_id=clean_ref,
-                proof_file_id=proof_file_id,
-                payment_type="topup",
-                topup_searches=total_searches,
-            )
+            create_kwargs: dict[str, Any] = {
+                "user_id": user_id,
+                "plan_id": str(pack["pack_id"]),
+                "duration_days": 0,
+                "amount": amount,
+                "currency": str(pack.get("currency", "INR")),
+                "reference_id": clean_ref,
+                "proof_file_id": proof_file_id,
+                "payment_type": "topup",
+                "topup_searches": total_searches,
+            }
+            if lucky_bonus or discount_percent:
+                create_kwargs["lucky_bonus"] = lucky_bonus
+                create_kwargs["discount_percent"] = discount_percent
+            payment = await self._repos.create_payment_request(**create_kwargs)
             await self._repos.log_activity(
                 "payment_submitted",
                 f"Top-up payment {payment['payment_id']} submitted for {pack['pack_id']} by user {user_id}.",
@@ -98,6 +115,8 @@ class PaymentWorkflow:
                     "amount": payment["amount"],
                     "payment_type": "topup",
                     "topup_searches": total_searches,
+                    "lucky_bonus": lucky_bonus,
+                    "discount_percent": discount_percent,
                 },
             )
             return payment
@@ -157,10 +176,15 @@ class PaymentWorkflow:
 
         pack = get_topup_pack(str(updated["plan_id"]))
         if str(updated.get("payment_type") or "") == "topup" or pack is not None:
-            total_searches = int(pack["total_searches"]) if pack else int(updated.get("topup_searches", 0))
+            saved_total = int(updated.get("topup_searches", 0) or 0)
+            total_searches = saved_total if saved_total > 0 else (int(pack["total_searches"]) if pack else 0)
             if total_searches <= 0:
                 raise ValueError("Invalid top-up search amount.")
             new_balance = await self._repos.add_extra_searches(int(updated["user_id"]), total_searches)
+            if int(updated.get("lucky_bonus", 0) or 0) > 0 or int(updated.get("discount_percent", 0) or 0) > 0:
+                mark_claimed = getattr(self._repos, "mark_lucky_offer_claimed", None)
+                if callable(mark_claimed):
+                    await mark_claimed(int(updated["user_id"]))
             await self._repos.log_activity(
                 "topup_approved",
                 f"Admin {admin_id} approved top-up {payment_id} (+{total_searches} searches) for user {updated['user_id']}.",
@@ -169,6 +193,8 @@ class PaymentWorkflow:
                     "payment_id": payment_id,
                     "added_searches": total_searches,
                     "extra_searches": new_balance,
+                    "lucky_bonus": int(updated.get("lucky_bonus", 0) or 0),
+                    "discount_percent": int(updated.get("discount_percent", 0) or 0),
                 },
             )
             return updated, {

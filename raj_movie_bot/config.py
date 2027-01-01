@@ -158,6 +158,10 @@ class Settings:
     history_limit_premium: int = 100
     rate_limit_messages: int = 8
     rate_limit_window_seconds: int = 10
+    lucky_offer_expiry_minutes: int = 60
+    lucky_offer_bonus_min: int = 1
+    lucky_offer_bonus_max: int = 10
+    lucky_offer_discounts: Tuple[int, ...] = (10, 15, 20)
     auto_delete_minutes: int = 3
     premium_auto_delete_minutes: int = 220
     search_idle_delete_seconds: float = 30.0
@@ -315,6 +319,18 @@ def load_settings(env_file: Path | None = None, *, validate: bool = True) -> Set
         history_limit_premium=_parse_int(os.getenv("HISTORY_LIMIT_PREMIUM"), 100, min_value=1, name="HISTORY_LIMIT_PREMIUM"),
         rate_limit_messages=_parse_int(os.getenv("RATE_LIMIT_MESSAGES"), 8, min_value=1, name="RATE_LIMIT_MESSAGES"),
         rate_limit_window_seconds=_parse_int(os.getenv("RATE_LIMIT_WINDOW_SECONDS"), 10, min_value=1, name="RATE_LIMIT_WINDOW_SECONDS"),
+        lucky_offer_expiry_minutes=_parse_int(
+            os.getenv("LUCKY_OFFER_EXPIRY_MINUTES"), 60, min_value=1, name="LUCKY_OFFER_EXPIRY_MINUTES"
+        ),
+        lucky_offer_bonus_min=_parse_int(
+            os.getenv("LUCKY_OFFER_BONUS_MIN"), 1, min_value=1, name="LUCKY_OFFER_BONUS_MIN"
+        ),
+        lucky_offer_bonus_max=_parse_int(
+            os.getenv("LUCKY_OFFER_BONUS_MAX"), 10, min_value=1, name="LUCKY_OFFER_BONUS_MAX"
+        ),
+        lucky_offer_discounts=tuple(
+            int(p) for p in os.getenv("LUCKY_OFFER_DISCOUNTS", "10,15,20").split(",") if p.strip().isdigit() and 0 < int(p.strip()) <= 90
+        ) or (10, 15, 20),
         auto_delete_minutes=_parse_int(os.getenv("AUTO_DELETE_MINUTES"), 3, min_value=0, name="AUTO_DELETE_MINUTES"),
         premium_auto_delete_minutes=_parse_int(
             os.getenv("PREMIUM_AUTO_DELETE_MINUTES"), 220, min_value=0, name="PREMIUM_AUTO_DELETE_MINUTES"

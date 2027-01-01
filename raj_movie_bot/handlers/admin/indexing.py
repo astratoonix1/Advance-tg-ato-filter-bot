@@ -92,6 +92,7 @@ async def _launch_indexing_job(
     start_id: int,
     end_id: int,
     mode: str = "bulk",
+    clone_to_channel_id: int | None = None,
 ) -> None:
     if indexer.is_running(channel_id):
         await bot.send_message(chat_id, "⚠️ An indexing job is already running for this channel.")
@@ -99,9 +100,10 @@ async def _launch_indexing_job(
 
     low = max(1, min(start_id, end_id))
     high = max(low, max(start_id, end_id))
+    label = "Clone &amp; Index" if clone_to_channel_id else "indexing"
     status_msg = await bot.send_message(
         chat_id,
-        f"⏳ Preparing indexing job for <code>{channel_id}</code> ({low} → {high})...",
+        f"⏳ Preparing {label} job for <code>{channel_id}</code> ({low} → {high})...",
         reply_markup=indexing_cancel_keyboard(channel_id),
     )
 
@@ -116,6 +118,7 @@ async def _launch_indexing_job(
         status_message_id=status_msg.message_id,
         log_service=log_channel,
         mode=mode,
+        clone_to_channel_id=clone_to_channel_id,
     )
     await repos.log_activity(
         "indexing_started",
@@ -154,12 +157,29 @@ async def handle_authorized_channel_post(
     allowed_ids = await repos.get_active_db_channel_ids(settings.db_channel_ids)
     if message.chat.id not in allowed_ids:
         return
-    inserted, _reason = await indexer.index_message(message)
+    primary_db_ids = [int(cid) for cid in (getattr(settings, "db_channel_ids", ()) or ()) if int(cid) != 0]
+    primary_dest = primary_db_ids[0] if primary_db_ids else 0
+    if primary_dest and int(message.chat.id) not in primary_db_ids and hasattr(indexer, "clone_and_index_message"):
+        inserted, _reason = await indexer.clone_and_index_message(
+            bot,
+            message,
+            dest_channel_id=primary_dest,
+            source_channel_id=int(message.chat.id),
+            source_message_id=int(message.message_id),
+        )
+    else:
+        inserted, _reason = await indexer.index_message(message)
     raw_update_ch = str(getattr(settings, "update_channel_id", "") or "").strip()
     if inserted and raw_update_ch and raw_update_ch != "0":
+        lookup_ch = primary_dest if (primary_dest and int(message.chat.id) not in primary_db_ids) else message.chat.id
         file_doc = await repos.db[Collections.FILES].find_one(
-            {"channel_id": message.chat.id, "message_id": message.message_id}
+            {"channel_id": lookup_ch, "message_id": message.message_id}
         )
+        if not file_doc and lookup_ch != message.chat.id:
+            file_doc = await repos.db[Collections.FILES].find_one(
+                {"channel_id": lookup_ch},
+                sort=[("indexed_at", -1)],
+            )
         if file_doc:
             task = asyncio.create_task(
                 publish_new_upload_to_update_channel(
@@ -389,6 +409,75 @@ async def cb_index_cancel(callback: CallbackQuery, indexer: IndexingWorker) -> N
     await callback.answer(
         "Stopping indexing job shortly..." if stopped else "No active indexing job for this channel.",
         show_alert=not stopped,
+    )
+
+
+@router.callback_query(F.data == "index:clone:help")
+async def cb_index_clone_help(callback: CallbackQuery, settings: Settings) -> None:
+    """Explain one-tap Clone & Index to My DB Channel from the Admin Dashboard."""
+    primary_db = settings.db_channel_ids[0] if getattr(settings, "db_channel_ids", ()) else 0
+    dest_line = f"<code>{primary_db}</code>" if primary_db else "<i>Not configured (set DB_CHANNEL_IDS)</i>"
+    text = (
+        "<b>📥 𝗖𝗟𝗢𝗡𝗘 &amp; 𝗜𝗡𝗗𝗘𝗫 𝗧𝗢 𝗠𝗬 𝗗𝗕 𝗖𝗛𝗔𝗡𝗡𝗘𝗟</b>\n━━━━━━━━━━━━━━━━\n"
+        f"▸ Primary DB Channel: {dest_line}\n\n"
+        "1. Forward the latest post from any source channel (or paste its <code>t.me</code> link).\n"
+        "2. Tap <b>📥 Clone &amp; Index to My DB</b>.\n"
+        "3. Duplicates (matching <code>file_unique_id</code> / fingerprint) are automatically <b>skipped</b>.\n"
+        "4. Only new files are cloned via <code>copy_message</code> into your DB channel &amp; indexed in MongoDB."
+    )
+    await safe_edit_or_send(callback, text, reply_markup=admin_back_keyboard())
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("index:clone:"))
+async def cb_index_clone_start(
+    callback: CallbackQuery,
+    bot: Bot,
+    settings: Settings,
+    indexer: IndexingWorker,
+    repos: DatabaseRepositories,
+    log_channel: LogChannelService | None = None,
+) -> None:
+    """Start bulk Clone & Index from a source channel into the primary DB channel."""
+    parts = parse_callback_data(callback.data, "index")
+    if not parts or len(parts) < 4:
+        await callback.answer("Invalid clone parameters.", show_alert=True)
+        return
+    try:
+        source_channel_id = int(parts[1])
+        start_id = int(parts[2])
+        end_id = int(parts[3])
+    except ValueError:
+        await callback.answer("Invalid channel or message ID.", show_alert=True)
+        return
+
+    db_ids = [int(cid) for cid in (getattr(settings, "db_channel_ids", ()) or ()) if int(cid) != 0]
+    if not db_ids:
+        active_ids = await repos.get_active_db_channel_ids(())
+        db_ids = [int(cid) for cid in active_ids if int(cid) != 0 and int(cid) != source_channel_id]
+    if not db_ids:
+        await callback.answer("Configure DB_CHANNEL_IDS first to use Clone & Index.", show_alert=True)
+        return
+    dest_channel_id = db_ids[0]
+    if dest_channel_id == source_channel_id:
+        await callback.answer("Source channel is already your primary DB channel.", show_alert=True)
+        return
+
+    await callback.answer()
+    chat_id = callback.message.chat.id if callback.message else callback.from_user.id
+    await _launch_indexing_job(
+        bot=bot,
+        settings=settings,
+        indexer=indexer,
+        repos=repos,
+        log_channel=log_channel,
+        chat_id=chat_id,
+        started_by=callback.from_user.id,
+        channel_id=source_channel_id,
+        start_id=start_id,
+        end_id=end_id,
+        mode="clone",
+        clone_to_channel_id=dest_channel_id,
     )
 
 

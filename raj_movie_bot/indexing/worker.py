@@ -66,6 +66,7 @@ def format_indexing_progress(
     non_media: int,
     failed: int,
     elapsed_seconds: float,
+    clone_mode: bool = False,
 ) -> str:
     """Format the live 10-second progress card with percentages, counts, speed, and ETA."""
     safe_total = max(1, total_messages)
@@ -76,13 +77,24 @@ def format_indexing_progress(
     eta = remaining / speed if speed > 0 else 0.0
     bar = _build_progress_bar(completed_pct)
 
-    header_map = {
-        "running": "⏳ <b>Channel Indexing in Progress</b>",
-        "completed": "✅ <b>Channel Indexing Completed</b>",
-        "stopped": "🛑 <b>Channel Indexing Cancelled</b>",
-        "failed": "❌ <b>Channel Indexing Failed</b>",
-    }
+    header_map = (
+        {
+            "running": "⏳ <b>Clone &amp; Index in Progress</b>",
+            "completed": "✅ <b>Clone &amp; Index Completed</b>",
+            "stopped": "🛑 <b>Clone &amp; Index Cancelled</b>",
+            "failed": "❌ <b>Clone &amp; Index Failed</b>",
+        }
+        if clone_mode
+        else {
+            "running": "⏳ <b>Channel Indexing in Progress</b>",
+            "completed": "✅ <b>Channel Indexing Completed</b>",
+            "stopped": "🛑 <b>Channel Indexing Cancelled</b>",
+            "failed": "❌ <b>Channel Indexing Failed</b>",
+        }
+    )
     header = header_map.get(status, "🗂 <b>Channel Indexing</b>")
+    saved_label = "Cloned &amp; Saved" if clone_mode else "Saved"
+    dup_label = "Skipped (Duplicates)" if clone_mode else "Duplicates"
 
     return (
         f"{header}\n"
@@ -91,8 +103,8 @@ def format_indexing_progress(
         f"• Processed: <b>{processed:,}</b> / <b>{total_messages:,}</b>\n"
         f"• Remaining: <b>{remaining:,}</b>\n"
         f"• Current / End Msg ID: <code>{current_msg_id}</code> / <code>{end_msg_id}</code>\n\n"
-        f"• Saved: <b>{saved:,}</b>\n"
-        f"• Duplicates: <b>{duplicates:,}</b>\n"
+        f"• {saved_label}: <b>{saved:,}</b>\n"
+        f"• {dup_label}: <b>{duplicates:,}</b>\n"
         f"• Non-Media / Deleted: <b>{non_media:,}</b>\n"
         f"• Failed: <b>{failed:,}</b>\n\n"
         f"• Elapsed: <b>{_format_duration(elapsed_seconds)}</b>\n"
@@ -259,6 +271,69 @@ class IndexingWorker:
         await self._repos.update_channel_cursor(target_channel_id, target_message_id)
         return inserted, reason
 
+    async def _is_duplicate_media(self, message: Message, *, message_id: int) -> tuple[bool, bool]:
+        """Return (is_supported_media, is_duplicate) before cloning to a DB channel."""
+        media = message.document or message.video
+        if media is None:
+            return False, False
+        file_name = getattr(media, "file_name", None) or f"media_{message_id}.mp4"
+        caption = message.caption or ""
+        file_size = int(getattr(media, "file_size", 0) or 0)
+        file_unique_id = str(getattr(media, "file_unique_id", "") or "")
+        parsed = parse_media_metadata(file_name, caption)
+        fingerprint = build_file_fingerprint(
+            file_unique_id=file_unique_id,
+            file_size=file_size,
+            title=parsed.title,
+            quality=parsed.quality,
+            year=parsed.year,
+        )
+        exists_fn = getattr(self._repos, "file_exists_by_identity", None)
+        if callable(exists_fn):
+            dup = bool(await exists_fn(file_unique_id=file_unique_id, fingerprint=fingerprint))
+            return True, dup
+        if fingerprint and callable(getattr(self._repos, "get_file_by_fingerprint", None)):
+            if await self._repos.get_file_by_fingerprint(fingerprint):
+                return True, True
+        if file_unique_id and callable(getattr(self._repos, "get_file_by_unique_id", None)):
+            if await self._repos.get_file_by_unique_id(file_unique_id):
+                return True, True
+        return True, False
+
+    async def clone_and_index_message(
+        self,
+        bot: Bot,
+        message: Message,
+        *,
+        dest_channel_id: int,
+        source_channel_id: int | None = None,
+        source_message_id: int | None = None,
+    ) -> tuple[bool, str]:
+        """Duplicate-check first; if new, clone to dest_channel_id via copy_message and index it."""
+        src_ch = int(source_channel_id if source_channel_id is not None else message.chat.id)
+        src_mid = int(source_message_id if source_message_id is not None else message.message_id)
+        has_media, is_dup = await self._is_duplicate_media(message, message_id=src_mid)
+        if not has_media:
+            return False, "no_supported_media"
+        if is_dup:
+            return False, "duplicate"
+
+        cloned = await retry_telegram_call(
+            lambda: bot.copy_message(
+                chat_id=int(dest_channel_id),
+                from_chat_id=src_ch,
+                message_id=src_mid,
+                disable_notification=True,
+            )
+        )
+        cloned_mid = int(getattr(cloned, "message_id", 0) or src_mid)
+        inserted, reason = await self.index_message(
+            message,
+            origin_channel_id=int(dest_channel_id),
+            origin_message_id=cloned_mid,
+        )
+        return inserted, ("cloned" if inserted else reason)
+
     async def start_bulk_index(
         self,
         *,
@@ -272,8 +347,11 @@ class IndexingWorker:
         status_message_id: int | None = None,
         log_service: LogChannelService | None = None,
         mode: str = "bulk",
+        clone_to_channel_id: int | None = None,
     ) -> dict[str, Any]:
         """Scan an authorized channel message range with 10-second live progress updates."""
+        clone_dest = int(clone_to_channel_id) if clone_to_channel_id and int(clone_to_channel_id) != int(channel_id) else 0
+        clone_mode = clone_dest != 0
         job = await self._repos.create_indexing_job(channel_id, started_by, mode=mode)
         self._stop_flags[channel_id] = False
         target_chat_id = log_channel_id or started_by
@@ -309,6 +387,7 @@ class IndexingWorker:
                 non_media=non_media,
                 failed=failed,
                 elapsed_seconds=time.monotonic() - started_mono,
+                clone_mode=clone_mode,
             )
             try:
                 await bot.edit_message_text(
@@ -401,11 +480,20 @@ class IndexingWorker:
                                 disable_notification=True,
                             )
                         )
-                        ok, reason = await self.index_message(
-                            copied,
-                            origin_channel_id=channel_id,
-                            origin_message_id=msg_id,
-                        )
+                        if clone_mode:
+                            ok, reason = await self.clone_and_index_message(
+                                bot,
+                                copied,
+                                dest_channel_id=clone_dest,
+                                source_channel_id=channel_id,
+                                source_message_id=msg_id,
+                            )
+                        else:
+                            ok, reason = await self.index_message(
+                                copied,
+                                origin_channel_id=channel_id,
+                                origin_message_id=msg_id,
+                            )
                         try:
                             await bot.delete_message(chat_id=target_chat_id, message_id=copied.message_id)
                         except TelegramAPIError:
@@ -485,6 +573,7 @@ class IndexingWorker:
                     "status": "completed",
                     "processed": processed,
                     "inserted": saved,
+                    "cloned": saved if clone_mode else 0,
                     "duplicates": duplicates,
                     "non_media": non_media,
                     "failed": failed,
