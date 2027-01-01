@@ -78,6 +78,7 @@ def find_stream_server_binary() -> Path | None:
     candidates = (
         Path("/app/stream_server/raj"),
         Path(__file__).resolve().parent.parent / "stream_server" / "raj",
+        Path.cwd() / "stream_server" / "raj",
     )
     for path in candidates:
         if path.is_file() and os.access(path, os.X_OK):

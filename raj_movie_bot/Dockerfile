@@ -8,7 +8,7 @@ FROM golang:1.24-alpine AS go-builder
 RUN apk add --no-cache git ca-certificates
 WORKDIR /src
 COPY stream_server/go.mod stream_server/main.go stream_server/index.html ./
-RUN go mod tidy && CGO_ENABLED=0 GOOS=linux go build -ldflags="-w -s" -o /out/raj .
+RUN go mod tidy && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-w -s" -o /out/raj . && test -s /out/raj
 
 FROM python:3.12-slim AS builder
 
@@ -35,8 +35,9 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir --no-index --find-links=/wheels -r requirements.txt && rm -rf /wheels
 
 COPY --chown=botuser:botuser . .
+RUN mkdir -p /app/stream_server /app/backups && chown -R botuser:botuser /app/stream_server /app/backups
 COPY --from=go-builder --chown=botuser:botuser /out/raj /app/stream_server/raj
-RUN chmod +x /app/stream_server/raj && mkdir -p /app/backups && chown -R botuser:botuser /app/backups
+RUN chmod 755 /app/stream_server/raj && test -x /app/stream_server/raj
 
 USER botuser
 EXPOSE 8000

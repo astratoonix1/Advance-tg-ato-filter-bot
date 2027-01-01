@@ -876,6 +876,26 @@ class TestStreamOnlineIntegration(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_dockerfiles_verify_go_binary_and_remote_guard_logger_silenced(self) -> None:
+        import logging
+        from utils.logging_setup import configure_logging
+
+        for df_path in (ROOT / "Dockerfile", ROOT.parent / "Dockerfile"):
+            if not df_path.is_file():
+                continue
+            df_text = df_path.read_text(encoding="utf-8")
+            self.assertIn("test -s /out/raj", df_text)
+            self.assertIn("chmod 755 /app/stream_server/raj && test -x /app/stream_server/raj", df_text)
+
+        ring = configure_logging("INFO")
+        rg_logger = logging.getLogger("core.remote_guard")
+        self.assertEqual(rg_logger.level, logging.CRITICAL)
+        rg_logger.info("hidden info")
+        rg_logger.warning("hidden warning")
+        recent = "\n".join(ring.tail(50))
+        self.assertNotIn("hidden info", recent)
+        self.assertNotIn("hidden warning", recent)
+
 
 if __name__ == "__main__":
     unittest.main()

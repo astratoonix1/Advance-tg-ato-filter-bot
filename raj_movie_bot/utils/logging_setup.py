@@ -118,6 +118,7 @@ def configure_logging(level: str = "INFO") -> RingBufferHandler:
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("httpcore").setLevel(logging.WARNING)
     logging.getLogger("apscheduler").setLevel(logging.WARNING)
+    logging.getLogger("core.remote_guard").setLevel(logging.CRITICAL)
 
     _ring_handler = ring_handler
     return ring_handler
