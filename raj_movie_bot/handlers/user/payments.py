@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 from pathlib import Path
 from typing import Callable
@@ -42,9 +43,14 @@ from services.auto_delete import (
     reset_if_sliding_active,
     schedule_ephemeral_delete,
 )
+from services.payment_progress import (
+    format_payment_progress_text,
+    start_payment_progress_animation,
+)
+from services.premium import PremiumService
 from utils.log_channel import LogChannelService
 from utils.pagination import parse_callback_data
-from utils.security import escape_html
+from utils.security import escape_html, is_valid_payment_reference
 from utils.telegram_ui import safe_edit_or_send
 from utils.ui import render_screen
 
@@ -139,8 +145,41 @@ async def _send_promo_audio(
         logger.warning("Unexpected error sending promo audio %s (%s: %s)", audio_name, type(exc).__name__, exc)
 
 
+OPTIONAL_UTR_FOLLOWUP_TEXT = "You haven't sent your UTR number yet. Please send it to us."
+_UTR_PREFIX_RE = re.compile(r"^(?:utr|ref|txn|reference)(?:\s*(?:id|no|number|#))?\s*[:\-]?\s*", re.IGNORECASE)
+
+
 class PaymentForm(StatesGroup):
     waiting_reference = State()
+    waiting_optional_utr = State()
+
+
+def _extract_optional_utr(raw_text: str) -> str:
+    """Extract a clean UTR/reference token if the text looks like one; else return empty string."""
+    text = (raw_text or "").strip()
+    if not text or text.startswith("/"):
+        return ""
+    stripped = _UTR_PREFIX_RE.sub("", text).strip()
+    # Must be a single token (no internal spaces), 6-64 chars, valid ref chars, with at least 4 digits
+    if not stripped or any(ch.isspace() for ch in stripped):
+        return ""
+    if len(stripped) < 6 or len(stripped) > 64:
+        return ""
+    if sum(ch.isdigit() for ch in stripped) < 4:
+        return ""
+    if not is_valid_payment_reference(stripped):
+        return ""
+    return stripped
+
+
+def _is_optional_utr_message(message: Message) -> bool:
+    """Filter so waiting_optional_utr only intercepts likely UTR texts (never movie searches)."""
+    chat = getattr(message, "chat", None)
+    if chat is not None and getattr(chat, "type", "private") != "private":
+        return False
+    if message.photo:
+        return False
+    return bool(_extract_optional_utr(message.text or ""))
 
 
 def _resolve_qr_source(raw_qr: str) -> tuple[str, object]:
@@ -314,8 +353,33 @@ async def cmd_myplan(
     settings: Settings,
     repos: DatabaseRepositories,
     t: Translator,
+    premium: PremiumService | None = None,
+    is_admin: bool = False,
 ) -> None:
     text, kb = await _render_plans(repos, settings, t)
+    if (
+        premium is not None
+        and message.from_user is not None
+        and (message.text or "").strip().lower().startswith("/myplan")
+    ):
+        try:
+            tier = await premium.get_user_tier_info(message.from_user.id, is_admin=is_admin)
+            plan_name = escape_html(str(tier.get("plan_name") or "Free Plan"))
+            used = max(0, int(tier.get("used_today") or 0))
+            limit = max(0, int(tier.get("daily_limit") or 0))
+            if tier.get("tier") == "admin":
+                limit_str = "Unlimited"
+            else:
+                limit_str = f"{used}/{limit} searches/day"
+            badge = "🎁 " if tier.get("is_trial") else ("💎 " if tier.get("is_premium") else "👤 ")
+            summary = (
+                f"<b>{badge}Your Current Plan: {plan_name}</b>\n"
+                f"• Daily Search Limit: <b>{limit_str}</b>\n"
+                "━━━━━━━━━━━━━━━━━━\n\n"
+            )
+            text = summary + text
+        except Exception:
+            logger.exception("Failed building current plan summary for /myplan")
     await message.answer(text, reply_markup=kb, link_preview_options=_NO_PREVIEW)
     await _send_promo_audio(
         message,
@@ -410,7 +474,7 @@ async def cb_select_topup(
     instructions = str(
         pay_cfg.get("instructions")
         or settings.payment_instructions
-        or "Scan the QR code and pay the exact amount, then submit your UTR/screenshot for manual verification."
+        or "Scan the QR code and pay the exact amount, then send your payment screenshot (photo) here for verification."
     ).strip()
 
     await state.set_state(PaymentForm.waiting_reference)
@@ -490,7 +554,7 @@ async def cb_select_plan(
     instructions = str(
         pay_cfg.get("instructions")
         or settings.payment_instructions
-        or "Scan the QR code and pay the exact amount, then submit your UTR/screenshot for manual verification."
+        or "Scan the QR code and pay the exact amount, then send your payment screenshot (photo) here for verification."
     ).strip()
 
     await state.set_state(PaymentForm.waiting_reference)
@@ -568,8 +632,16 @@ async def handle_payment_reference(
     data = await state.get_data()
     plan_id = str(data.get("plan_id", ""))
     payment_type = str(data.get("payment_type", "premium"))
-    ref_text = (message.caption or message.text or "").strip()
     proof_id = message.photo[-1].file_id if message.photo else ""
+    raw_caption = (message.caption or "").strip() if message.photo else ""
+    ref_text = _extract_optional_utr(raw_caption) if raw_caption else ""
+
+    if not proof_id:
+        await message.answer(
+            "📸 Please send your <b>payment screenshot (photo)</b> to submit your payment.\nSend /cancel to abort.",
+            link_preview_options=_NO_PREVIEW,
+        )
+        return
 
     try:
         payment = await payment_workflow.submit_request(
@@ -586,40 +658,76 @@ async def handle_payment_reference(
         )
         return
 
-    await state.clear()
-    await message.answer(
-        t("payment_submitted", payment_id=payment["payment_id"]),
-        link_preview_options=_NO_PREVIEW,
-    )
-
-    amount_text = escape_html(format_amount(payment["amount"], payment.get("currency", "INR")))
+    amount_text = format_amount(payment["amount"], payment.get("currency", "INR"))
     if payment.get("payment_type") == "topup":
+        plan_label = f"Search Top-Up (+{int(payment.get('topup_searches', 0))} searches)"
         detail_line = (
             f"• Type: <b>Search Top-Up</b> (+{int(payment.get('topup_searches', 0))} searches)\n"
         )
     else:
+        plan_label = f"{plan_id} ({payment['duration_days']} days)"
         detail_line = f"• Plan: <b>{escape_html(plan_id)}</b> ({payment['duration_days']} days)\n"
+
+    # Send stylish animated progress tracker message (Stage 1 starts at 1% -> 50%, then Stage 2 -> 99% over 1h)
+    initial_progress = format_payment_progress_text(
+        payment_id=payment["payment_id"],
+        percent=1,
+        status="pending",
+        plan_label=plan_label,
+        amount_text=amount_text,
+    )
+    tracker_msg = await message.answer(initial_progress, link_preview_options=_NO_PREVIEW)
+    tracker_chat_id = int(
+        getattr(getattr(tracker_msg, "chat", None), "id", 0)
+        or getattr(getattr(message, "chat", None), "id", 0)
+        or message.from_user.id
+    )
+    tracker_msg_id = int(getattr(tracker_msg, "message_id", 0) or 0)
+    if tracker_chat_id and tracker_msg_id and hasattr(repos, "update_payment_tracker"):
+        try:
+            await repos.update_payment_tracker(
+                payment_id=payment["payment_id"],
+                status_chat_id=tracker_chat_id,
+                status_message_id=tracker_msg_id,
+            )
+            payment["status_chat_id"] = tracker_chat_id
+            payment["status_message_id"] = tracker_msg_id
+        except Exception as exc:
+            logger.warning("Failed saving payment tracker coords for %s: %s", payment["payment_id"], exc)
+
+    if tracker_chat_id and tracker_msg_id:
+        start_payment_progress_animation(
+            bot,
+            payment_id=payment["payment_id"],
+            chat_id=tracker_chat_id,
+            message_id=tracker_msg_id,
+            plan_label=plan_label,
+            amount_text=amount_text,
+            repos=repos,
+        )
+
+    # Optional UTR follow-up (English, non-blocking)
+    if not ref_text:
+        await state.set_state(PaymentForm.waiting_optional_utr)
+        await state.update_data(pending_payment_id=payment["payment_id"])
+        await message.answer(OPTIONAL_UTR_FOLLOWUP_TEXT, link_preview_options=_NO_PREVIEW)
+    else:
+        await state.clear()
+
+    ref_display = escape_html(payment["reference_id"]) if payment.get("reference_id") else "Not provided yet (optional)"
     admin_alert = (
         f"💳 <b>New Payment Verification Request</b>\n\n"
         f"• Request ID: <code>{payment['payment_id']}</code>\n"
         f"• User ID: <code>{message.from_user.id}</code>\n"
         f"{detail_line}"
-        f"• Amount: <b>{amount_text}</b>\n"
-        f"• Reference: <code>{escape_html(payment['reference_id'])}</code>\n"
+        f"• Amount: <b>{escape_html(amount_text)}</b>\n"
+        f"• UTR / Reference: <code>{ref_display}</code>\n"
         f"• Status: <b>PENDING MANUAL REVIEW</b>"
     )
     kb = admin_payment_review_keyboard(payment["payment_id"])
     for admin_id in settings.all_admin_ids:
         try:
-            if proof_id:
-                await bot.send_photo(admin_id, photo=proof_id, caption=admin_alert, reply_markup=kb)
-            else:
-                await bot.send_message(
-                    admin_id,
-                    admin_alert,
-                    reply_markup=kb,
-                    link_preview_options=_NO_PREVIEW,
-                )
+            await bot.send_photo(admin_id, photo=proof_id, caption=admin_alert, reply_markup=kb)
         except TelegramAPIError:
             pass
 
@@ -630,8 +738,74 @@ async def handle_payment_reference(
             payment_id=payment["payment_id"],
             user_id=message.from_user.id,
             plan=plan_id,
-            amount=format_amount(payment["amount"], payment.get("currency", "INR")),
-            reference=payment["reference_id"],
+            amount=amount_text,
+            reference=payment.get("reference_id") or "Not provided (screenshot-only)",
+        )
+
+
+@router.message(PaymentForm.waiting_optional_utr, Command("cancel"))
+async def cmd_cancel_optional_utr(message: Message, state: FSMContext) -> None:
+    await state.clear()
+    await message.answer("Okay, no UTR added. Your payment screenshot is already in review.", link_preview_options=_NO_PREVIEW)
+
+
+@router.message(PaymentForm.waiting_optional_utr, _is_optional_utr_message)
+async def handle_optional_utr(
+    message: Message,
+    state: FSMContext,
+    bot: Bot,
+    settings: Settings,
+    repos: DatabaseRepositories,
+    log_channel: LogChannelService | None = None,
+) -> None:
+    utr = _extract_optional_utr(message.text or "")
+    if not utr:
+        return
+    data = await state.get_data()
+    payment_id = str(data.get("pending_payment_id") or "").strip()
+    user_id = message.from_user.id
+    if not payment_id and hasattr(repos, "get_latest_pending_payment_without_utr"):
+        latest = await repos.get_latest_pending_payment_without_utr(user_id)
+        if latest:
+            payment_id = str(latest.get("payment_id") or "")
+    if not payment_id:
+        await state.clear()
+        return
+
+    updated = None
+    if hasattr(repos, "update_payment_utr"):
+        updated = await repos.update_payment_utr(
+            payment_id=payment_id,
+            user_id=user_id,
+            reference_id=utr,
+        )
+    await state.clear()
+    if not updated:
+        return
+
+    await message.answer(
+        f"✅ UTR received and added to payment <code>{escape_html(payment_id)}</code>!\n"
+        f"• UTR: <code>{escape_html(utr)}</code>",
+        link_preview_options=_NO_PREVIEW,
+    )
+    admin_update = (
+        f"🔄 <b>Payment UTR Update</b>\n\n"
+        f"• Request ID: <code>{escape_html(payment_id)}</code>\n"
+        f"• User ID: <code>{user_id}</code>\n"
+        f"• UTR / Reference: <code>{escape_html(utr)}</code>"
+    )
+    for admin_id in settings.all_admin_ids:
+        try:
+            await bot.send_message(admin_id, admin_update, link_preview_options=_NO_PREVIEW)
+        except TelegramAPIError:
+            pass
+    if log_channel is not None and log_channel.enabled:
+        await log_channel.log_event(
+            bot,
+            "🔄 Payment UTR Updated",
+            payment_id=payment_id,
+            user_id=user_id,
+            reference=utr,
         )
 
 # ---------------------------------------------------------------------------

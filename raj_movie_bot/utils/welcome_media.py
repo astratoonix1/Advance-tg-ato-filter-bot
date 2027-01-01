@@ -9,12 +9,16 @@
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
 from typing import Any
 
 from aiogram.types import FSInputFile
+from aiogram import types as _aiogram_types
 
 from branding import resolve_welcome_intro_path
+
+LinkPreviewOptions = getattr(_aiogram_types, "LinkPreviewOptions", None)
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +29,20 @@ WELCOME_ASSET_FILE_ID_CACHE: dict[str, str] = {}
 def clear_welcome_asset_cache() -> None:
     """Clear optional in-memory file_id cache for local welcome media assets."""
     WELCOME_ASSET_FILE_ID_CACHE.clear()
+
+
+def _build_small_preview_options(url: str) -> Any | None:
+    if not url or LinkPreviewOptions is None:
+        return None
+    try:
+        return LinkPreviewOptions(
+            is_disabled=False,
+            url=url,
+            prefer_small_media=True,
+            show_above_text=True,
+        )
+    except TypeError:
+        return LinkPreviewOptions(is_disabled=False)
 
 
 def extract_media_file_id(sent_msg: Any, *, is_gif: bool) -> str:
@@ -52,13 +70,14 @@ async def send_local_welcome_asset(
     reply_markup: Any | None = None,
     link_preview_options: Any | None = None,
     fallback_to_text: bool = False,
+    welcome_media_url: str | None = None,
 ) -> Any | None:
-    """Send local welcome.gif (priority) or welcome.png/banner.jpg fallback.
+    """Send compact welcome media: optional small-preview URL -> slim local welcome.gif -> PNG/JPG fallback.
 
-    Uses optional in-memory ``file_id`` caching for speed, and automatically
-    re-uploads from disk via ``FSInputFile`` if a cached ID fails (restart / token change).
-    When ``fallback_to_text=True`` and media sending fails or caption exceeds 1,024 chars,
-    falls back cleanly to a text message.
+    If ``WELCOME_MEDIA_URL`` (or ``welcome_media_url``) is configured, sends a compact
+    ``prefer_small_media=True`` link preview first; otherwise (or on failure) uses the
+    local ``assets/welcome.gif`` (slim wide banner) -> ``assets/welcome.png`` -> ``assets/banner.jpg``
+    with optional in-memory ``file_id`` caching and automatic local ``FSInputFile`` re-upload.
     """
     if target_message is None:
         return None
@@ -79,6 +98,28 @@ async def send_local_welcome_asset(
         except Exception as exc:
             logger.debug("Text fallback send failed (%s).", type(exc).__name__)
             return None
+
+    preview_url = (
+        welcome_media_url.strip()
+        if welcome_media_url is not None
+        else os.getenv("WELCOME_MEDIA_URL", "").strip()
+    )
+    if preview_url:
+        answer_fn = getattr(target_message, "answer", None)
+        small_preview = _build_small_preview_options(preview_url)
+        if callable(answer_fn) and small_preview is not None:
+            preview_kwargs: dict[str, Any] = {"link_preview_options": small_preview}
+            if reply_markup is not None:
+                preview_kwargs["reply_markup"] = reply_markup
+            preview_text = caption if caption is not None else f'<a href="{preview_url}">&#8203;</a>'
+            try:
+                return await answer_fn(preview_text, **preview_kwargs)
+            except Exception as exc:
+                logger.warning(
+                    "WELCOME_MEDIA_URL compact preview failed (%s: %s); falling back to local asset.",
+                    type(exc).__name__,
+                    exc,
+                )
 
     if caption is not None and len(caption) > TELEGRAM_CAPTION_LIMIT:
         return await _send_text_fallback()

@@ -15,9 +15,19 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 from config import Settings
-from handlers.admin.trial import TrialConfigForm, cb_trial_menu, cb_trial_pick_unit, cb_trial_reset, cb_trial_toggle, msg_trial_value
+from handlers.admin.trial import (
+    TrialConfigForm,
+    cb_trial_menu,
+    cb_trial_pick_limit,
+    cb_trial_pick_unit,
+    cb_trial_reset,
+    cb_trial_toggle,
+    msg_trial_daily_limit,
+    msg_trial_value,
+)
 from handlers.user.account import _build_account_text, _build_progress_bar
-from keyboards.admin_kb import admin_dashboard_keyboard, admin_trial_keyboard
+from handlers.user.payments import cmd_myplan
+from keyboards.admin_kb import admin_dashboard_keyboard, admin_trial_keyboard, admin_trial_limit_keyboard
 from keyboards.user_kb import account_menu_keyboard, main_menu_keyboard, more_menu_keyboard
 from localization.manager import LocalizationManager
 from services.premium import PremiumService
@@ -61,24 +71,28 @@ class _FakeRepos:
         value = max(0, int(raw.get("value") or 0))
         mult = {"minutes": 60, "hours": 3600, "days": 86400}.get(unit, 86400)
         dur = value * mult
+        daily_limit = max(0, int(raw.get("daily_search_limit") or raw.get("daily_limit") or 0))
         return {
             "enabled": bool(raw.get("enabled", False)) and dur > 0,
             "unit": unit,
             "value": value,
             "duration_seconds": dur,
-            "daily_limit": max(0, int(raw.get("daily_limit") or 0)),
+            "daily_limit": daily_limit,
+            "daily_search_limit": daily_limit,
         }
 
     async def set_free_trial_config(self, *, enabled: bool, unit: str = "days", value: int = 0, daily_limit: int = 0) -> dict:
         norm_unit = unit.lower()
         mult = {"minutes": 60, "hours": 3600, "days": 86400}[norm_unit]
         dur = max(0, int(value)) * mult
+        norm_limit = max(0, int(daily_limit))
         payload = {
             "enabled": bool(enabled) and dur > 0,
             "unit": norm_unit,
             "value": max(0, int(value)),
             "duration_seconds": dur,
-            "daily_limit": max(0, int(daily_limit)),
+            "daily_limit": norm_limit,
+            "daily_search_limit": norm_limit,
         }
         self.settings["free_trial_config"] = payload
         return dict(payload)
@@ -102,6 +116,7 @@ class _FakeRepos:
             "trial_started_at": now,
             "trial_expires_at": now + timedelta(seconds=duration_seconds),
             "trial_daily_limit": daily_limit,
+            "daily_search_limit": daily_limit,
         }
         self.users[uid] = doc
         return dict(doc)
@@ -122,8 +137,27 @@ class _FakeRepos:
     async def get_daily_usage(self, user_id: int, date_key: str) -> int:
         return int(self.daily_usage.get((int(user_id), date_key), 0))
 
+    async def try_consume_daily_usage(self, user_id: int, limit: int, *, date_key: str) -> tuple[bool, int]:
+        key = (int(user_id), date_key)
+        cur = int(self.daily_usage.get(key, 0))
+        if cur >= int(limit):
+            return False, cur
+        self.daily_usage[key] = cur + 1
+        return True, cur + 1
+
+    async def try_consume_extra_search(self, user_id: int) -> tuple[bool, int]:
+        uid = int(user_id)
+        cur = int(self.extra_searches.get(uid, 0))
+        if cur <= 0:
+            return False, 0
+        self.extra_searches[uid] = cur - 1
+        return True, cur - 1
+
     async def get_extra_searches(self, user_id: int) -> int:
         return int(self.extra_searches.get(int(user_id), 0))
+
+    async def list_plans(self, active_only: bool = True):
+        return []
 
     async def get_plan(self, plan_id: str):
         return None
@@ -208,6 +242,15 @@ class TestAdminFreeTrial(unittest.TestCase):
         self.assertIn("admin:trial:toggle", trial_cbs)
         self.assertIn("admin:trial:reset", trial_cbs)
 
+        limit_kb = admin_trial_limit_keyboard()
+        limit_buttons = [b for row in limit_kb.inline_keyboard for b in row]
+        limit_cbs = [b.callback_data for b in limit_buttons]
+        for n in (20, 30, 50, 100, 200, 500):
+            self.assertIn(f"admin:trial:limit:{n}", limit_cbs)
+        for btn in limit_buttons:
+            self.assertTrue(getattr(btn, "style", None))
+            self.assertLessEqual(len(btn.callback_data.encode("utf-8")), 64)
+
     def test_fsm_minutes_hours_days_toggle_and_reset(self) -> None:
         from utils.log_channel import LogChannelService
 
@@ -227,55 +270,137 @@ class TestAdminFreeTrial(unittest.TestCase):
             await cb_trial_toggle(cb_bad_toggle, repos, bot=fake_bot, log_channel=log_ch)
             self.assertTrue(cb_bad_toggle.answers[-1][1])
 
-            # 1 Minute (with real LogChannelService + real log_activity signature)
+            # 1 Minute -> Step 2 quick preset button (50/day)
             await cb_trial_pick_unit(_FakeCallback("admin:trial:unit:minutes"), state)
             self.assertEqual(state.state, TrialConfigForm.waiting_value)
             min_msg = _FakeMessage("1")
             await msg_trial_value(min_msg, repos, state, bot=fake_bot, log_channel=log_ch)
+            self.assertEqual(state.state, TrialConfigForm.waiting_daily_limit)
+            self.assertIn("Is trial ke liye daily search limit kitna rakhna hai?", min_msg.replies[-1])
+            cb_limit = _FakeCallback("admin:trial:limit:50")
+            await cb_trial_pick_limit(cb_limit, repos, state, bot=fake_bot, log_channel=log_ch)
             cfg = await repos.get_free_trial_config()
             self.assertTrue(cfg["enabled"])
             self.assertEqual(cfg["unit"], "minutes")
             self.assertEqual(cfg["value"], 1)
             self.assertEqual(cfg["duration_seconds"], 60)
-            self.assertIn("Free Trial updated", min_msg.replies[-1])
+            self.assertEqual(cfg["daily_limit"], 50)
+            self.assertEqual(cfg["daily_search_limit"], 50)
+            self.assertIn("Free Trial updated", cb_limit.message.replies[-1])
+            self.assertIn("50 searches/day", cb_limit.message.replies[-1])
+            self.assertIsNone(state.state)
 
-            # 2 Hours
+            # 2 Hours -> Step 2 custom typed limit (75/day)
             await cb_trial_pick_unit(_FakeCallback("admin:trial:unit:hours"), state)
             hr_msg = _FakeMessage("2")
             await msg_trial_value(hr_msg, repos, state, bot=fake_bot, log_channel=log_ch)
+            self.assertEqual(state.state, TrialConfigForm.waiting_daily_limit)
+            bad_limit_msg = _FakeMessage("0")
+            await msg_trial_daily_limit(bad_limit_msg, repos, state, bot=fake_bot, log_channel=log_ch)
+            self.assertEqual(state.state, TrialConfigForm.waiting_daily_limit)
+            self.assertIn("Daily search limit must be between", bad_limit_msg.replies[-1])
+            hr_limit_msg = _FakeMessage("75")
+            await msg_trial_daily_limit(hr_limit_msg, repos, state, bot=fake_bot, log_channel=log_ch)
             cfg = await repos.get_free_trial_config()
             self.assertEqual(cfg["duration_seconds"], 7200)
-            self.assertIn("2 Hours", hr_msg.replies[-1])
+            self.assertEqual(cfg["daily_search_limit"], 75)
+            self.assertIn("2 Hours", hr_limit_msg.replies[-1])
+            self.assertIn("75 searches/day", hr_limit_msg.replies[-1])
 
-            # 3 Days (exact scenario reported by user)
+            # 3 Days -> Step 2 preset button (100/day)
             await cb_trial_pick_unit(_FakeCallback("admin:trial:unit:days"), state)
             day_msg = _FakeMessage("3")
             await msg_trial_value(day_msg, repos, state, bot=fake_bot, log_channel=log_ch)
+            day_limit_cb = _FakeCallback("admin:trial:limit:100")
+            await cb_trial_pick_limit(day_limit_cb, repos, state, bot=fake_bot, log_channel=log_ch)
             cfg = await repos.get_free_trial_config()
             self.assertEqual(cfg["duration_seconds"], 3 * 86400)
-            self.assertIn("3 Days", day_msg.replies[-1])
+            self.assertEqual(cfg["daily_search_limit"], 100)
+            self.assertIn("3 Days", day_limit_cb.message.replies[-1])
+            self.assertIn("100 searches/day", day_limit_cb.message.replies[-1])
+            self.assertIn("1001", day_limit_cb.message.replies[-1])
             self.assertTrue(any(l["event_type"] == "admin_trial_config" for l in repos.logs))
 
-            # Toggle OFF then back ON
+            # Toggle OFF then back ON (keeps 100 searches/day)
             await cb_trial_toggle(_FakeCallback("admin:trial:toggle"), repos, bot=fake_bot, log_channel=log_ch)
             self.assertFalse((await repos.get_free_trial_config())["enabled"])
             await cb_trial_toggle(_FakeCallback("admin:trial:toggle"), repos, bot=fake_bot, log_channel=log_ch)
-            self.assertTrue((await repos.get_free_trial_config())["enabled"])
+            re_enabled = await repos.get_free_trial_config()
+            self.assertTrue(re_enabled["enabled"])
+            self.assertEqual(re_enabled["daily_search_limit"], 100)
 
-            # Invalid input rejected without changing config
+            # Invalid duration input rejected without changing config
             await cb_trial_pick_unit(_FakeCallback("admin:trial:unit:minutes"), state)
             bad_msg = _FakeMessage("3 Days")
             await msg_trial_value(bad_msg, repos, state, bot=fake_bot, log_channel=log_ch)
             self.assertIn("valid positive whole number", bad_msg.replies[-1])
             self.assertEqual(state.state, TrialConfigForm.waiting_value)
 
-            # Reset disables & clears duration
+            # Reset disables & clears duration and limit
             await cb_trial_reset(_FakeCallback("admin:trial:reset"), repos, state, bot=fake_bot, log_channel=log_ch)
             cfg = await repos.get_free_trial_config()
             self.assertFalse(cfg["enabled"])
             self.assertEqual(cfg["duration_seconds"], 0)
+            self.assertEqual(cfg["daily_search_limit"], 0)
             self.assertIsNone(state.state)
             self.assertGreaterEqual(fake_bot.send_message.await_count, 5)
+
+        asyncio.run(_run())
+
+    def test_custom_trial_daily_limit_lifecycle_and_myplan(self) -> None:
+        async def _run() -> None:
+            repos = _FakeRepos()
+            settings = _make_settings()  # free=3, default premium=20
+            prem_svc = PremiumService(repos, settings)
+            state = _FakeFSMContext()
+            i18n = LocalizationManager("en")
+            t_en = lambda key, **kw: i18n.translate("en", key, **kw)
+
+            # Admin configures 2 days trial with custom 30 searches/day (higher than default premium=20)
+            await cb_trial_pick_unit(_FakeCallback("admin:trial:unit:days"), state)
+            await msg_trial_value(_FakeMessage("2"), repos, state)
+            self.assertEqual(state.state, TrialConfigForm.waiting_daily_limit)
+            limit_cb = _FakeCallback("admin:trial:limit:30")
+            await cb_trial_pick_limit(limit_cb, repos, state)
+            self.assertIn("2 Days", limit_cb.message.replies[-1])
+            self.assertIn("30 searches/day", limit_cb.message.replies[-1])
+
+            # Eligible user auto-activates trial -> persists daily_search_limit=30
+            granted = await prem_svc.maybe_activate_free_trial(5001)
+            self.assertIsNotNone(granted)
+            self.assertEqual(granted["daily_search_limit"], 30)
+            self.assertEqual(granted["trial_daily_limit"], 30)
+
+            # Active trial enforces 30/day (NOT default premium limit 20/day)
+            tier = await prem_svc.get_user_tier_info(5001)
+            self.assertTrue(tier["is_trial"])
+            self.assertEqual(tier["daily_limit"], 30)
+            for _ in range(25):
+                allowed, _ = await prem_svc.consume_request(5001, handler="test_search")
+                self.assertTrue(allowed)
+            for _ in range(5):
+                allowed, _ = await prem_svc.consume_request(5001, handler="test_search")
+                self.assertTrue(allowed)
+            allowed_31, info_31 = await prem_svc.consume_request(5001, handler="test_search")
+            self.assertFalse(allowed_31)
+            self.assertEqual(info_31["daily_limit"], 30)
+
+            # /account and /myplan display the custom trial limit (30)
+            acc_txt = await _build_account_text(5001, "Karan", "karan", "en", prem_svc, t=t_en)
+            self.assertIn("30/30", acc_txt)
+            self.assertIn("Free Trial Active", acc_txt)
+
+            myplan_msg = _FakeMessage("/myplan", user_id=5001)
+            await cmd_myplan(myplan_msg, settings, repos, t_en, premium=prem_svc, is_admin=False)
+            self.assertIn("Free Trial", myplan_msg.replies[-1])
+            self.assertIn("30/30 searches/day", myplan_msg.replies[-1])
+
+            # Once expired, falls back automatically to FREE_DAILY_SEARCH_LIMIT (3)
+            repos.users[5001]["trial_expires_at"] = utc_now() - timedelta(seconds=5)
+            expired_tier = await prem_svc.get_user_tier_info(5001)
+            self.assertEqual(expired_tier["tier"], "free")
+            self.assertFalse(expired_tier["is_trial"])
+            self.assertEqual(expired_tier["daily_limit"], 3)
 
         asyncio.run(_run())
 

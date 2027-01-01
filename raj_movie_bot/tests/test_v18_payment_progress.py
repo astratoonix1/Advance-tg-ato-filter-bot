@@ -1,0 +1,513 @@
+# ---------------------------------------------------------------------------
+# Original Creator & Author : Raj Dev (@raj_dev_01) — https://t.me/raj_dev_01
+# [ATTRIBUTION NOTICE]      : Licensed under LICENSE (MIT with Attribution).
+#                             Keep original copyright & creator credit intact.
+# ---------------------------------------------------------------------------
+
+"""Unit tests for screenshot-first payment flow, optional English UTR follow-up, and 3-stage progress tracker."""
+
+from __future__ import annotations
+
+import asyncio
+import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+from aiogram.exceptions import TelegramBadRequest, TelegramRetryAfter
+
+from config import Settings
+from handlers.admin.payments import cb_review_payment
+from handlers.user.payments import (
+    OPTIONAL_UTR_FOLLOWUP_TEXT,
+    PaymentForm,
+    _extract_optional_utr,
+    _is_optional_utr_message,
+    handle_optional_utr,
+    handle_payment_reference,
+)
+from payments.workflow import PaymentWorkflow
+from services.payment_progress import (
+    STAGE_1_STEPS,
+    STAGE_2_MILESTONES,
+    cancel_payment_progress,
+    finalize_payment_progress_message,
+    format_block_progress_bar,
+    format_payment_progress_text,
+    has_active_progress,
+    start_payment_progress_animation,
+)
+
+
+def _make_settings() -> Settings:
+    return Settings(
+        bot_token="123456:FAKE",
+        owner_id=1001,
+        owner_name="Owner",
+        owner_username="owner_handle",
+        admin_ids=(1002,),
+        mongo_uri="mongodb://localhost:27017",
+        mongo_db_name="test_db",
+    )
+
+
+class _FakeRepos:
+    def __init__(self) -> None:
+        self.admins = {1001, 1002}
+        self.plans = {
+            "plan_30d": {
+                "plan_id": "plan_30d",
+                "name": "Monthly — 30 Days",
+                "duration_days": 30,
+                "price": 119,
+                "currency": "INR",
+                "daily_search_limit": 20,
+                "active": True,
+            }
+        }
+        self.payments: dict[str, dict] = {}
+        self.premium: dict[int, dict] = {}
+        self.extra_searches: dict[int, int] = {}
+        self.logs: list[dict] = []
+
+    async def is_admin(self, user_id: int) -> bool:
+        return int(user_id) in self.admins
+
+    async def get_plan(self, plan_id: str):
+        return self.plans.get(plan_id)
+
+    async def create_payment_request(self, **kwargs):
+        pid = f"PAY-V18{len(self.payments) + 1:04d}"
+        clean_ref = str(kwargs.get("reference_id") or "").strip()
+        doc = {
+            "payment_id": pid,
+            "status": "pending",
+            "utr": clean_ref,
+            "status_chat_id": int(kwargs.get("status_chat_id") or 0),
+            "status_message_id": int(kwargs.get("status_message_id") or 0),
+            **kwargs,
+        }
+        self.payments[pid] = doc
+        return doc
+
+    async def get_payment(self, payment_id: str):
+        return self.payments.get(payment_id)
+
+    async def update_payment_tracker(self, *, payment_id: str, status_chat_id: int, status_message_id: int) -> None:
+        doc = self.payments.get(payment_id)
+        if doc:
+            doc["status_chat_id"] = int(status_chat_id)
+            doc["status_message_id"] = int(status_message_id)
+
+    async def update_payment_utr(self, *, payment_id: str, user_id: int, reference_id: str):
+        doc = self.payments.get(payment_id)
+        if not doc or doc["status"] != "pending" or int(doc["user_id"]) != int(user_id):
+            return None
+        doc["reference_id"] = reference_id
+        doc["utr"] = reference_id
+        return doc
+
+    async def get_latest_pending_payment_without_utr(self, user_id: int):
+        matches = [
+            p for p in self.payments.values()
+            if int(p["user_id"]) == int(user_id) and p["status"] == "pending" and not p.get("reference_id")
+        ]
+        return matches[-1] if matches else None
+
+    async def update_payment_status(self, *, payment_id: str, new_status: str, reviewed_by: int, review_note: str = ""):
+        doc = self.payments.get(payment_id)
+        if not doc or doc["status"] != "pending":
+            return None
+        doc["status"] = new_status
+        doc["reviewed_by"] = reviewed_by
+        doc["review_note"] = review_note
+        return doc
+
+    async def grant_premium(self, **kwargs):
+        self.premium[int(kwargs["user_id"])] = kwargs
+        return kwargs
+
+    async def add_extra_searches(self, user_id: int, amount: int) -> int:
+        uid = int(user_id)
+        self.extra_searches[uid] = self.extra_searches.get(uid, 0) + int(amount)
+        return self.extra_searches[uid]
+
+    async def log_activity(self, event_type: str, message: str, **kwargs):
+        self.logs.append({"event_type": event_type, "message": message, **kwargs})
+
+
+class _FakeFSMContext:
+    def __init__(self, initial_data: dict | None = None) -> None:
+        self.state = None
+        self.data: dict = dict(initial_data or {})
+
+    async def set_state(self, state) -> None:
+        self.state = state
+
+    async def update_data(self, **kwargs) -> None:
+        self.data.update(kwargs)
+
+    async def get_data(self) -> dict:
+        return dict(self.data)
+
+    async def clear(self) -> None:
+        self.state = None
+        self.data.clear()
+
+
+class _FakeLogChannel:
+    enabled = False
+
+    async def log_event(self, *args, **kwargs) -> None:
+        pass
+
+
+class _FakeMessage:
+    def __init__(
+        self,
+        *,
+        text: str = "",
+        caption: str = "",
+        photo: list | None = None,
+        user_id: int = 5001,
+        chat_id: int = 5001,
+        chat_type: str = "private",
+    ) -> None:
+        self.text = text
+        self.caption = caption
+        self.photo = photo
+        self.from_user = SimpleNamespace(id=user_id, first_name="Raj")
+        self.chat = SimpleNamespace(id=chat_id, type=chat_type)
+        self.replies: list[str] = []
+        self._next_msg_id = 700
+
+    async def answer(self, text: str, **kwargs):
+        self.replies.append(text)
+        mid = self._next_msg_id
+        self._next_msg_id += 1
+        return SimpleNamespace(message_id=mid, chat=self.chat)
+
+
+class TestProgressBarAndFormatting(unittest.TestCase):
+    def test_progress_bar_exact_bounds(self) -> None:
+        bar_0 = format_block_progress_bar(0)
+        bar_1 = format_block_progress_bar(1)
+        bar_50 = format_block_progress_bar(50)
+        bar_99 = format_block_progress_bar(99)
+        bar_100 = format_block_progress_bar(100)
+
+        self.assertEqual(len(bar_0), 20)
+        self.assertEqual(len(bar_1), 20)
+        self.assertEqual(len(bar_50), 20)
+        self.assertEqual(len(bar_99), 20)
+        self.assertEqual(len(bar_100), 20)
+
+        self.assertEqual(bar_0, "░" * 20)
+        self.assertEqual(bar_1, "▓" + "░" * 19)
+        self.assertEqual(bar_50, "▓" * 10 + "░" * 10)
+        self.assertEqual(bar_99, "▓" * 19 + "░")
+        self.assertEqual(bar_100, "▓" * 20)
+
+    def test_progress_text_stages(self) -> None:
+        t_start = format_payment_progress_text(payment_id="PAY-1234", percent=1, status="pending")
+        self.assertIn("Your payment is currently processing...", t_start)
+        self.assertIn("1%", t_start)
+        self.assertIn("PAY-1234", t_start)
+
+        t_50 = format_payment_progress_text(payment_id="PAY-1234", percent=50, status="pending")
+        self.assertIn("50%", t_50)
+        self.assertIn("▓▓▓▓▓▓▓▓▓▓░░░░░░░░░░", t_50)
+
+        t_99 = format_payment_progress_text(payment_id="PAY-1234", percent=99, status="pending")
+        self.assertIn("99%", t_99)
+        self.assertIn("Admin final verification pending...", t_99)
+
+        t_ok = format_payment_progress_text(payment_id="PAY-1234", percent=100, status="approved")
+        self.assertIn("▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓", t_ok)
+        self.assertIn("100%", t_ok)
+        self.assertIn("Approved", t_ok)
+
+        t_no = format_payment_progress_text(payment_id="PAY-1234", percent=0, status="rejected")
+        self.assertIn("Rejected", t_no)
+
+
+class TestOptionalUTRFilter(unittest.TestCase):
+    def test_extract_and_filter_utr_without_blocking_movies(self) -> None:
+        self.assertEqual(_extract_optional_utr("412345678901"), "412345678901")
+        self.assertEqual(_extract_optional_utr("UTR: 412345678901"), "412345678901")
+        self.assertEqual(_extract_optional_utr("UPI123456789"), "UPI123456789")
+        # Movie names and commands must NOT match
+        self.assertEqual(_extract_optional_utr("Pushpa 2"), "")
+        self.assertEqual(_extract_optional_utr("Avatar"), "")
+        self.assertEqual(_extract_optional_utr("1917"), "")
+        self.assertEqual(_extract_optional_utr("/start"), "")
+
+        self.assertTrue(_is_optional_utr_message(_FakeMessage(text="412345678901")))  # type: ignore[arg-type]
+        self.assertFalse(_is_optional_utr_message(_FakeMessage(text="Pushpa 2")))  # type: ignore[arg-type]
+        self.assertFalse(_is_optional_utr_message(_FakeMessage(text="412345678901", chat_type="supergroup")))  # type: ignore[arg-type]
+
+
+class TestScreenshotFirstAndAdminReview(unittest.TestCase):
+    def test_text_without_photo_prompts_for_screenshot(self) -> None:
+        async def _run() -> None:
+            repos = _FakeRepos()
+            wf = PaymentWorkflow(repos)  # type: ignore[arg-type]
+            state = _FakeFSMContext({"plan_id": "plan_30d", "payment_type": "premium"})
+            bot = SimpleNamespace(send_photo=AsyncMock(), send_message=AsyncMock(), edit_message_text=AsyncMock())
+            msg = _FakeMessage(text="412345678901")  # no photo
+
+            await handle_payment_reference(
+                msg,  # type: ignore[arg-type]
+                state,  # type: ignore[arg-type]
+                bot,  # type: ignore[arg-type]
+                _make_settings(),
+                repos,  # type: ignore[arg-type]
+                wf,
+                _FakeLogChannel(),  # type: ignore[arg-type]
+                lambda k, **kw: k,
+            )
+            self.assertEqual(len(repos.payments), 0)
+            self.assertIn("screenshot", msg.replies[-1].lower())
+            self.assertEqual(bot.send_photo.await_count, 0)
+
+        asyncio.run(_run())
+
+    def test_screenshot_submits_without_utr_and_optional_utr_updates_record(self) -> None:
+        async def _run() -> None:
+            repos = _FakeRepos()
+            wf = PaymentWorkflow(repos)  # type: ignore[arg-type]
+            settings = _make_settings()
+            state = _FakeFSMContext({"plan_id": "plan_30d", "payment_type": "premium"})
+            bot = SimpleNamespace(
+                send_photo=AsyncMock(),
+                send_message=AsyncMock(),
+                edit_message_text=AsyncMock(),
+            )
+            photo = [SimpleNamespace(file_id="PHOTO_PROOF_123")]
+            msg = _FakeMessage(photo=photo, user_id=5001, chat_id=5001)
+
+            await handle_payment_reference(
+                msg,  # type: ignore[arg-type]
+                state,  # type: ignore[arg-type]
+                bot,  # type: ignore[arg-type]
+                settings,
+                repos,  # type: ignore[arg-type]
+                wf,
+                _FakeLogChannel(),  # type: ignore[arg-type]
+                lambda k, **kw: k,
+            )
+
+            # Payment created immediately with empty UTR and tracker coords saved
+            self.assertEqual(len(repos.payments), 1)
+            pay = next(iter(repos.payments.values()))
+            pid = pay["payment_id"]
+            self.assertEqual(pay["status"], "pending")
+            self.assertEqual(pay["reference_id"], "")
+            self.assertEqual(pay["utr"], "")
+            self.assertEqual(pay["proof_file_id"], "PHOTO_PROOF_123")
+            self.assertEqual(pay["status_chat_id"], 5001)
+            self.assertEqual(pay["status_message_id"], 700)
+
+            # Progress tracker sent first, then exact English optional UTR message
+            self.assertGreaterEqual(len(msg.replies), 2)
+            self.assertIn("Your payment is currently processing...", msg.replies[0])
+            self.assertEqual(msg.replies[1], OPTIONAL_UTR_FOLLOWUP_TEXT)
+
+            # Admins received screenshot + notification immediately
+            self.assertEqual(bot.send_photo.await_count, len(settings.all_admin_ids))
+
+            # Progress animation task is active and cancellable
+            self.assertTrue(has_active_progress(pid))
+            self.assertEqual(state.state, PaymentForm.waiting_optional_utr)
+
+            # User sends optional UTR later -> updates pending payment & notifies admins
+            utr_msg = _FakeMessage(text="412345678901", user_id=5001, chat_id=5001)
+            await handle_optional_utr(
+                utr_msg,  # type: ignore[arg-type]
+                state,  # type: ignore[arg-type]
+                bot,  # type: ignore[arg-type]
+                settings,
+                repos,  # type: ignore[arg-type]
+                _FakeLogChannel(),  # type: ignore[arg-type]
+            )
+            self.assertEqual(pay["reference_id"], "412345678901")
+            self.assertEqual(pay["utr"], "412345678901")
+            self.assertIsNone(state.state)
+            self.assertEqual(bot.send_message.await_count, len(settings.all_admin_ids))
+            self.assertIn("412345678901", bot.send_message.call_args_list[0].args[1])
+
+            cancel_payment_progress(pid)
+
+        asyncio.run(_run())
+
+    def test_stage_animation_and_admin_approve_reject_finalize(self) -> None:
+        async def _run() -> None:
+            repos = _FakeRepos()
+            wf = PaymentWorkflow(repos)  # type: ignore[arg-type]
+            edited_texts: list[str] = []
+
+            async def _fake_edit(**kwargs):
+                edited_texts.append(kwargs["text"])
+
+            bot = SimpleNamespace(
+                edit_message_text=AsyncMock(side_effect=_fake_edit),
+                send_message=AsyncMock(),
+            )
+
+            pay = await wf.submit_request(
+                user_id=6001,
+                plan_id="plan_30d",
+                reference_id="",
+                proof_file_id="PROOF_6001",
+            )
+            pid = pay["payment_id"]
+            await repos.update_payment_tracker(payment_id=pid, status_chat_id=6001, status_message_id=901)
+
+            task = start_payment_progress_animation(
+                bot,  # type: ignore[arg-type]
+                payment_id=pid,
+                chat_id=6001,
+                message_id=901,
+                stage1_delay=0.0,
+                stage2_initial_pause=0.0,
+                stage2_total_seconds=0.0,
+                repos=repos,
+            )
+            assert task is not None
+            await task
+
+            # All Stage 1 + Stage 2 milestones edited cleanly ending at 99%
+            self.assertEqual(len(edited_texts), len(STAGE_1_STEPS) + len(STAGE_2_MILESTONES))
+            self.assertIn("12%", edited_texts[0])
+            self.assertIn("50%", edited_texts[3])
+            self.assertIn("99%", edited_texts[-1])
+            self.assertIn("Admin final verification pending...", edited_texts[-1])
+
+            # Start another task and approve via admin callback -> cancels task & edits to 100%
+            start_payment_progress_animation(
+                bot,  # type: ignore[arg-type]
+                payment_id=pid,
+                chat_id=6001,
+                message_id=901,
+                stage1_delay=10.0,
+                stage2_total_seconds=3600.0,
+            )
+            self.assertTrue(has_active_progress(pid))
+
+            cb_ok = SimpleNamespace(
+                data=f"payadm:ok:{pid}",
+                from_user=SimpleNamespace(id=1001),
+                message=SimpleNamespace(caption="review", text="", edit_caption=AsyncMock(), edit_text=AsyncMock()),
+                answer=AsyncMock(),
+            )
+            with patch("handlers.admin.payments.safe_edit_caption_or_text", new=AsyncMock()):
+                await cb_review_payment(cb_ok, bot, wf)  # type: ignore[arg-type]
+
+            self.assertFalse(has_active_progress(pid))
+            self.assertIn("100%", edited_texts[-1])
+            self.assertIn("▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓", edited_texts[-1])
+            self.assertIn("Approved", edited_texts[-1])
+            # No duplicate fallback DM needed since tracker edit succeeded
+            self.assertEqual(bot.send_message.await_count, 0)
+
+            # Second payment -> admin reject cancels task & edits to Rejected
+            pay2 = await wf.submit_request(
+                user_id=6002,
+                plan_id="plan_30d",
+                reference_id="",
+                proof_file_id="PROOF_6002",
+            )
+            pid2 = pay2["payment_id"]
+            await repos.update_payment_tracker(payment_id=pid2, status_chat_id=6002, status_message_id=902)
+            start_payment_progress_animation(
+                bot,  # type: ignore[arg-type]
+                payment_id=pid2,
+                chat_id=6002,
+                message_id=902,
+                stage1_delay=10.0,
+                stage2_total_seconds=3600.0,
+            )
+            self.assertTrue(has_active_progress(pid2))
+
+            cb_no = SimpleNamespace(
+                data=f"payadm:no:{pid2}",
+                from_user=SimpleNamespace(id=1001),
+                message=SimpleNamespace(caption="review", text="", edit_caption=AsyncMock(), edit_text=AsyncMock()),
+                answer=AsyncMock(),
+            )
+            with patch("handlers.admin.payments.safe_edit_caption_or_text", new=AsyncMock()):
+                await cb_review_payment(cb_no, bot, wf)  # type: ignore[arg-type]
+
+            self.assertFalse(has_active_progress(pid2))
+            self.assertIn("Rejected", edited_texts[-1])
+            self.assertEqual(bot.send_message.await_count, 0)
+
+        asyncio.run(_run())
+
+    def test_edit_errors_handled_safely(self) -> None:
+        def _make_bad_req(msg: str) -> TelegramBadRequest:
+            try:
+                return TelegramBadRequest(method=SimpleNamespace(), message=msg)  # type: ignore[call-arg]
+            except TypeError:
+                return TelegramBadRequest(msg)  # type: ignore[call-arg]
+
+        def _make_retry(retry_after: int = 1) -> TelegramRetryAfter:
+            try:
+                return TelegramRetryAfter(method=SimpleNamespace(), message="Flood control", retry_after=retry_after)  # type: ignore[call-arg]
+            except TypeError:
+                exc = TelegramRetryAfter("Flood control")  # type: ignore[call-arg]
+                setattr(exc, "retry_after", retry_after)
+                return exc
+
+        async def _run() -> None:
+            # Message deleted / not modified returns safely without crashing
+            bot_deleted = SimpleNamespace(
+                edit_message_text=AsyncMock(side_effect=_make_bad_req("Bad Request: message to edit not found"))
+            )
+            ok = await finalize_payment_progress_message(
+                bot_deleted,  # type: ignore[arg-type]
+                payment_id="PAY-GONE",
+                chat_id=123,
+                message_id=456,
+                approved=True,
+            )
+            self.assertFalse(ok)
+
+            bot_same = SimpleNamespace(
+                edit_message_text=AsyncMock(side_effect=_make_bad_req("Bad Request: message is not modified"))
+            )
+            ok_same = await finalize_payment_progress_message(
+                bot_same,  # type: ignore[arg-type]
+                payment_id="PAY-SAME",
+                chat_id=123,
+                message_id=456,
+                approved=True,
+            )
+            self.assertTrue(ok_same)
+
+            # RetryAfter during background edit sleeps/retries cleanly without raising
+            from services.payment_progress import _safe_edit_progress_message
+
+            call_count = 0
+
+            async def _retry_once(**kwargs):
+                nonlocal call_count
+                call_count += 1
+                if call_count == 1:
+                    raise _make_retry(1)
+
+            bot_flood = SimpleNamespace(edit_message_text=AsyncMock(side_effect=_retry_once))
+            with patch("services.payment_progress.asyncio.sleep", new=AsyncMock()):
+                res = await _safe_edit_progress_message(bot_flood, 123, 456, "hello")  # type: ignore[arg-type]
+            self.assertTrue(res)
+            self.assertEqual(call_count, 2)
+
+        asyncio.run(_run())
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+# ---------------------------------------------------------------------------
+# End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
+# [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.
+# ---------------------------------------------------------------------------

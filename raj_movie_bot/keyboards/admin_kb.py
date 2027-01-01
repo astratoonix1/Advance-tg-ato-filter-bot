@@ -510,6 +510,26 @@ def admin_trial_cancel_keyboard() -> InlineKeyboardMarkup:
     )
 
 
+TRIAL_LIMIT_PRESETS: tuple[int, ...] = (20, 30, 50, 100, 200, 500)
+
+
+def admin_trial_limit_keyboard() -> InlineKeyboardMarkup:
+    """Quick preset buttons for Step 2 (custom daily search limit) of Free Trial setup."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text=f"⚡ {n}/day", callback_data=f"admin:trial:limit:{n}", style=STYLE_BLUE)
+                for n in TRIAL_LIMIT_PRESETS[:3]
+            ],
+            [
+                InlineKeyboardButton(text=f"🚀 {n}/day", callback_data=f"admin:trial:limit:{n}", style=STYLE_GREEN)
+                for n in TRIAL_LIMIT_PRESETS[3:]
+            ],
+            [InlineKeyboardButton(text="⬅️ Back to Free Trial", callback_data="admin:trial", style=STYLE_RED)],
+        ]
+    )
+
+
 def broadcast_target_keyboard() -> InlineKeyboardMarkup:
     """Step 1: Choose broadcast audience (Users, Groups, or Both)."""
     return InlineKeyboardMarkup(

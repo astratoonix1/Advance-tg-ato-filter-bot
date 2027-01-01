@@ -156,6 +156,51 @@ class TestLocalWelcomeAssetPriority(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_bundled_welcome_gif_is_compact(self) -> None:
+        gif_path = branding.WELCOME_GIF_PATH
+        self.assertTrue(gif_path.is_file())
+        self.assertLess(gif_path.stat().st_size, 2_500_000)
+
+    def test_welcome_media_url_uses_small_preview_and_falls_back(self) -> None:
+        async def _run() -> None:
+            sent_preview = SimpleNamespace(message_id=301)
+            target_ok = SimpleNamespace(
+                answer=AsyncMock(return_value=sent_preview),
+                answer_animation=AsyncMock(),
+                answer_photo=AsyncMock(),
+            )
+            fake_preview_cls = MagicMock(side_effect=lambda **kw: SimpleNamespace(**kw))
+            with patch("utils.welcome_media.LinkPreviewOptions", fake_preview_cls):
+                sent = await send_local_welcome_asset(
+                    target_ok,
+                    caption="<b>Join</b>",
+                    welcome_media_url="https://example.com/slim_banner.gif",
+                )
+            self.assertIs(sent, sent_preview)
+            target_ok.answer.assert_awaited_once()
+            preview_opt = target_ok.answer.call_args.kwargs["link_preview_options"]
+            self.assertTrue(preview_opt.prefer_small_media)
+            self.assertFalse(preview_opt.is_disabled)
+            target_ok.answer_animation.assert_not_awaited()
+
+            # Fallback to local welcome.gif when preview URL send fails
+            fallback_msg = SimpleNamespace(animation=SimpleNamespace(file_id="fb_gif"))
+            target_fail = SimpleNamespace(
+                answer=AsyncMock(side_effect=RuntimeError("preview failed")),
+                answer_animation=AsyncMock(return_value=fallback_msg),
+                answer_photo=AsyncMock(),
+            )
+            with patch("utils.welcome_media.LinkPreviewOptions", fake_preview_cls):
+                sent_fb = await send_local_welcome_asset(
+                    target_fail,
+                    caption="<b>Join</b>",
+                    welcome_media_url="https://example.com/broken.gif",
+                )
+            self.assertIs(sent_fb, fallback_msg)
+            target_fail.answer_animation.assert_awaited_once()
+
+        asyncio.run(_run())
+
 
 class TestForceSubMediaQuietVerifyAndDelete(unittest.TestCase):
     def test_force_sub_guard_sends_gif_quiet_toast_and_schedules_delete(self) -> None:

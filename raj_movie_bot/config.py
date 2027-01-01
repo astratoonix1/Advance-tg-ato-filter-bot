@@ -109,6 +109,7 @@ class Settings:
     bot_version: str = "3.1.0"
     banner_url: str = ""
     banner_urls: Tuple[str, ...] = field(default_factory=tuple)
+    welcome_media_url: str = ""
     developer_photo_url: str = ""
     developer_credit: str = DEVELOPER_CREDIT
     developer_username: str = f"@{DEVELOPER_HANDLE}"
@@ -159,6 +160,9 @@ class Settings:
     rate_limit_window_seconds: int = 10
     auto_delete_minutes: int = 3
     premium_auto_delete_minutes: int = 220
+    search_idle_delete_seconds: float = 30.0
+    search_idle_reset_seconds: float = 30.0
+    start_idle_reset_seconds: float = 180.0
 
     # Payments (Manual Verification Only)
     payment_qr_url: str = "assets/upi_qr.png"
@@ -272,6 +276,7 @@ def load_settings(env_file: Path | None = None, *, validate: bool = True) -> Set
         bot_version=os.getenv("BOT_VERSION", "3.1.0").strip() or "3.1.0",
         banner_url=os.getenv("BANNER_URL", "").strip(),
         banner_urls=_parse_str_tuple(os.getenv("BANNER_URLS", "")),
+        welcome_media_url=os.getenv("WELCOME_MEDIA_URL", "").strip(),
         developer_photo_url=os.getenv("DEVELOPER_PHOTO_URL", "").strip(),
         developer_credit=os.getenv("DEVELOPER_CREDIT", DEVELOPER_CREDIT).strip() or DEVELOPER_CREDIT,
         movie_group=os.getenv("MOVIE_GROUP", "").strip(),
@@ -313,6 +318,15 @@ def load_settings(env_file: Path | None = None, *, validate: bool = True) -> Set
         auto_delete_minutes=_parse_int(os.getenv("AUTO_DELETE_MINUTES"), 3, min_value=0, name="AUTO_DELETE_MINUTES"),
         premium_auto_delete_minutes=_parse_int(
             os.getenv("PREMIUM_AUTO_DELETE_MINUTES"), 220, min_value=0, name="PREMIUM_AUTO_DELETE_MINUTES"
+        ),
+        search_idle_delete_seconds=_parse_float(
+            os.getenv("SEARCH_IDLE_DELETE_SECONDS"), 30.0, min_value=0.0, name="SEARCH_IDLE_DELETE_SECONDS"
+        ),
+        search_idle_reset_seconds=_parse_float(
+            os.getenv("SEARCH_IDLE_RESET_SECONDS"), 30.0, min_value=0.0, name="SEARCH_IDLE_RESET_SECONDS"
+        ),
+        start_idle_reset_seconds=_parse_float(
+            os.getenv("START_IDLE_RESET_SECONDS"), 180.0, min_value=0.0, name="START_IDLE_RESET_SECONDS"
         ),
         payment_qr_url=(os.getenv("PAYMENT_QR_URL") or "assets/upi_qr.png").strip(),
         upi_id=resolved_upi,

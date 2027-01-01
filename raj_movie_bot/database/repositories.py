@@ -794,12 +794,15 @@ class DatabaseRepositories:
         duration_days: int,
         amount: int,
         currency: str,
-        reference_id: str,
+        reference_id: str = "",
         proof_file_id: str = "",
         payment_type: str = "premium",
         topup_searches: int = 0,
+        status_chat_id: int = 0,
+        status_message_id: int = 0,
     ) -> dict[str, Any]:
         payment_id = f"PAY-{uuid.uuid4().hex[:10].upper()}"
+        clean_ref = str(reference_id or "").strip()
         doc = {
             "payment_id": payment_id,
             "user_id": user_id,
@@ -809,8 +812,11 @@ class DatabaseRepositories:
             "duration_days": duration_days,
             "amount": amount,
             "currency": currency,
-            "reference_id": reference_id,
+            "reference_id": clean_ref,
+            "utr": clean_ref,
             "proof_file_id": proof_file_id,
+            "status_chat_id": int(status_chat_id or 0),
+            "status_message_id": int(status_message_id or 0),
             "status": "pending",
             "reviewed_by": None,
             "review_note": "",
@@ -826,6 +832,61 @@ class DatabaseRepositories:
     async def list_payments(self, status: str | None = None, limit: int = 20) -> list[dict[str, Any]]:
         query = {"status": status} if status else {}
         return await self.db[Collections.PAYMENTS].find(query).sort("created_at", DESCENDING).limit(limit).to_list(length=limit)
+
+    async def update_payment_tracker(
+        self,
+        *,
+        payment_id: str,
+        status_chat_id: int,
+        status_message_id: int,
+    ) -> None:
+        """Persist user progress tracker message coordinates for Stage 3 finalize."""
+        await self.db[Collections.PAYMENTS].update_one(
+            {"payment_id": payment_id},
+            {
+                "$set": {
+                    "status_chat_id": int(status_chat_id or 0),
+                    "status_message_id": int(status_message_id or 0),
+                    "updated_at": utc_now(),
+                }
+            },
+        )
+
+    async def update_payment_utr(
+        self,
+        *,
+        payment_id: str,
+        user_id: int,
+        reference_id: str,
+    ) -> dict[str, Any] | None:
+        """Attach an optional UTR number to a user's pending payment record."""
+        clean_ref = str(reference_id or "").strip()
+        return await self.db[Collections.PAYMENTS].find_one_and_update(
+            {
+                "payment_id": payment_id,
+                "user_id": int(user_id),
+                "status": "pending",
+            },
+            {
+                "$set": {
+                    "reference_id": clean_ref,
+                    "utr": clean_ref,
+                    "updated_at": utc_now(),
+                }
+            },
+            return_document=ReturnDocument.AFTER,
+        )
+
+    async def get_latest_pending_payment_without_utr(self, user_id: int) -> dict[str, Any] | None:
+        """Return the user's most recent pending payment with no UTR yet."""
+        return await self.db[Collections.PAYMENTS].find_one(
+            {
+                "user_id": int(user_id),
+                "status": "pending",
+                "$or": [{"reference_id": ""}, {"reference_id": None}, {"utr": ""}],
+            },
+            sort=[("created_at", DESCENDING)],
+        )
 
     async def update_payment_status(
         self,
@@ -1599,7 +1660,7 @@ class DatabaseRepositories:
         unit_mult = {"minutes": 60, "hours": 3600, "days": 86400}[unit]
         duration_seconds = value * unit_mult
         try:
-            daily_limit = max(0, int(raw.get("daily_limit") or 0))
+            daily_limit = max(0, int(raw.get("daily_search_limit") or raw.get("daily_limit") or 0))
         except (TypeError, ValueError):
             daily_limit = 0
         enabled = bool(raw.get("enabled", False)) and duration_seconds > 0
@@ -1609,6 +1670,7 @@ class DatabaseRepositories:
             "value": value,
             "duration_seconds": duration_seconds,
             "daily_limit": daily_limit,
+            "daily_search_limit": daily_limit,
         }
 
     async def set_free_trial_config(
@@ -1634,6 +1696,7 @@ class DatabaseRepositories:
             "value": norm_value,
             "duration_seconds": duration_seconds,
             "daily_limit": norm_limit,
+            "daily_search_limit": norm_limit,
             "updated_at": utc_now(),
         }
         await self.set_setting("free_trial_config", payload)
@@ -1643,6 +1706,7 @@ class DatabaseRepositories:
             "value": norm_value,
             "duration_seconds": duration_seconds,
             "daily_limit": norm_limit,
+            "daily_search_limit": norm_limit,
         }
 
     async def get_user_trial(self, user_id: int) -> dict[str, Any] | None:
@@ -1657,17 +1721,26 @@ class DatabaseRepositories:
                 "trial_started_at": 1,
                 "trial_expires_at": 1,
                 "trial_daily_limit": 1,
+                "daily_search_limit": 1,
+                "custom_daily_limit": 1,
             },
         )
         if not doc:
             return None
+        resolved_limit = int(
+            doc.get("daily_search_limit")
+            or doc.get("custom_daily_limit")
+            or doc.get("trial_daily_limit")
+            or 0
+        )
         return {
             "user_id": uid,
             "trial_active": bool(doc.get("trial_active", False)),
             "trial_used": bool(doc.get("trial_used", False)),
             "trial_started_at": doc.get("trial_started_at"),
             "trial_expires_at": doc.get("trial_expires_at"),
-            "trial_daily_limit": int(doc.get("trial_daily_limit") or 0),
+            "trial_daily_limit": resolved_limit,
+            "daily_search_limit": resolved_limit,
         }
 
     async def grant_free_trial(
@@ -1692,6 +1765,7 @@ class DatabaseRepositories:
                     "trial_started_at": now,
                     "trial_expires_at": expires_at,
                     "trial_daily_limit": limit,
+                    "daily_search_limit": limit,
                     "updated_at": now,
                 },
                 "$setOnInsert": {

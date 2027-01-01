@@ -57,13 +57,17 @@ class PaymentWorkflow:
         *,
         user_id: int,
         plan_id: str,
-        reference_id: str,
+        reference_id: str = "",
         proof_file_id: str = "",
         payment_type: str = "premium",
     ) -> dict[str, Any]:
-        clean_ref = reference_id.strip()
-        if not is_valid_payment_reference(clean_ref):
-            raise ValueError("Reference ID must be 4-64 valid characters (letters, digits, -._:/@).")
+        clean_ref = (reference_id or "").strip()
+        has_proof = bool(str(proof_file_id or "").strip())
+        if clean_ref:
+            if not is_valid_payment_reference(clean_ref):
+                raise ValueError("Reference ID must be 4-64 valid characters (letters, digits, -._:/@).")
+        elif not has_proof:
+            raise ValueError("Please upload your payment screenshot (photo).")
 
         is_topup = payment_type == "topup" or get_topup_pack(plan_id) is not None
         if is_topup:

@@ -171,7 +171,7 @@ class PremiumService:
                 if existing and existing.get("trial_used"):
                     return None
             _, default_premium_limit = await self._get_limits()
-            cfg_limit = int(cfg.get("daily_limit") or 0)
+            cfg_limit = int(cfg.get("daily_search_limit") or cfg.get("daily_limit") or 0)
             trial_limit = cfg_limit if cfg_limit > 0 else default_premium_limit
             granted = await self._repos.grant_free_trial(
                 uid,
@@ -242,7 +242,12 @@ class PremiumService:
         if trial is not None:
             trial_exp = ensure_utc(trial.get("trial_expires_at"))
             now = utc_now()
-            raw_limit = int(trial.get("trial_daily_limit") or 0)
+            raw_limit = int(
+                trial.get("daily_search_limit")
+                or trial.get("custom_daily_limit")
+                or trial.get("trial_daily_limit")
+                or 0
+            )
             limit = raw_limit if raw_limit > 0 else default_premium_limit
             return {
                 "tier": "premium",

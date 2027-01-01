@@ -428,8 +428,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "upi_id_label": "📲 UPI ID: <code>{upi_id}</code>",
         "upi_id_copy_label": "📲 <b>UPI ID (tap to copy):</b> <code>{upi_id}</code>",
         "payment_after_pay_note": (
-            "\nAfter paying, tap <b>✅ I've Paid — Submit Proof</b> or reply directly with your "
-            "<b>UTR / Transaction Reference ID</b> (screenshot optional).\n"
+            "\nAfter paying, tap <b>✅ I've Paid — Submit Proof</b> and send your "
+            "<b>payment screenshot (photo)</b>.\n"
             "Send /cancel to abort."
         ),
         "payment_caption_body": (
@@ -456,13 +456,13 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             "📤 <b>Submit Payment Proof — {label}</b>\n\n"
             "Exact Amount: <b>{amount}</b>\n"
             "Searches Credited: <b>{total} searches</b>\n"
-            "Send your <b>12-digit UTR / Transaction Reference ID</b> or upload a payment screenshot with the UTR in caption.\n"
+            "Please send your <b>payment screenshot (photo)</b> to submit your payment.\n"
             "Send /cancel to abort."
         ),
         "payproof_plan_prompt": (
             "📤 <b>Submit Payment Proof — {name}</b>\n\n"
             "Exact Amount: <b>{amount}</b>\n"
-            "Send your <b>12-digit UTR / Transaction Reference ID</b> or upload a payment screenshot with the UTR in caption.\n"
+            "Please send your <b>payment screenshot (photo)</b> to submit your payment.\n"
             "Send /cancel to abort."
         ),
         "payment_cancelled": "Payment request cancelled.",
@@ -926,8 +926,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "upi_id_label": "📲 UPI आईडी: <code>{upi_id}</code>",
         "upi_id_copy_label": "📲 <b>UPI आईडी (कॉपी करने के लिए टैप करें):</b> <code>{upi_id}</code>",
         "payment_after_pay_note": (
-            "\nभुगतान के बाद <b>✅ भुगतान हो गया — प्रूफ़ भेजें</b> दबाएं या सीधे अपना "
-            "<b>UTR / ट्रांज़ैक्शन रेफ़रेंस आईडी</b> भेजें (स्क्रीनशॉट वैकल्पिक)।\n"
+            "\nभुगतान के बाद <b>✅ भुगतान हो गया — प्रूफ़ भेजें</b> दबाएं और अपना "
+            "<b>पेमेंट स्क्रीनशॉट (फ़ोटो)</b> भेजें।\n"
             "रद्द करने के लिए /cancel भेजें।"
         ),
         "payment_caption_body": (
@@ -954,13 +954,13 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             "📤 <b>भुगतान प्रूफ़ भेजें — {label}</b>\n\n"
             "सटीक राशि: <b>{amount}</b>\n"
             "मिलने वाले सर्च: <b>{total} सर्च</b>\n"
-            "अपना <b>12-अंकों का UTR / ट्रांज़ैक्शन रेफ़रेंस आईडी</b> भेजें या कैप्शन में UTR लिखकर स्क्रीनशॉट अपलोड करें।\n"
+            "कृपया भुगतान सबमिट करने के लिए अपना <b>पेमेंट स्क्रीनशॉट (फ़ोटो)</b> भेजें।\n"
             "रद्द करने के लिए /cancel भेजें।"
         ),
         "payproof_plan_prompt": (
             "📤 <b>भुगतान प्रूफ़ भेजें — {name}</b>\n\n"
             "सटीक राशि: <b>{amount}</b>\n"
-            "अपना <b>12-अंकों का UTR / ट्रांज़ैक्शन रेफ़रेंस आईडी</b> भेजें या कैप्शन में UTR लिखकर स्क्रीनशॉट अपलोड करें।\n"
+            "कृपया भुगतान सबमिट करने के लिए अपना <b>पेमेंट स्क्रीनशॉट (फ़ोटो)</b> भेजें।\n"
             "रद्द करने के लिए /cancel भेजें।"
         ),
         "payment_cancelled": "भुगतान अनुरोध रद्द कर दिया गया।",
@@ -1424,8 +1424,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "upi_id_label": "📲 UPI আইডি: <code>{upi_id}</code>",
         "upi_id_copy_label": "📲 <b>UPI আইডি (কপি করতে ট্যাপ করুন):</b> <code>{upi_id}</code>",
         "payment_after_pay_note": (
-            "\nপেমেন্ট করার পর <b>✅ পেমেন্ট হয়েছে — প্রমাণ দিন</b> চাপুন অথবা সরাসরি আপনার "
-            "<b>UTR / ট্রানজ্যাকশন রেফারেন্স আইডি</b> পাঠান (স্ক্রিনশট ঐচ্ছিক)।\n"
+            "\nপেমেন্ট করার পর <b>✅ পেমেন্ট হয়েছে — প্রমাণ দিন</b> চাপুন এবং আপনার "
+            "<b>পেমেন্ট স্ক্রিনশট (ফটো)</b> পাঠান।\n"
             "বাতিল করতে /cancel পাঠান।"
         ),
         "payment_caption_body": (
@@ -1452,13 +1452,13 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             "📤 <b>পেমেন্ট প্রমাণ জমা দিন — {label}</b>\n\n"
             "সঠিক পরিমাণ: <b>{amount}</b>\n"
             "প্রাপ্ত সার্চ: <b>{total} সার্চ</b>\n"
-            "আপনার <b>12-অঙ্কের UTR / ট্রানজ্যাকশন রেফারেন্স আইডি</b> পাঠান অথবা ক্যাপশনে UTR লিখে স্ক্রিনশট আপলোড করুন।\n"
+            "পেমেন্ট জমা দিতে আপনার <b>পেমেন্ট স্ক্রিনশট (ফটো)</b> পাঠান।\n"
             "বাতিল করতে /cancel পাঠান।"
         ),
         "payproof_plan_prompt": (
             "📤 <b>পেমেন্ট প্রমাণ জমা দিন — {name}</b>\n\n"
             "সঠিক পরিমাণ: <b>{amount}</b>\n"
-            "আপনার <b>12-অঙ্কের UTR / ট্রানজ্যাকশন রেফারেন্স আইডি</b> পাঠান অথবা ক্যাপশনে UTR লিখে স্ক্রিনশট আপলোড করুন।\n"
+            "পেমেন্ট জমা দিতে আপনার <b>পেমেন্ট স্ক্রিনশট (ফটো)</b> পাঠান।\n"
             "বাতিল করতে /cancel পাঠান।"
         ),
         "payment_cancelled": "পেমেন্ট অনুরোধ বাতিল করা হয়েছে।",
@@ -1922,8 +1922,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "upi_id_label": "📲 UPI আইডি: <code>{upi_id}</code>",
         "upi_id_copy_label": "📲 <b>UPI আইডি (কপি কৰিবলৈ টিপক):</b> <code>{upi_id}</code>",
         "payment_after_pay_note": (
-            "\nপেমেণ্ট কৰাৰ পাছত <b>✅ পেমেণ্ট হ'ল — প্ৰমাণ পঠিয়াওক</b> টিপক বা পোনপটীয়াকৈ আপোনাৰ "
-            "<b>UTR / ট্ৰানজেকশ্যন ৰেফাৰেন্স আইডি</b> পঠিয়াওক (স্ক্ৰীণশ্বট ঐচ্ছিক)।\n"
+            "\nপেমেণ্ট কৰাৰ পাছত <b>✅ পেমেণ্ট হ'ল — প্ৰমাণ পঠিয়াওক</b> টিপক আৰু আপোনাৰ "
+            "<b>পেমেণ্ট স্ক্ৰীণশ্বট (ফটো)</b> পঠিয়াওক।\n"
             "বাতিল কৰিবলৈ /cancel পঠিয়াওক।"
         ),
         "payment_caption_body": (
@@ -1950,13 +1950,13 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             "📤 <b>পেমেণ্ট প্ৰমাণ জমা দিয়ক — {label}</b>\n\n"
             "সঠিক পৰিমাণ: <b>{amount}</b>\n"
             "প্ৰাপ্ত চাৰ্চ: <b>{total} চাৰ্চ</b>\n"
-            "আপোনাৰ <b>12-অংকৰ UTR / ট্ৰানজেকশ্যন ৰেফাৰেন্স আইডি</b> পঠিয়াওক বা কেপশ্যনত UTR লিখি স্ক্ৰীণশ্বট আপলোড কৰক।\n"
+            "পেমেণ্ট জমা দিবলৈ আপোনাৰ <b>পেমেণ্ট স্ক্ৰীণশ্বট (ফটো)</b> পঠিয়াওক।\n"
             "বাতিল কৰিবলৈ /cancel পঠিয়াওক।"
         ),
         "payproof_plan_prompt": (
             "📤 <b>পেমেণ্ট প্ৰমাণ জমা দিয়ক — {name}</b>\n\n"
             "সঠিক পৰিমাণ: <b>{amount}</b>\n"
-            "আপোনাৰ <b>12-অংকৰ UTR / ট্ৰানজেকশ্যন ৰেফাৰেন্স আইডি</b> পঠিয়াওক বা কেপশ্যনত UTR লিখি স্ক্ৰীণশ্বট আপলোড কৰক।\n"
+            "পেমেণ্ট জমা দিবলৈ আপোনাৰ <b>পেমেণ্ট স্ক্ৰীণশ্বট (ফটো)</b> পঠিয়াওক।\n"
             "বাতিল কৰিবলৈ /cancel পঠিয়াওক।"
         ),
         "payment_cancelled": "পেমেণ্ট অনুৰোধ বাতিল কৰা হৈছে।",

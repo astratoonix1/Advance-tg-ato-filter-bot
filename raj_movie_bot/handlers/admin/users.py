@@ -431,7 +431,11 @@ async def cmd_add_premium(
         actor_id=message.from_user.id,
     )
     exp = format_datetime(prem.get("expires_at"))
-    await message.answer(f"💎 Granted <b>{days} days</b> Premium to <code>{uid}</code> (expires {exp}).")
+    await message.answer(
+        f"💎 Granted <b>{days} days</b> Premium to <code>{uid}</code>\n"
+        f"• Expires: <b>{exp}</b>\n"
+        f"• Daily Search Limit: <b>{daily_limit} searches/day</b>"
+    )
     try:
         await bot.send_message(
             uid,
