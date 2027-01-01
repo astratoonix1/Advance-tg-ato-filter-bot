@@ -675,12 +675,17 @@ async def cmd_start(
                 charged_now = True
                 tier_info_after = tier_info
 
+            from utils.content_protect import resolve_user_protect_content
+
+            effective_protect = await resolve_user_protect_content(repos, uid, cache=cache)
             res = await send_file_to_pm(
                 bot,
                 user_id=uid,
                 doc=doc,
                 settings=settings,
                 repos=repos,
+                cache=cache,
+                protect_content=effective_protect,
             )
             if not res["ok"]:
                 if res.get("reason") == "forbidden":

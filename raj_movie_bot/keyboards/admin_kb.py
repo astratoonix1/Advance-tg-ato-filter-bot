@@ -381,6 +381,7 @@ def user_detail_keyboard(
     is_blocked: bool,
     protected: bool = False,
     is_vip: bool = False,
+    protect_content: bool = False,
     has_premium: bool = False,
     has_trial: bool = False,
 ) -> InlineKeyboardMarkup:
@@ -429,19 +430,22 @@ def user_detail_keyboard(
         callback_data=build_callback_data("users", "vip", user_id),
         style=STYLE_RED if is_vip else STYLE_GREEN,
     )
+    protect_btn = InlineKeyboardButton(
+        text="🔒 Protect: ON" if protect_content else "🔓 Protect: OFF",
+        callback_data=build_callback_data("users", "protect", user_id),
+        style=STYLE_GREEN if protect_content else STYLE_RED,
+    )
+    rows.append([vip_btn, protect_btn])
     if not protected:
         rows.append(
             [
-                vip_btn,
                 InlineKeyboardButton(
                     text="🗑 Delete User",
                     callback_data=build_callback_data("users", "delprompt", user_id),
                     style=STYLE_RED,
-                ),
+                )
             ]
         )
-    else:
-        rows.append([vip_btn])
     rows.append(
         [
             InlineKeyboardButton(text="⬅️ Back to Users", callback_data="users:list:1", style=STYLE_BLUE),

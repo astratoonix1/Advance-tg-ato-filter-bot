@@ -50,6 +50,7 @@ def _is_protected_user(uid: int, settings: Settings) -> bool:
 async def _invalidate_user_all(cache: CacheService | None, uid: int) -> None:
     if cache is not None:
         await cache.delete(f"usrblk:{uid}")
+        await cache.delete(f"usrprot:{uid}")
         await invalidate_user_caches(cache, uid)
 
 
@@ -70,6 +71,7 @@ async def _render_user_detail(
         )
     blocked = bool(user.get("is_blocked") or user.get("is_banned"))
     is_vip = bool(user.get("is_vip", False))
+    protect_on = bool(user.get("protect_content", False))
     prem = await repos.get_premium(uid)
     trial = None
     if hasattr(repos, "get_user_trial") and callable(repos.get_user_trial):
@@ -94,6 +96,7 @@ async def _render_user_detail(
         f"▸ Language: <b>{escape_html(str(user.get('language', 'en')).upper())}</b>\n"
         f"▸ Status: <b>{'🚫 BLOCKED' if blocked else '✅ ACTIVE'}</b>\n"
         f"▸ VIP Status: <b>{'👑 VIP USER' if is_vip else 'Standard'}</b>\n"
+        f"▸ Protect Content: <b>{'🔒 ON' if protect_on else '🔓 OFF'}</b>\n"
         f"▸ Block Reason: {reason}\n"
         f"▸ Protected Role: <b>{'Yes (Owner/Admin)' if protected else 'No'}</b>\n"
         f"▸ Premium: <b>{'Active until ' + format_datetime(prem.get('expires_at')) if prem else 'Free Tier'}</b>\n"
@@ -108,6 +111,7 @@ async def _render_user_detail(
         is_blocked=blocked,
         protected=protected,
         is_vip=is_vip,
+        protect_content=protect_on,
         has_premium=bool(prem),
         has_trial=trial_active,
     )
@@ -375,6 +379,43 @@ async def cb_user_toggle_vip(
     text, kb = await _render_user_detail(uid, repos, settings)
     await safe_edit_or_send(callback, text, reply_markup=kb)
     await callback.answer("👑 User marked as VIP!" if new_vip else "VIP status removed.")
+
+
+@router.callback_query(F.data.startswith("users:protect:"))
+async def cb_user_toggle_protect_content(
+    callback: CallbackQuery,
+    bot: Bot,
+    repos: DatabaseRepositories,
+    settings: Settings,
+    cache: CacheService | None = None,
+    log_channel: LogChannelService | None = None,
+) -> None:
+    parts = parse_callback_data(callback.data, "users")
+    uid = int(parts[1]) if parts and len(parts) >= 2 and parts[1].isdigit() else 0
+    if uid <= 0:
+        await callback.answer("Invalid user ID.", show_alert=True)
+        return
+    user = await repos.get_user(uid)
+    new_protect = not bool((user or {}).get("protect_content", False))
+    await repos.set_user_protect_content(uid, new_protect)
+    await _invalidate_user_all(cache, uid)
+    await repos.log_activity(
+        "user_protect_enabled" if new_protect else "user_protect_disabled",
+        f"Admin {callback.from_user.id} set protect_content={new_protect} for user {uid}.",
+        actor_id=callback.from_user.id,
+    )
+    if log_channel and log_channel.enabled:
+        await log_channel.log_event(
+            bot,
+            "🔒 User Protect Content ON" if new_protect else "🔓 User Protect Content OFF",
+            user_id=uid,
+            actor_id=callback.from_user.id,
+        )
+    text, kb = await _render_user_detail(uid, repos, settings)
+    await safe_edit_or_send(callback, text, reply_markup=kb)
+    await callback.answer(
+        "🔒 Protect Content ON for this user." if new_protect else "🔓 Protect Content OFF for this user."
+    )
 
 
 @router.callback_query(F.data.startswith("users:delprompt:"))

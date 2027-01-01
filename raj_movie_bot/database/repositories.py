@@ -60,6 +60,7 @@ class DatabaseRepositories:
                     "total_searches": 0,
                     "extra_searches": 0,
                     "is_vip": False,
+                    "protect_content": False,
                     "joined_at": now,
                 },
             },
@@ -1974,6 +1975,42 @@ class DatabaseRepositories:
             },
         )
         return bool(res.matched_count > 0)
+
+    async def get_user_protect_content(self, user_id: int) -> bool:
+        """Return whether per-user protect_content is enabled (defaults False)."""
+        doc = await self.db[Collections.USERS].find_one(
+            {"user_id": int(user_id)},
+            {"protect_content": 1},
+        )
+        return bool(doc.get("protect_content", False)) if isinstance(doc, dict) else False
+
+    async def set_user_protect_content(self, user_id: int, enabled: bool) -> bool:
+        """Enable or disable per-user protect_content on a single user document."""
+        uid = int(user_id)
+        now = utc_now()
+        res = await self.db[Collections.USERS].update_one(
+            {"user_id": uid},
+            {
+                "$set": {"protect_content": bool(enabled), "updated_at": now},
+                "$setOnInsert": {
+                    "user_id": uid,
+                    "first_name": "User",
+                    "last_name": "",
+                    "username": "",
+                    "language": "en",
+                    "is_banned": False,
+                    "ban_reason": "",
+                    "daily_searches": 0,
+                    "daily_search_date": today_key(now),
+                    "total_searches": 0,
+                    "extra_searches": 0,
+                    "is_vip": False,
+                    "joined_at": now,
+                },
+            },
+            upsert=True,
+        )
+        return bool(res.matched_count or res.upserted_id is not None)
 
 # ---------------------------------------------------------------------------
 # End of file — Original Creator & Author : Raj Dev (@raj_dev_01)

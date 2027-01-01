@@ -67,6 +67,77 @@ def apply_protect_content(method: Any, enabled: bool | None = None) -> Any:
     return method
 
 
+async def resolve_user_protect_content(
+    repos: Any,
+    user_id: int,
+    cache: Any = None,
+    *,
+    ttl: int = 300,
+) -> bool:
+    """Return effective protect_content flag: ``global_protect_content or user_protect_content``.
+
+    Defaults strictly to ``False`` for all existing/new users when neither global
+    nor per-user protection is enabled.
+    """
+    global_on = get_protect_content_enabled()
+    if global_on:
+        return True
+    uid = int(user_id or 0)
+    if uid <= 0:
+        return False
+
+    cache_key = f"usrprot:{uid}"
+    if cache is not None:
+        get_json = getattr(cache, "get_json", None)
+        if callable(get_json):
+            try:
+                cached = await get_json(cache_key)
+                if isinstance(cached, dict) and isinstance(cached.get("enabled"), bool):
+                    return bool(cached["enabled"])
+                if isinstance(cached, bool):
+                    return cached
+            except Exception:
+                pass
+
+    user_on = False
+    resolved = False
+    if repos is not None:
+        get_user_fn = getattr(repos, "get_user", None)
+        if callable(get_user_fn):
+            try:
+                doc = await get_user_fn(uid)
+                if isinstance(doc, dict):
+                    user_on = bool(doc.get("protect_content", False))
+                    resolved = True
+            except Exception:
+                pass
+        if not resolved:
+            getter = getattr(repos, "get_user_protect_content", None)
+            if callable(getter):
+                try:
+                    val = await getter(uid)
+                    if isinstance(val, bool):
+                        user_on = val
+                        resolved = True
+                except Exception:
+                    pass
+
+    if resolved and cache is not None:
+        set_json = getattr(cache, "set_json", None)
+        if callable(set_json):
+            try:
+                await set_json(cache_key, {"enabled": user_on}, ttl=ttl)
+            except TypeError:
+                try:
+                    await set_json(cache_key, {"enabled": user_on})
+                except Exception:
+                    pass
+            except Exception:
+                pass
+
+    return bool(global_on or user_on)
+
+
 # ---------------------------------------------------------------------------
 # End of file — Original Creator & Author : Raj Dev (@raj_dev_01)
 # [ATTRIBUTION NOTICE] : See LICENSE for attribution and redistribution terms.

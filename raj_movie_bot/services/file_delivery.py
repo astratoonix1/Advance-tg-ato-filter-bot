@@ -22,7 +22,7 @@ from database.repositories import DatabaseRepositories
 from keyboards.user_kb import file_delivery_keyboard
 from services.auto_delete import append_auto_delete_notice, schedule_message_deletion
 from services.stream_links import build_watch_url
-from utils.content_protect import get_protect_content_enabled
+from utils.content_protect import get_protect_content_enabled, resolve_user_protect_content
 from utils.pagination import build_callback_data
 from utils.security import escape_html
 from utils.telegram_ui import react_with_like
@@ -230,6 +230,8 @@ async def send_file_to_pm(
     doc: dict[str, Any],
     settings: Settings,
     repos: DatabaseRepositories,
+    cache: Any = None,
+    protect_content: bool | None = None,
     warning_delay_seconds: float | None = None,
 ) -> dict[str, Any]:
     """Deliver an indexed movie/file strictly to a user's Private Chat (PM).
@@ -272,7 +274,13 @@ async def send_file_to_pm(
     )
     caption = build_file_caption(doc, auto_delete_minutes=auto_delete_minutes, is_vip=vip)
 
-    extra_protect = {"protect_content": True} if get_protect_content_enabled() else {}
+    user_protect = (
+        bool(protect_content)
+        if protect_content is not None
+        else await resolve_user_protect_content(repos, target_uid, cache=cache)
+    )
+    effective_protect = bool(get_protect_content_enabled() or user_protect)
+    extra_protect = {"protect_content": True} if effective_protect else {}
     sent_msg: Any = None
     try:
         sent_msg = await bot.copy_message(
