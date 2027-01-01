@@ -205,22 +205,35 @@ class TestEmojiRoutingAndShowcaseUI(unittest.TestCase):
         self.assertNotEqual(to_font_style("HELLO", "Monospace"), to_font_style("HELLO", "Bold Italic"))
 
     def test_animate_font_cycle_finite_and_error_safe(self) -> None:
+        from utils.fonts import ACTIVE_ANIMATION_TASKS, SHOWCASE_ANIMATION_STYLES, cancel_font_animation
+
         async def _run() -> None:
-            # 1. Exact finite cycle count
+            dummy_markup = object()
+            # 1. Exact finite cycle count, preserves parse_mode='HTML' and reply_markup
             bot = MagicMock(edit_message_text=AsyncMock())
             count = await animate_font_cycle(
                 bot,
                 1001,
                 55,
                 base_text="<b>💎 𝗣𝗥𝗘𝗠𝗜𝗨𝗠</b>\nBody",
+                reply_markup=dummy_markup,
                 styles=COMPACT_ANIMATION_STYLES,
                 interval_seconds=0.0,
                 max_cycles=3,
             )
             self.assertEqual(count, 3)
             self.assertEqual(bot.edit_message_text.await_count, 3)
+            edited_headers = []
+            for call in bot.edit_message_text.call_args_list:
+                self.assertEqual(call.kwargs["parse_mode"], "HTML")
+                self.assertIs(call.kwargs["reply_markup"], dummy_markup)
+                ET.fromstring(f"<root>{call.kwargs['text']}</root>")
+                edited_headers.append(call.kwargs["text"].splitlines()[0])
+            # Bold Italic -> Monospace -> Bold Sans (3 distinct headers)
+            self.assertEqual(len(set(edited_headers)), 3)
+            self.assertEqual(edited_headers[-1], "<b>💎 𝗣𝗥𝗘𝗠𝗜𝗨𝗠</b>")
 
-            # 2. MessageNotModified ignored, RetryAfter handled, deleted message stops loop
+            # 2. MessageNotModified ignored, RetryAfter handled, deleted message stops loop and logs WARNING
             bot2 = MagicMock(
                 edit_message_text=AsyncMock(
                     side_effect=[
@@ -232,18 +245,21 @@ class TestEmojiRoutingAndShowcaseUI(unittest.TestCase):
                     ]
                 )
             )
-            count2 = await animate_font_cycle(
-                bot2,
-                1001,
-                56,
-                base_text="<b>🎁 𝗛𝗨𝗕</b>\nBody",
-                interval_seconds=0.0,
-                max_cycles=6,
-            )
+            with self.assertLogs("utils.fonts", level="WARNING") as cm:
+                count2 = await animate_font_cycle(
+                    bot2,
+                    1001,
+                    56,
+                    base_text="<b>🎁 𝗛𝗨𝗕</b>\nBody",
+                    interval_seconds=0.0,
+                    max_cycles=6,
+                )
             self.assertEqual(count2, 1)
             self.assertEqual(bot2.edit_message_text.await_count, 4)
+            self.assertTrue(any("rate-limited" in msg for msg in cm.output))
+            self.assertTrue(any("message to edit not found" in msg for msg in cm.output))
 
-            # 3. Managed start_font_cycle cancels on cancel_font_cycle and cancel_sliding_delete
+            # 3. Managed start_font_cycle tracks ACTIVE_ANIMATION_TASKS & cancels via cancel_font_animation / auto_delete
             bot3 = MagicMock(edit_message_text=AsyncMock(), delete_message=AsyncMock())
             t1 = start_font_cycle(
                 bot3,
@@ -251,13 +267,15 @@ class TestEmojiRoutingAndShowcaseUI(unittest.TestCase):
                 77,
                 base_text="<b>⚡ 𝗪𝗔𝗟𝗟𝗘𝗧</b>\nBody",
                 interval_seconds=5.0,
-                max_cycles=len(FONT_STYLE_NAMES),
+                max_cycles=len(SHOWCASE_ANIMATION_STYLES),
             )
             self.assertIsNotNone(t1)
+            self.assertIn((2002, 77), ACTIVE_ANIMATION_TASKS)
             self.assertTrue(has_font_cycle(2002, 77))
-            self.assertTrue(cancel_font_cycle(2002, 77))
+            self.assertTrue(cancel_font_animation(2002, 77))
             await asyncio.sleep(0)
             self.assertFalse(has_font_cycle(2002, 77))
+            self.assertNotIn((2002, 77), ACTIVE_ANIMATION_TASKS)
 
             start_font_cycle(
                 bot3,
@@ -265,13 +283,116 @@ class TestEmojiRoutingAndShowcaseUI(unittest.TestCase):
                 88,
                 base_text="<b>⚡ 𝗪𝗔𝗟𝗟𝗘𝗧</b>\nBody",
                 interval_seconds=5.0,
-                max_cycles=len(FONT_STYLE_NAMES),
+                max_cycles=len(SHOWCASE_ANIMATION_STYLES),
             )
             schedule_or_reset_delete(bot3, 2002, 88, 60.0)
             self.assertTrue(has_font_cycle(2002, 88))
             cancel_sliding_delete(2002, 88)
             await asyncio.sleep(0)
             self.assertFalse(has_font_cycle(2002, 88))
+
+        asyncio.run(_run())
+
+    def test_start_has_no_font_animation_and_profile_cancels_active_animation(self) -> None:
+        from handlers.user.account import cb_account
+        from handlers.user.payments import cb_premium_menu
+        from handlers.user.start import cmd_start
+        from utils.fonts import ACTIVE_ANIMATION_TASKS
+
+        async def _run() -> None:
+            # 1. /start must NEVER start font animation
+            import re
+
+            start_mod_text = (ROOT / "handlers" / "user" / "start.py").read_text(encoding="utf-8")
+            self.assertIsNone(re.search(r"\bstart_font_cycle\b", start_mod_text))
+            self.assertIsNone(re.search(r"\banimate_font_cycle\b", start_mod_text))
+
+            bot = MagicMock(edit_message_text=AsyncMock(), edit_message_caption=AsyncMock())
+            sent_welcome = types.SimpleNamespace(chat=types.SimpleNamespace(id=3003), message_id=101, photo=[object()])
+            msg = MagicMock(
+                text="/start",
+                from_user=types.SimpleNamespace(id=3003, first_name="Raj"),
+                chat=types.SimpleNamespace(id=3003, type="private"),
+            )
+            repos = MagicMock()
+            repos.get_setting = AsyncMock(return_value={})
+            repos.list_plans = AsyncMock(return_value=DEFAULT_PLANS)
+            settings = types.SimpleNamespace(
+                bot_name="Test Bot",
+                upi_id="test@oksbi",
+                premium_auto_delete_minutes=220,
+                auto_delete_minutes=3,
+                voice_guide_cooldown_seconds=600,
+                banner_urls=(),
+                banner_url="",
+            )
+            with (
+                patch("handlers.user.start._send_and_delete_welcome_intro", new=AsyncMock()),
+                patch("handlers.user.start._send_start_banner", new=AsyncMock(return_value=sent_welcome)),
+                patch("handlers.user.start.schedule_object_delete"),
+            ):
+                await cmd_start(
+                    msg,
+                    bot=bot,
+                    settings=settings,
+                    repos=repos,
+                    db_manager=MagicMock(),
+                    cache=MagicMock(),
+                    premium=MagicMock(),
+                    tmdb=MagicMock(),
+                    t=lambda k, **kw: k,
+                )
+            self.assertNotIn((3003, 101), ACTIVE_ANIMATION_TASKS)
+            cancel_sliding_delete(3003, 101)
+
+            # 2. cb_premium_menu animates the NEWLY SENT message_id returned by safe_edit_or_send
+            old_msg = types.SimpleNamespace(chat=types.SimpleNamespace(id=4004), message_id=200, photo=[object()])
+            new_msg = types.SimpleNamespace(chat=types.SimpleNamespace(id=4004), message_id=201, photo=None)
+            cb_prem = MagicMock(
+                bot=bot,
+                from_user=types.SimpleNamespace(id=4004, first_name="Raj", username=""),
+                message=old_msg,
+                answer=AsyncMock(),
+            )
+            with (
+                patch("handlers.user.payments.safe_edit_or_send", new=AsyncMock(return_value=new_msg)),
+                patch("handlers.user.payments._send_promo_audio", new=AsyncMock()),
+            ):
+                await cb_premium_menu(cb_prem, settings, repos, lambda k, **kw: k)
+            self.assertNotIn((4004, 200), ACTIVE_ANIMATION_TASKS)
+            self.assertIn((4004, 201), ACTIVE_ANIMATION_TASKS)
+
+            # 3. Clicking My Profile immediately cancels active animation on that message
+            cb_prof = MagicMock(
+                bot=bot,
+                from_user=types.SimpleNamespace(id=4004, first_name="Raj", username=""),
+                message=new_msg,
+                answer=AsyncMock(),
+            )
+            premium = MagicMock()
+            premium.get_user_tier_info = AsyncMock(
+                return_value={
+                    "tier": "free",
+                    "plan_name": "Free Plan",
+                    "daily_limit": 3,
+                    "used_today": 0,
+                    "remaining_today": 3,
+                    "extra_searches": 0,
+                    "is_premium": False,
+                    "is_trial": False,
+                    "expires_at": None,
+                }
+            )
+            with patch("handlers.user.account.safe_edit_or_send", new=AsyncMock()):
+                await cb_account(cb_prof, premium, "en", lambda k, **kw: k)
+            await asyncio.sleep(0)
+            self.assertNotIn((4004, 201), ACTIVE_ANIMATION_TASKS)
+            self.assertFalse(has_font_cycle(4004, 201))
+
+            # 4. bot.py registers global callback cancellation middleware
+            bot_py = (ROOT / "bot.py").read_text(encoding="utf-8")
+            self.assertIn("_cancel_font_animation_middleware", bot_py)
+            self.assertIn("cancel_font_animation(chat_id, msg_id)", bot_py)
 
         asyncio.run(_run())
 

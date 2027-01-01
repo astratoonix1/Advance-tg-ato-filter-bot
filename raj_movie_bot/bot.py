@@ -333,6 +333,23 @@ async def main() -> None:
     dp.edited_message.outer_middleware(auth_mw)
     dp.edited_message.outer_middleware(anti_link_edited_mw)
 
+    async def _cancel_font_animation_middleware(handler, event, data):
+        msg = getattr(event, "message", None)
+        if msg is not None:
+            chat_id = getattr(getattr(msg, "chat", None), "id", None)
+            msg_id = getattr(msg, "message_id", None)
+            if (
+                isinstance(chat_id, int)
+                and not isinstance(chat_id, bool)
+                and isinstance(msg_id, int)
+                and not isinstance(msg_id, bool)
+            ):
+                from utils.fonts import cancel_font_animation
+
+                cancel_font_animation(chat_id, msg_id)
+        return await handler(event, data)
+
+    dp.callback_query.outer_middleware(_cancel_font_animation_middleware)
     dp.callback_query.outer_middleware(error_mw)
     dp.callback_query.outer_middleware(auth_mw)
     dp.callback_query.outer_middleware(i18n_mw)

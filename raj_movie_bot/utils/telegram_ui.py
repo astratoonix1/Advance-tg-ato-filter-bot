@@ -39,8 +39,8 @@ async def safe_edit_or_send(
     *,
     reply_markup: Any | None = None,
     delete_media: bool = True,
-) -> None:
-    """Safely navigate from a callback button to a text screen.
+) -> Any:
+    """Safely navigate from a callback button to a text screen and return the rendered Message.
 
     Fixes Telegram's 'there is no text in the message to edit' error when pressing
     Main Menu / Back from photo or document messages (such as /developer or TMDB cards),
@@ -51,10 +51,10 @@ async def safe_edit_or_send(
     reply_markup = apply_button_style_mode(reply_markup)
     message = callback.message
     if not message:
-        return
+        return None
 
     if delete_media:
-        await render_screen(
+        return await render_screen(
             callback,
             text=text,
             reply_markup=reply_markup,
@@ -62,25 +62,22 @@ async def safe_edit_or_send(
             disable_preview=True,
             preserve_media=True,
         )
-        return
 
     if is_media_message(message):
-        await message.answer(text, reply_markup=reply_markup, link_preview_options=_NO_PREVIEW)
-        return
+        return await message.answer(text, reply_markup=reply_markup, link_preview_options=_NO_PREVIEW)
 
     try:
-        await message.edit_text(text, reply_markup=reply_markup, link_preview_options=_NO_PREVIEW)
+        return await message.edit_text(text, reply_markup=reply_markup, link_preview_options=_NO_PREVIEW)
     except TelegramBadRequest as exc:
         err = str(exc).lower()
         if "message is not modified" in err:
-            return
+            return message
         if (
             "there is no text in the message to edit" in err
             or "message can't be edited" in err
             or "message to edit not found" in err
         ):
-            await message.answer(text, reply_markup=reply_markup, link_preview_options=_NO_PREVIEW)
-            return
+            return await message.answer(text, reply_markup=reply_markup, link_preview_options=_NO_PREVIEW)
         raise
 
 

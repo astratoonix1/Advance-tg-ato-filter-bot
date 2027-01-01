@@ -25,6 +25,7 @@ from localization.manager import SUPPORTED_LANGUAGES, LocalizationManager, tr
 from services.auto_delete import START_IDLE_RESET_SECONDS, reset_if_sliding_active
 from services.premium import QUOTA_ERROR_TEXT, QUOTA_RESET_NOTE, PremiumService, format_quota_exceeded_text
 from services.stream_links import resolve_stream_access_from_tier
+from utils.fonts import cancel_font_animation
 from utils.security import escape_html
 from utils.telegram_ui import safe_edit_or_send
 from utils.time_utils import ensure_utc, format_datetime, format_duration, utc_now
@@ -32,6 +33,21 @@ from utils.time_utils import ensure_utc, format_datetime, format_duration, utc_n
 router = Router(name="user_account")
 Translator = Callable[..., str]
 _NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
+
+
+def _cancel_callback_font_animation(callback: CallbackQuery) -> None:
+    msg = getattr(callback, "message", None)
+    if msg is None:
+        return
+    cid = getattr(getattr(msg, "chat", None), "id", None)
+    mid = getattr(msg, "message_id", None)
+    if (
+        isinstance(cid, int)
+        and not isinstance(cid, bool)
+        and isinstance(mid, int)
+        and not isinstance(mid, bool)
+    ):
+        cancel_font_animation(cid, mid)
 
 
 def _build_progress_bar(used: int, limit: int, width: int = 10) -> str:
@@ -201,6 +217,7 @@ async def cb_account(
     t: Translator,
     is_admin: bool = False,
 ) -> None:
+    _cancel_callback_font_animation(callback)
     user = callback.from_user
     if hasattr(premium, "maybe_activate_free_trial"):
         try:
@@ -260,6 +277,7 @@ async def cb_history(
     t: Translator,
     is_admin: bool = False,
 ) -> None:
+    _cancel_callback_font_animation(callback)
     allowed, tier_info = await premium.check_search_allowed(
         callback.from_user.id,
         is_admin=is_admin,
@@ -285,6 +303,7 @@ async def cb_history(
 
 @router.callback_query(F.data == "hist:clear")
 async def cb_clear_history(callback: CallbackQuery, repos: DatabaseRepositories, t: Translator) -> None:
+    _cancel_callback_font_animation(callback)
     removed = await repos.clear_user_history(callback.from_user.id)
     await callback.answer(t("history_cleared", count=removed), show_alert=True)
     await safe_edit_or_send(callback, t("history_empty"), reply_markup=history_keyboard(t, has_items=False))
@@ -308,6 +327,7 @@ async def cmd_language(message: Message, user_lang: str, t: Translator) -> None:
 
 @router.callback_query(F.data == "menu:language")
 async def cb_language_menu(callback: CallbackQuery, user_lang: str, t: Translator) -> None:
+    _cancel_callback_font_animation(callback)
     await safe_edit_or_send(callback, t("language_prompt"), reply_markup=language_keyboard(user_lang, t))
     await callback.answer()
 
@@ -319,6 +339,7 @@ async def cb_select_language(
     i18n: LocalizationManager,
     t: Translator | None = None,
 ) -> None:
+    _cancel_callback_font_animation(callback)
     code = (callback.data or "").split(":", 1)[1].strip().lower()
     if code not in SUPPORTED_LANGUAGES:
         await callback.answer(tr(t, "lang_unsupported", "Unsupported language."), show_alert=True)

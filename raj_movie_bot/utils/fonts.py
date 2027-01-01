@@ -140,7 +140,24 @@ FONT_STYLES: tuple[tuple[str, dict[int, str]], ...] = (
 
 _FONT_STYLE_MAP: dict[str, dict[int, str]] = {label: table for label, table in FONT_STYLES}
 FONT_STYLE_NAMES: tuple[str, ...] = tuple(label for label, _ in FONT_STYLES)
-COMPACT_ANIMATION_STYLES: tuple[str, ...] = ("Bold Sans", "Bold Italic", "Monospace")
+COMPACT_ANIMATION_STYLES: tuple[str, ...] = ("Bold Italic", "Monospace", "Bold Sans")
+# Starts away from Bold Sans (default rendered header style) so the very first 5s tick is unmistakable.
+SHOWCASE_ANIMATION_STYLES: tuple[str, ...] = (
+    "Bold Italic",
+    "Monospace",
+    "Double-Struck",
+    "Script / Cursive",
+    "Bold Script",
+    "Small Caps",
+    "Fraktur / Gothic",
+    "Bold Fraktur",
+    "Bubble / Circled",
+    "Squared",
+    "Wide / Fullwidth",
+    "Italic Serif",
+    "Bold Serif",
+    "Bold Sans",
+)
 
 _REVERSE_UNICODE_TO_ASCII: dict[int, str] = {}
 for _style_label, _tbl in FONT_STYLES:
@@ -150,7 +167,8 @@ for _style_label, _tbl in FONT_STYLES:
             _REVERSE_UNICODE_TO_ASCII[_dst_ord] = chr(_src_ord)
 
 _HTML_TAG_OR_ENTITY_RE = re.compile(r"(<[^>]+>|&[a-zA-Z0-9#]+;)")
-_ACTIVE_FONT_TASKS: dict[tuple[int, int], asyncio.Task[None]] = {}
+ACTIVE_ANIMATION_TASKS: dict[tuple[int, int], asyncio.Task[None]] = {}
+_ACTIVE_FONT_TASKS = ACTIVE_ANIMATION_TASKS
 _BACKGROUND_FONT_TASKS: set[asyncio.Task[None]] = set()
 
 UI_DIVIDER = "━━━━━━━━━━━━━━━━"
@@ -194,11 +212,18 @@ def swap_text_font_style(
     style_label: str,
     *,
     header_only: bool = True,
+    target_line_contains: str | None = None,
 ) -> str:
-    """Swap Unicode font style on either the first (header) line or the entire HTML message."""
+    """Swap Unicode font style on the header line, a matching line, or the entire HTML message."""
     table = _FONT_STYLE_MAP.get(style_label)
     if not table or not text:
         return text or ""
+    if target_line_contains:
+        lines = text.split("\n")
+        for idx, line in enumerate(lines):
+            if target_line_contains in line:
+                lines[idx] = _style_html_segment(line, table)
+                return "\n".join(lines)
     if header_only and "\n" in text:
         first_line, rest = text.split("\n", 1)
         return f"{_style_html_segment(first_line, table)}\n{rest}"
@@ -219,20 +244,23 @@ def convert_all_fonts(text: str) -> list[tuple[str, str]]:
     return [(label, raw.translate(table)) for label, table in FONT_STYLES]
 
 
-def cancel_font_cycle(chat_id: int, message_id: int) -> bool:
+def cancel_font_animation(chat_id: int, message_id: int) -> bool:
     """Cancel any live font-style animation task running for (chat_id, message_id)."""
     key = (int(chat_id or 0), int(message_id or 0))
-    task = _ACTIVE_FONT_TASKS.pop(key, None)
+    task = ACTIVE_ANIMATION_TASKS.pop(key, None)
     if task is not None and not task.done():
         task.cancel()
         return True
     return False
 
 
+cancel_font_cycle = cancel_font_animation
+
+
 def has_font_cycle(chat_id: int, message_id: int) -> bool:
     """Return True if a live font-style animation task is running for (chat_id, message_id)."""
     key = (int(chat_id or 0), int(message_id or 0))
-    task = _ACTIVE_FONT_TASKS.get(key)
+    task = ACTIVE_ANIMATION_TASKS.get(key)
     return task is not None and not task.done()
 
 
@@ -253,7 +281,8 @@ async def animate_font_cycle(
     """Safely cycle a sent message's Unicode font style on a finite FloodWait-safe schedule.
 
     - Never loops infinitely: stops strictly after ``max_cycles`` edits (capped at 14 styles).
-    - Handles ``MessageNotModified``, deleted/forbidden messages, and ``RetryAfter`` cleanly.
+    - Always passes ``parse_mode='HTML'`` and ``reply_markup`` so tags & buttons stay intact.
+    - Ignores ``MessageNotModified`` silently; logs all other Telegram errors at WARNING.
     - Returns the number of successful edits applied.
     """
     cid = int(chat_id or 0)
@@ -261,7 +290,7 @@ async def animate_font_cycle(
     if bot is None or cid == 0 or mid <= 0 or not base_text:
         return 0
 
-    style_pool = tuple(s for s in (styles or FONT_STYLE_NAMES) if s in _FONT_STYLE_MAP)
+    style_pool = tuple(s for s in (styles or SHOWCASE_ANIMATION_STYLES) if s in _FONT_STYLE_MAP)
     if not style_pool:
         return 0
 
@@ -309,6 +338,7 @@ async def animate_font_cycle(
                     chat_id=cid,
                     message_id=mid,
                     caption=new_text,
+                    parse_mode="HTML",
                     reply_markup=reply_markup,
                 )
             else:
@@ -316,6 +346,7 @@ async def animate_font_cycle(
                     chat_id=cid,
                     message_id=mid,
                     text=new_text,
+                    parse_mode="HTML",
                     reply_markup=reply_markup,
                 )
             edits_done += 1
@@ -323,10 +354,21 @@ async def animate_font_cycle(
             raise
         except TelegramRetryAfter as exc:
             retry_after = float(getattr(exc, "retry_after", 5.0) or 5.0)
-            logger.debug("Font cycle rate-limited for %.1fs (chat=%s msg=%s).", retry_after, cid, mid)
+            logger.warning(
+                "Font animation rate-limited for %.1fs (chat=%s msg=%s style=%s).",
+                retry_after,
+                cid,
+                mid,
+                style_label,
+            )
             await asyncio.sleep(min(max(0.1, retry_after), 30.0))
-        except TelegramForbiddenError:
-            logger.debug("Font cycle stopped: forbidden (chat=%s msg=%s).", cid, mid)
+        except TelegramForbiddenError as exc:
+            logger.warning(
+                "Font animation stopped: forbidden (chat=%s msg=%s): %s",
+                cid,
+                mid,
+                exc,
+            )
             break
         except TelegramBadRequest as exc:
             err_msg = str(exc).lower()
@@ -341,9 +383,21 @@ async def animate_font_cycle(
                     "message identifier is not specified",
                 )
             ):
-                logger.debug("Font cycle stopped: %s (chat=%s msg=%s).", err_msg, cid, mid)
+                logger.warning(
+                    "Font animation stopped: %s (chat=%s msg=%s style=%s).",
+                    exc,
+                    cid,
+                    mid,
+                    style_label,
+                )
                 break
-            logger.debug("Font cycle stopped on BadRequest (chat=%s msg=%s): %s", cid, mid, err_msg)
+            logger.warning(
+                "Font animation stopped on BadRequest (chat=%s msg=%s style=%s): %s",
+                cid,
+                mid,
+                style_label,
+                exc,
+            )
             break
         except Exception as exc:
             err_msg = str(exc).lower()
@@ -351,14 +405,36 @@ async def animate_font_cycle(
                 continue
             if "retry after" in err_msg:
                 retry_val = float(getattr(exc, "retry_after", 5.0) or 5.0)
+                logger.warning(
+                    "Font animation retry-after %.1fs (chat=%s msg=%s style=%s): %s",
+                    retry_val,
+                    cid,
+                    mid,
+                    style_label,
+                    exc,
+                )
                 await asyncio.sleep(min(max(0.1, retry_val), 30.0))
                 continue
             if any(
                 token in err_msg
                 for token in ("message to edit not found", "message can't be edited", "chat not found")
             ):
+                logger.warning(
+                    "Font animation stopped (chat=%s msg=%s style=%s): %s",
+                    cid,
+                    mid,
+                    style_label,
+                    exc,
+                )
                 break
-            logger.debug("Font cycle stopped (%s: %s) chat=%s msg=%s", type(exc).__name__, exc, cid, mid)
+            logger.warning(
+                "Font animation stopped unexpectedly (%s: %s) chat=%s msg=%s style=%s",
+                type(exc).__name__,
+                exc,
+                cid,
+                mid,
+                style_label,
+            )
             break
 
     return edits_done
@@ -373,7 +449,7 @@ def start_font_cycle(
     reply_markup: Any | None = None,
     styles: Sequence[str] | None = None,
     interval_seconds: float = 5.0,
-    max_cycles: int = len(FONT_STYLES),
+    max_cycles: int = len(SHOWCASE_ANIMATION_STYLES),
     is_caption: bool = False,
     header_only: bool = True,
     render_fn: Callable[[str], str] | None = None,
@@ -392,7 +468,7 @@ def start_font_cycle(
         return None
 
     key = (cid, mid)
-    old_task = _ACTIVE_FONT_TASKS.pop(key, None)
+    old_task = ACTIVE_ANIMATION_TASKS.pop(key, None)
     if old_task is not None and not old_task.done():
         old_task.cancel()
 
@@ -415,11 +491,11 @@ def start_font_cycle(
         except asyncio.CancelledError:
             raise
         finally:
-            if _ACTIVE_FONT_TASKS.get(key) is current:
-                _ACTIVE_FONT_TASKS.pop(key, None)
+            if ACTIVE_ANIMATION_TASKS.get(key) is current:
+                ACTIVE_ANIMATION_TASKS.pop(key, None)
 
     task = loop.create_task(_runner())
-    _ACTIVE_FONT_TASKS[key] = task
+    ACTIVE_ANIMATION_TASKS[key] = task
     _BACKGROUND_FONT_TASKS.add(task)
     task.add_done_callback(_BACKGROUND_FONT_TASKS.discard)
     return task

@@ -52,7 +52,7 @@ from services.auto_delete import (
 from services.file_delivery import send_file_to_pm
 from services.force_sub import ForceSubscribeService
 from services.premium import format_quota_exceeded_text
-from utils.fonts import cancel_font_cycle, start_font_cycle, to_bold_serif
+from utils.fonts import cancel_font_animation, to_bold_serif
 from utils.security import escape_html
 from utils.telegram_ui import is_media_message, safe_edit_or_send
 from utils.time_utils import IST_TZ, ensure_utc, format_uptime, ist_now
@@ -517,26 +517,6 @@ async def cmd_start(
             delay_seconds=START_WELCOME_AUTO_DELETE_SECONDS,
             bot=bot,
         )
-        sent_cid = getattr(getattr(sent_welcome, "chat", None), "id", None)
-        sent_mid = getattr(sent_welcome, "message_id", None)
-        if (
-            isinstance(sent_cid, int)
-            and not isinstance(sent_cid, bool)
-            and isinstance(sent_mid, int)
-            and not isinstance(sent_mid, bool)
-            and sent_cid != 0
-            and sent_mid > 0
-        ):
-            start_font_cycle(
-                bot,
-                sent_cid,
-                sent_mid,
-                base_text=caption,
-                reply_markup=kb,
-                interval_seconds=5.0,
-                is_caption=bool(getattr(sent_welcome, "photo", None)),
-                header_only=False,
-            )
     schedule_object_delete(
         message,
         delay_seconds=START_WELCOME_AUTO_DELETE_SECONDS,
@@ -644,7 +624,7 @@ def _cancel_start_font_cycle(callback: CallbackQuery) -> None:
         and isinstance(mid, int)
         and not isinstance(mid, bool)
     ):
-        cancel_font_cycle(cid, mid)
+        cancel_font_animation(cid, mid)
 
 
 @router.callback_query(F.data == "menu:more")

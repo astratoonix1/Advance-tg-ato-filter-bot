@@ -27,7 +27,7 @@ from handlers.user.payments import (
 from keyboards.styles import STYLE_BLUE, STYLE_GREEN
 from keyboards.user_kb import free_credits_keyboard
 from localization.manager import tr
-from utils.fonts import cancel_font_cycle, start_font_cycle
+from utils.fonts import SHOWCASE_ANIMATION_STYLES, cancel_font_animation, start_font_cycle
 from utils.security import escape_html
 from utils.telegram_ui import is_media_message, safe_edit_or_send
 from utils.time_utils import format_datetime
@@ -123,7 +123,10 @@ def _maybe_start_hub_font_animation(event: CallbackQuery | Message, sent_msg: ob
         msg_id,
         base_text=text,
         reply_markup=kb,
+        styles=SHOWCASE_ANIMATION_STYLES,
         interval_seconds=5.0,
+        max_cycles=len(SHOWCASE_ANIMATION_STYLES),
+        is_caption=bool(getattr(target, "photo", None)),
         header_only=True,
     )
 
@@ -140,7 +143,7 @@ def _cancel_hub_font_animation(event: CallbackQuery | Message) -> None:
         and isinstance(msg_id, int)
         and not isinstance(msg_id, bool)
     ):
-        cancel_font_cycle(chat_id, msg_id)
+        cancel_font_animation(chat_id, msg_id)
 
 
 def _build_free_credits_text(settings: Settings, t=None) -> str:
@@ -390,12 +393,12 @@ async def cb_free_credits_menu(callback: CallbackQuery, settings: Settings, t=No
         _maybe_start_hub_font_animation(callback, sent_msg, text, kb)
     else:
         kb = free_credits_keyboard(from_file=False, t=t)
-        await safe_edit_or_send(
+        sent_msg = await safe_edit_or_send(
             callback,
             text,
             reply_markup=kb,
         )
-        _maybe_start_hub_font_animation(callback, msg, text, kb)
+        _maybe_start_hub_font_animation(callback, sent_msg, text, kb)
     await callback.answer()
     await _send_free_credits_voice(callback, settings, t=t)
 

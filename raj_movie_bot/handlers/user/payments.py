@@ -50,7 +50,12 @@ from services.payment_progress import (
     start_payment_progress_animation,
 )
 from services.premium import PremiumService
-from utils.fonts import cancel_font_cycle, start_font_cycle
+from utils.fonts import (
+    SHOWCASE_ANIMATION_STYLES,
+    cancel_font_animation,
+    start_font_cycle,
+    swap_text_font_style,
+)
 from utils.log_channel import LogChannelService
 from utils.pagination import parse_callback_data
 from utils.security import escape_html, is_valid_payment_reference
@@ -334,6 +339,7 @@ def _maybe_start_font_animation(
     base_text: str,
     reply_markup: object | None,
     header_only: bool = True,
+    target_line_contains: str | None = None,
 ) -> None:
     target = sent_msg if sent_msg is not None else getattr(event, "message", None)
     if target is None:
@@ -353,14 +359,24 @@ def _maybe_start_font_animation(
     bot_ref = getattr(event, "bot", None) or getattr(target, "bot", None)
     if bot_ref is None:
         return
+    is_caption = bool(getattr(target, "photo", None))
+    render_fn = (
+        (lambda style_label: swap_text_font_style(base_text, style_label, target_line_contains=target_line_contains))
+        if target_line_contains
+        else None
+    )
     start_font_cycle(
         bot_ref,
         chat_id,
         msg_id,
         base_text=base_text,
         reply_markup=reply_markup,
+        styles=SHOWCASE_ANIMATION_STYLES,
         interval_seconds=5.0,
+        max_cycles=len(SHOWCASE_ANIMATION_STYLES),
+        is_caption=is_caption,
         header_only=header_only,
+        render_fn=render_fn,
     )
 
 
@@ -376,7 +392,7 @@ def _cancel_msg_font_animation(event: CallbackQuery | Message) -> None:
         and isinstance(msg_id, int)
         and not isinstance(msg_id, bool)
     ):
-        cancel_font_cycle(chat_id, msg_id)
+        cancel_font_animation(chat_id, msg_id)
 
 
 async def _render_plans(
@@ -417,6 +433,7 @@ async def cmd_myplan(
     is_admin: bool = False,
 ) -> None:
     text, kb = await _render_plans(repos, settings, t)
+    plans_header_line = text.split("\n", 1)[0] if text else ""
     if (
         premium is not None
         and message.from_user is not None
@@ -441,7 +458,14 @@ async def cmd_myplan(
         except Exception:
             logger.exception("Failed building current plan summary for /myplan")
     sent_msg = await message.answer(text, reply_markup=kb, link_preview_options=_NO_PREVIEW)
-    _maybe_start_font_animation(message, sent_msg, base_text=text, reply_markup=kb, header_only=True)
+    _maybe_start_font_animation(
+        message,
+        sent_msg,
+        base_text=text,
+        reply_markup=kb,
+        header_only=True,
+        target_line_contains=plans_header_line or None,
+    )
     await _send_promo_audio(
         message,
         path=_PREMIUM_VOICE_PATH,
@@ -462,8 +486,14 @@ async def cb_premium_menu(
     _cancel_msg_font_animation(callback)
     text, kb = await _render_plans(repos, settings, t)
     reset_if_sliding_active(callback, delay_seconds=START_IDLE_RESET_SECONDS)
-    await safe_edit_or_send(callback, text, reply_markup=kb)
-    _maybe_start_font_animation(callback, callback.message, base_text=text, reply_markup=kb, header_only=True)
+    sent_msg = await safe_edit_or_send(callback, text, reply_markup=kb)
+    _maybe_start_font_animation(
+        callback,
+        sent_msg,
+        base_text=text,
+        reply_markup=kb,
+        header_only=True,
+    )
     await callback.answer()
     await _send_promo_audio(
         callback,
