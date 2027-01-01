@@ -66,6 +66,7 @@ async def cb_review_payment(
     callback: CallbackQuery,
     bot: Bot,
     payment_workflow: PaymentWorkflow,
+    cache=None,
 ) -> None:
     parts = parse_callback_data(callback.data, "payadm")
     if not parts or len(parts) < 2:
@@ -80,6 +81,9 @@ async def cb_review_payment(
                 payment_id=payment_id,
                 admin_id=admin_id,
             )
+            from services.cache import invalidate_user_caches
+
+            await invalidate_user_caches(cache, int(updated["user_id"]))
             await callback.answer("Payment approved.")
             status_chat_id = int(updated.get("status_chat_id") or 0)
             status_msg_id = int(updated.get("status_message_id") or 0)

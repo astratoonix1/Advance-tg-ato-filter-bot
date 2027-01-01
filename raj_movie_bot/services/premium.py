@@ -102,9 +102,16 @@ class PremiumService:
     ``active=True`` and ``expires_at > utc_now()`` are exempt.
     """
 
-    def __init__(self, repos: DatabaseRepositories, settings: Settings) -> None:
+    def __init__(self, repos: DatabaseRepositories, settings: Settings, cache: Any | None = None) -> None:
         self._repos = repos
         self._settings = settings
+        self._cache = cache
+
+    async def invalidate_user_cache(self, user_id: int) -> None:
+        """Invalidate user, quota, and premium caches for a user."""
+        from services.cache import invalidate_user_caches
+
+        await invalidate_user_caches(self._cache, int(user_id))
 
     def _is_privileged(self, user_id: int, is_admin: bool = False) -> bool:
         if is_admin:
@@ -211,7 +218,11 @@ class PremiumService:
 
         prem = await self._repos.get_premium(int(user_id))
         if prem:
-            limit = max(1, int(prem.get("daily_search_limit", default_premium_limit)))
+            try:
+                raw_prem_limit = int(prem.get("daily_search_limit") or 0)
+            except (TypeError, ValueError):
+                raw_prem_limit = 0
+            limit = max(default_premium_limit, raw_prem_limit)
             plan_id = str(prem.get("plan_id", "premium"))
             plan_name = await self._resolve_plan_name(plan_id)
             expires_at = ensure_utc(prem.get("expires_at"))

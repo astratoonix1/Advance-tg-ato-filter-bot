@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any, Callable
 
@@ -30,6 +31,8 @@ from utils.time_utils import utc_now
 logger = logging.getLogger(__name__)
 Translator = Callable[..., str]
 _NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
+WARNING_NOTIFICATION_DELAY_SECONDS: float = 10.0
+_bg_warning_tasks: set[asyncio.Task[Any]] = set()
 
 
 def _format_duration_label(minutes: int) -> str:
@@ -110,6 +113,69 @@ async def send_file_warning_reply(
     return int(getattr(sent_warn, "message_id", 0) or 0)
 
 
+def schedule_file_warning_reply(
+    bot: Bot,
+    *,
+    chat_id: int,
+    file_message_id: int,
+    auto_delete_minutes: int,
+    repos: DatabaseRepositories,
+    shared_now: Any | None = None,
+    delay_seconds: float = WARNING_NOTIFICATION_DELAY_SECONDS,
+) -> asyncio.Task[int] | None:
+    """Send Important Warning reply after ``delay_seconds`` (default 10s) in a non-blocking task.
+
+    Persists the warning's ``pending_deletes`` entry with the exact same ``shared_now``
+    timestamp as the delivered file so both delete together.
+    """
+    if bot is None or not chat_id or file_message_id <= 0 or auto_delete_minutes <= 0:
+        return None
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return None
+
+    ref_now = shared_now or utc_now()
+
+    async def _send_delayed_warning() -> int:
+        try:
+            if delay_seconds > 0:
+                await asyncio.sleep(float(delay_seconds))
+            warn_id = await send_file_warning_reply(
+                bot,
+                chat_id=chat_id,
+                file_message_id=file_message_id,
+                auto_delete_minutes=auto_delete_minutes,
+            )
+            if warn_id > 0:
+                try:
+                    await schedule_message_deletion(
+                        repos,
+                        chat_id=chat_id,
+                        message_id=warn_id,
+                        minutes=auto_delete_minutes,
+                        now=ref_now,
+                    )
+                except Exception as exc:
+                    logger.warning(
+                        "Failed to persist delayed warning auto-delete record (chat=%s msg=%s): %s",
+                        chat_id,
+                        warn_id,
+                        type(exc).__name__,
+                    )
+            return warn_id
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.debug("Delayed warning reply skipped (chat=%s): %s", chat_id, type(exc).__name__)
+            return 0
+
+    task = loop.create_task(_send_delayed_warning())
+    _bg_warning_tasks.add(task)
+    task.add_done_callback(_bg_warning_tasks.discard)
+    return task
+
+
 def build_file_caption(doc: dict[str, Any], *, auto_delete_minutes: int = 0) -> str:
     """Build polished HTML caption for a delivered movie/file with optional auto-delete notice."""
     year_val = doc.get("year")
@@ -160,11 +226,13 @@ async def send_file_to_pm(
     doc: dict[str, Any],
     settings: Settings,
     repos: DatabaseRepositories,
+    warning_delay_seconds: float | None = None,
 ) -> dict[str, Any]:
     """Deliver an indexed movie/file strictly to a user's Private Chat (PM).
 
     Returns {"ok": bool, "reason": "sent" | "forbidden" | "failed", "message_id": int,
-    "warning_msg_id": int, "auto_delete_minutes": int}.
+    "warning_msg_id": int, "warning_scheduled": bool, "warning_delay_seconds": float,
+    "auto_delete_minutes": int}.
     Never dumps movie files into groups or leaks raw API errors.
     """
     profile = await repos.get_setting("bot_profile", {}) or {}
@@ -244,13 +312,9 @@ async def send_file_to_pm(
         await react_with_like(bot, target_uid, msg_id)
 
     warning_msg_id = 0
+    warning_scheduled = False
+    effective_warning_delay = 0.0
     if msg_id > 0 and auto_delete_minutes > 0:
-        warning_msg_id = await send_file_warning_reply(
-            bot,
-            chat_id=target_uid,
-            file_message_id=msg_id,
-            auto_delete_minutes=auto_delete_minutes,
-        )
         shared_now = utc_now()
         try:
             await schedule_message_deletion(
@@ -267,27 +331,54 @@ async def send_file_to_pm(
                 msg_id,
                 type(exc).__name__,
             )
-        if warning_msg_id > 0:
-            try:
-                await schedule_message_deletion(
-                    repos,
-                    chat_id=target_uid,
-                    message_id=warning_msg_id,
-                    minutes=auto_delete_minutes,
-                    now=shared_now,
-                )
-            except Exception as exc:
-                logger.warning(
-                    "Failed to persist warning auto-delete record (chat=%s msg=%s): %s",
-                    target_uid,
-                    warning_msg_id,
-                    type(exc).__name__,
-                )
+        resolved_delay = (
+            WARNING_NOTIFICATION_DELAY_SECONDS
+            if warning_delay_seconds is None
+            else max(0.0, float(warning_delay_seconds))
+        )
+        if resolved_delay > 0:
+            task = schedule_file_warning_reply(
+                bot,
+                chat_id=target_uid,
+                file_message_id=msg_id,
+                auto_delete_minutes=auto_delete_minutes,
+                repos=repos,
+                shared_now=shared_now,
+                delay_seconds=resolved_delay,
+            )
+            if task is not None:
+                warning_scheduled = True
+                effective_warning_delay = resolved_delay
+        if not warning_scheduled:
+            warning_msg_id = await send_file_warning_reply(
+                bot,
+                chat_id=target_uid,
+                file_message_id=msg_id,
+                auto_delete_minutes=auto_delete_minutes,
+            )
+            if warning_msg_id > 0:
+                try:
+                    await schedule_message_deletion(
+                        repos,
+                        chat_id=target_uid,
+                        message_id=warning_msg_id,
+                        minutes=auto_delete_minutes,
+                        now=shared_now,
+                    )
+                except Exception as exc:
+                    logger.warning(
+                        "Failed to persist warning auto-delete record (chat=%s msg=%s): %s",
+                        target_uid,
+                        warning_msg_id,
+                        type(exc).__name__,
+                    )
     return {
         "ok": True,
         "reason": "sent",
         "message_id": msg_id,
         "warning_msg_id": warning_msg_id,
+        "warning_scheduled": warning_scheduled,
+        "warning_delay_seconds": effective_warning_delay,
         "auto_delete_minutes": auto_delete_minutes,
     }
 

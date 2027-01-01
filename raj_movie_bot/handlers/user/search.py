@@ -62,7 +62,12 @@ from services.file_delivery import send_file_to_pm
 from services.force_sub import ForceSubscribeService
 from services.movie_requests import submit_movie_request
 from services.premium import PremiumService, format_quota_exceeded_text
-from services.lucky_offer import format_lucky_offer_card, get_or_roll_lucky_offer, schedule_low_credit_reminder
+from services.lucky_offer import (
+    LOW_CREDIT_DELAY_SECONDS,
+    format_lucky_offer_card,
+    get_or_roll_lucky_offer,
+    schedule_low_credit_reminder,
+)
 from utils.group_redirect import detect_private_redirect_topic, send_group_private_redirect
 from services.search_tracker import (
     build_google_search_url,
@@ -466,6 +471,7 @@ async def execute_search_screen(
         return t("search_prompt"), None, None
 
     # Atomic IST daily quota check & consume (blocks immediately at limit, default 3/day)
+    pending_low_credit_tier: dict[str, Any] | None = None
     if count_quota:
         allowed, tier_info = await premium.consume_request(
             user_id,
@@ -486,15 +492,69 @@ async def execute_search_screen(
                 None,
             )
         if bot is not None:
+            pending_low_credit_tier = tier_info
+
+    try:
+        return await _execute_search_results(
+            user_id=user_id,
+            query=query,
+            repos=repos,
+            cache=cache,
+            premium=premium,
+            settings=settings,
+            tmdb=tmdb,
+            t=t,
+            is_admin=is_admin,
+            is_group=is_group,
+            quality_override=quality_override,
+            language_override=language_override,
+            year_override=year_override,
+            active_filter_kind=active_filter_kind,
+            page=page,
+            count_quota=count_quota,
+            quota_already_counted=quota_already_counted,
+            session_token=session_token,
+            bot=bot,
+            ai_support=ai_support,
+            flags=flags,
+        )
+    finally:
+        if pending_low_credit_tier is not None and bot is not None:
             schedule_low_credit_reminder(
                 bot,
                 chat_id=user_id,
                 user_id=user_id,
-                tier_info=tier_info,
+                tier_info=pending_low_credit_tier,
                 repos=repos,
                 settings=settings,
                 is_group=False,
             )
+
+
+async def _execute_search_results(
+    *,
+    user_id: int,
+    query: str,
+    repos: DatabaseRepositories,
+    cache: CacheService,
+    premium: PremiumService,
+    settings: Settings,
+    tmdb: TMDBClient,
+    t: Translator,
+    is_admin: bool,
+    is_group: bool,
+    quality_override: str,
+    language_override: str | None,
+    year_override: int | None,
+    active_filter_kind: str,
+    page: int,
+    count_quota: bool,
+    quota_already_counted: bool,
+    session_token: str,
+    bot: Bot | None,
+    ai_support: GeminiSupportService | None,
+    flags: dict[str, Any],
+) -> tuple[str, Any | None, str | None]:
 
     query_hash = _query_token(query)
     if count_quota or quota_already_counted:
@@ -1539,6 +1599,7 @@ async def handle_file_delivery_callback(
     )
     if res["ok"]:
         if charged_now and tier_info_after is not None:
+            reminder_delay = float(res.get("warning_delay_seconds") or 0.0) + float(LOW_CREDIT_DELAY_SECONDS)
             schedule_low_credit_reminder(
                 bot,
                 chat_id=uid,
@@ -1547,6 +1608,7 @@ async def handle_file_delivery_callback(
                 repos=repos,
                 settings=settings,
                 is_group=False,
+                delay_seconds=reminder_delay,
             )
         if is_group:
             if callback.message:
@@ -1566,6 +1628,7 @@ async def handle_file_delivery_callback(
                     "uid": uid,
                     "file_msg_id": int(res.get("message_id") or 0),
                     "warning_msg_id": int(res.get("warning_msg_id") or 0),
+                    "warning_scheduled": bool(res.get("warning_scheduled")),
                     "auto_delete_minutes": int(res.get("auto_delete_minutes") or 0),
                 },
                 ttl=600,

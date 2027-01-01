@@ -118,6 +118,24 @@ class CacheService:
             except Exception:
                 pass
 
+    async def invalidate_user_caches(self, user_id: int) -> None:
+        """Clear all user-scoped profile, quota, and premium status cache entries."""
+        uid = int(user_id)
+        if uid <= 0:
+            return
+        keys = (
+            f"user_cache:{uid}",
+            f"quota_cache:{uid}",
+            f"premium_status_cache:{uid}",
+            f"user:{uid}",
+            f"quota:{uid}",
+            f"premium:{uid}",
+            f"tier:{uid}",
+        )
+        for key in keys:
+            await self.delete(key)
+
+
     async def increment_window(self, key: str, window_seconds: int) -> int:
         """Increment a fixed-window rate-limit counter atomically."""
         full_key = self._key(f"rl:{key}")
@@ -153,6 +171,37 @@ class CacheService:
                 self._memory_counters.pop(key, None)
                 removed += 1
         return removed
+
+
+async def invalidate_user_caches(cache: Any | None, user_id: int) -> None:
+    """Safely invalidate user, quota, and premium caches on any CacheService or mock."""
+    if cache is None:
+        return
+    uid = int(user_id)
+    if uid <= 0:
+        return
+    method = getattr(cache, "invalidate_user_caches", None)
+    if callable(method):
+        try:
+            await method(uid)
+            return
+        except Exception as exc:
+            logger.debug("invalidate_user_caches failed for user_id=%s (%s).", uid, type(exc).__name__)
+    delete_fn = getattr(cache, "delete", None)
+    if callable(delete_fn):
+        for key in (
+            f"user_cache:{uid}",
+            f"quota_cache:{uid}",
+            f"premium_status_cache:{uid}",
+            f"user:{uid}",
+            f"quota:{uid}",
+            f"premium:{uid}",
+            f"tier:{uid}",
+        ):
+            try:
+                await delete_fn(key)
+            except Exception:
+                pass
 
 # ---------------------------------------------------------------------------
 # End of file — Original Creator & Author : Raj Dev (@raj_dev_01)

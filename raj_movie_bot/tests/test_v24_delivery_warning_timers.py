@@ -55,8 +55,8 @@ from services.lucky_offer import (  # noqa: E402
 from utils.time_utils import utc_now  # noqa: E402
 
 
-def _make_settings() -> types.SimpleNamespace:
-    return types.SimpleNamespace(
+def _make_settings(**overrides) -> types.SimpleNamespace:
+    defaults = dict(
         owner_id=100,
         all_admin_ids=(100, 101),
         admin_ids=(101,),
@@ -67,6 +67,10 @@ def _make_settings() -> types.SimpleNamespace:
         support_group="https://t.me/op_support",
         auto_delete_minutes=3,
         premium_auto_delete_minutes=220,
+        free_daily_search_limit=3,
+        premium_daily_search_limit=250,
+        history_limit_free=0,
+        history_limit_premium=25,
         stream_base_url="https://stream.example.com",
         stream_secret="s" * 24,
         lucky_offer_bonus_min=1,
@@ -74,6 +78,8 @@ def _make_settings() -> types.SimpleNamespace:
         lucky_offer_discounts=(10, 15, 20),
         lucky_offer_expiry_minutes=60,
     )
+    defaults.update(overrides)
+    return types.SimpleNamespace(**defaults)
 
 
 class TestV24DeliveryWarningAndTimers(unittest.TestCase):
@@ -162,18 +168,36 @@ class TestV24DeliveryWarningAndTimers(unittest.TestCase):
                 "media_type": "video",
                 "file_id": "fid_1",
             }
-            res = await send_file_to_pm(
-                bot,
-                user_id=500,
-                doc=doc,
-                settings=_make_settings(),
-                repos=repos,
-            )
-            self.assertTrue(res["ok"])
-            self.assertEqual(res["message_id"], 701)
-            self.assertEqual(res["warning_msg_id"], 702)
-            self.assertEqual(res["auto_delete_minutes"], 3)
+            from services.file_delivery import WARNING_NOTIFICATION_DELAY_SECONDS, _bg_warning_tasks
 
+            sleep_calls: list[float] = []
+
+            async def _fake_sleep(secs: float) -> None:
+                sleep_calls.append(float(secs))
+
+            with patch("services.file_delivery.asyncio.sleep", side_effect=_fake_sleep):
+                res = await send_file_to_pm(
+                    bot,
+                    user_id=500,
+                    doc=doc,
+                    settings=_make_settings(),
+                    repos=repos,
+                )
+                self.assertTrue(res["ok"])
+                self.assertEqual(res["message_id"], 701)
+                self.assertEqual(res["warning_msg_id"], 0)
+                self.assertTrue(res["warning_scheduled"])
+                self.assertEqual(res["warning_delay_seconds"], WARNING_NOTIFICATION_DELAY_SECONDS)
+                self.assertEqual(res["auto_delete_minutes"], 3)
+
+                # File auto-delete is persisted immediately; warning waits 10s in background
+                self.assertEqual(len(scheduled), 1)
+                self.assertEqual((scheduled[0][0], scheduled[0][1]), (500, 701))
+                bot.send_message.assert_not_awaited()
+
+                await asyncio.gather(*list(_bg_warning_tasks))
+
+            self.assertEqual(sleep_calls, [10.0])
             # Separate warning sent as reply to file message with Saved Messages guidance
             bot.send_message.assert_awaited_once()
             warn_kwargs = bot.send_message.call_args.kwargs
@@ -360,6 +384,181 @@ class TestV24DeliveryWarningAndTimers(unittest.TestCase):
             after_deadline = _SLIDING_DELETE_DEADLINES[(88, 901)]
             self.assertGreaterEqual(after_deadline, before_deadline - 0.5)
             cancel_sliding_delete(88, 901)
+
+        asyncio.run(_run())
+
+    def test_free_exhausted_then_7d_premium_resets_usage_applies_250_and_clears_cache(self) -> None:
+        from database.repositories import DatabaseRepositories
+        from payments.workflow import PaymentWorkflow
+        from services.cache import CacheService
+        from services.premium import PremiumService
+        from test_features_v5 import _InMemoryDB
+        from utils.time_utils import today_key
+
+        async def _run() -> None:
+            db = _InMemoryDB()
+            for col_name in ("admins", "subscriptions", "daily_usage", "payments", "activity_logs", "premium_users", "users"):
+                col = db[col_name]
+                if not hasattr(col, "insert_one"):
+                    async def _ins(doc, _col=col):
+                        _col.docs.append(dict(doc))
+                        return types.SimpleNamespace(inserted_id=len(_col.docs))
+
+                    col.insert_one = _ins
+            repos = DatabaseRepositories(db)
+            cache = CacheService(redis_url="")
+            settings = _make_settings(premium_daily_search_limit=250)
+            premium = PremiumService(repos, settings, cache=cache)
+            wf = PaymentWorkflow(repos, cache=cache, settings=settings)
+
+            uid = 9901
+            admin_id = 1001
+            await db["admins"].update_one({"user_id": admin_id}, {"$set": {"user_id": admin_id, "role": "owner"}}, upsert=True)
+            await db["subscriptions"].update_one(
+                {"plan_id": "plan_7d"},
+                {
+                    "$set": {
+                        "plan_id": "plan_7d",
+                        "name": "Starter — 7 Days",
+                        "duration_days": 7,
+                        "price": 35,
+                        "currency": "INR",
+                        "daily_search_limit": 15,
+                        "active": True,
+                    }
+                },
+                upsert=True,
+            )
+            # Simulate exhausted user with stale high usage (29) and populated caches
+            await db["daily_usage"].update_one(
+                {"user_id": uid, "date_key": today_key()},
+                {"$set": {"user_id": uid, "date_key": today_key(), "count": 29}},
+                upsert=True,
+            )
+            await cache.set_json(f"user_cache:{uid}", {"stale": True})
+            await cache.set_json(f"quota_cache:{uid}", {"used": 29, "limit": 20})
+            await cache.set_json(f"premium_status_cache:{uid}", {"is_premium": False})
+
+            # Before purchase -> blocked as free user
+            allowed_before, info_before = await premium.check_search_allowed(uid, handler="before_buy")
+            self.assertFalse(allowed_before)
+            self.assertFalse(info_before["is_premium"])
+
+            # Submit & approve 7-day Premium plan
+            pay = await wf.submit_request(user_id=uid, plan_id="plan_7d", reference_id="UPI99012345")
+            _, prem_doc = await wf.approve_payment(payment_id=pay["payment_id"], admin_id=admin_id)
+            self.assertEqual(prem_doc["daily_search_limit"], 250)
+
+            # Caches cleared immediately
+            self.assertIsNone(await cache.get_json(f"user_cache:{uid}"))
+            self.assertIsNone(await cache.get_json(f"quota_cache:{uid}"))
+            self.assertIsNone(await cache.get_json(f"premium_status_cache:{uid}"))
+
+            # Usage reset to 0, bot_premium=True, daily_limit=250, search ALLOWED
+            allowed_after, info_after = await premium.consume_request(uid, handler="after_buy")
+            self.assertTrue(allowed_after)
+            self.assertTrue(info_after["is_premium"])
+            self.assertEqual(info_after["daily_limit"], 250)
+            self.assertEqual(info_after["used_today"], 1)
+            self.assertEqual(info_after["remaining"], 249)
+
+        asyncio.run(_run())
+
+    def test_strict_delivery_order_file_warning_10s_then_low_credit_15s(self) -> None:
+        from handlers.user.start import cmd_start
+        from services.auto_delete import LOW_CREDIT_AUTO_DELETE_SECONDS
+        from services.file_delivery import WARNING_NOTIFICATION_DELAY_SECONDS, _bg_warning_tasks
+        from services.lucky_offer import _bg_low_credit_tasks
+
+        async def _run() -> None:
+            events: list[str] = []
+
+            async def _fake_copy(**kwargs):
+                events.append("file_sent")
+                return types.SimpleNamespace(message_id=801)
+
+            async def _fake_send(**kwargs):
+                if kwargs.get("reply_to_message_id") == 801:
+                    events.append("warning_sent")
+                    return types.SimpleNamespace(message_id=802)
+                events.append("low_credit_sent")
+                return types.SimpleNamespace(message_id=803, chat=types.SimpleNamespace(id=501))
+
+            async def _fake_sleep(secs: float) -> None:
+                events.append(f"sleep:{float(secs)}")
+
+            bot = MagicMock(
+                copy_message=AsyncMock(side_effect=_fake_copy),
+                send_message=AsyncMock(side_effect=_fake_send),
+                set_message_reaction=AsyncMock(),
+            )
+            doc = {
+                "fingerprint": "fp_order_12345",
+                "title": "Interstellar",
+                "file_name": "Interstellar.mkv",
+                "quality": "1080p",
+                "channel_id": -1001,
+                "message_id": 22,
+                "media_type": "video",
+                "file_id": "fid_order",
+            }
+            repos = MagicMock(
+                get_setting=AsyncMock(return_value={}),
+                get_file_by_fingerprint=AsyncMock(return_value=doc),
+                get_premium=AsyncMock(return_value=None),
+                increment_file_access=AsyncMock(),
+                schedule_pending_delete=AsyncMock(),
+                get_or_create_lucky_offer=AsyncMock(return_value=None),
+            )
+            premium = MagicMock(
+                consume_request=AsyncMock(
+                    return_value=(True, {"tier": "free", "remaining": 2, "extra_searches": 0, "daily_limit": 3})
+                )
+            )
+            msg = MagicMock(
+                text="/start file_fp_order_12345",
+                from_user=types.SimpleNamespace(id=501, first_name="User"),
+                chat=types.SimpleNamespace(id=501, type="private"),
+                message_id=10,
+                answer=AsyncMock(),
+            )
+            t_fn = lambda k, **kw: k
+            with patch("services.file_delivery.asyncio.sleep", side_effect=_fake_sleep), patch(
+                "services.lucky_offer.asyncio.sleep", side_effect=_fake_sleep
+            ), patch("services.lucky_offer.schedule_object_delete") as mock_low_del:
+                await cmd_start(
+                    msg,
+                    bot,
+                    _make_settings(),
+                    repos,
+                    MagicMock(),
+                    None,
+                    premium,
+                    None,
+                    t_fn,
+                    is_admin=False,
+                )
+                # File already delivered BEFORE warning or low-credit reminder ran
+                self.assertEqual(events, ["file_sent"])
+                msg.answer.assert_not_awaited()
+
+                # Await both background tasks and verify strict order: file -> 10s warning -> 15s low-credit
+                await asyncio.gather(*list(_bg_warning_tasks), *list(_bg_low_credit_tasks))
+                self.assertEqual(
+                    events,
+                    [
+                        "file_sent",
+                        f"sleep:{WARNING_NOTIFICATION_DELAY_SECONDS}",
+                        "warning_sent",
+                        f"sleep:{WARNING_NOTIFICATION_DELAY_SECONDS + 5.0}",
+                        "low_credit_sent",
+                    ],
+                )
+                mock_low_del.assert_called_once()
+                self.assertEqual(
+                    mock_low_del.call_args.kwargs["delay_seconds"],
+                    float(LOW_CREDIT_AUTO_DELETE_SECONDS),
+                )
 
         asyncio.run(_run())
 

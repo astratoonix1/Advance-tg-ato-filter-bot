@@ -647,7 +647,7 @@ class TestStreamOnlineIntegration(unittest.TestCase):
                     return _make_doc()
 
             repos = _Repos()
-            settings = _make_settings()
+            settings = _make_settings(premium_daily_search_limit=2)
 
             # Free user -> BLOCKED, daily usage untouched
             cb_free = SimpleNamespace(

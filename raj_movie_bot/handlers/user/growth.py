@@ -537,6 +537,7 @@ async def cmd_redeem(
     repos: DatabaseRepositories,
     settings: Settings,
     t=None,
+    cache=None,
 ) -> None:
     if not message.from_user:
         return
@@ -566,6 +567,10 @@ async def cmd_redeem(
         code=parts[1].strip(),
         default_premium_limit=int(getattr(settings, "premium_daily_search_limit", 250) or 250),
     )
+    if res.get("ok"):
+        from services.cache import invalidate_user_caches
+
+        await invalidate_user_caches(cache, message.from_user.id)
     await message.answer(
         _format_redeem_result(res, t=t),
         reply_markup=_redeem_back_keyboard(t=t),
@@ -612,6 +617,7 @@ async def handle_redeem_code_input(
     repos: DatabaseRepositories,
     settings: Settings,
     t=None,
+    cache=None,
 ) -> None:
     if not message.from_user:
         return
@@ -629,6 +635,10 @@ async def handle_redeem_code_input(
         code=raw_code,
         default_premium_limit=int(getattr(settings, "premium_daily_search_limit", 250) or 250),
     )
+    if res.get("ok"):
+        from services.cache import invalidate_user_caches
+
+        await invalidate_user_caches(cache, message.from_user.id)
     await message.answer(
         _format_redeem_result(res, t=t),
         reply_markup=_redeem_back_keyboard(t=t),

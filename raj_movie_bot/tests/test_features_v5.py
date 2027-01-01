@@ -928,7 +928,7 @@ class TestFeaturesV5(unittest.TestCase):
                 await asyncio.gather(*tasks)
 
             self.assertIn(5, sleep_calls)
-            self.assertTrue(all(s == 5 for s in sleep_calls))
+            self.assertTrue(all(s in (5, 5.0, 10.0, 15.0) for s in sleep_calls))
             # 201 & 203 deleted, 202 tolerated TelegramBadRequest silently, all 3 cleared from pending_deletes
             self.assertEqual(set(deleted), {(-100777, 201), (-100777, 203)})
             self.assertEqual(set(pending_removed), {(-100777, 201), (-100777, 202), (-100777, 203)})
@@ -1168,26 +1168,35 @@ class TestFeaturesV5(unittest.TestCase):
             repos.get_premium = _get_prem  # type: ignore[method-assign]
             premium = PremiumService(repos, _make_settings())
 
-            # Starter (plan_7d): allows exactly 15/day, blocks #16
-            for i in range(15):
-                ok, info = await premium.consume_request(910, handler="starter_test")
-                self.assertTrue(ok, f"Starter request #{i + 1} should be allowed")
+            # Starter (plan_7d with stored 15) and Monthly (plan_30d with stored 20)
+            # ALWAYS receive at least settings.premium_daily_search_limit (250).
+            for uid_p in (910, 920):
+                ok_p, info_p = await premium.consume_request(uid_p, handler="prem_min_250")
+                self.assertTrue(ok_p)
+                self.assertEqual(info_p["daily_limit"], 250)
+                self.assertEqual(info_p["used_today"], 1)
+                self.assertEqual(info_p["remaining"], 249)
+
+            # Explicit per-env limit (e.g. 15) is enforced exactly when configured
+            prem_15 = PremiumService(repos, _make_settings(premium_daily_search_limit=15))
+            for i in range(14):
+                ok, info = await prem_15.consume_request(910, handler="starter_test")
+                self.assertTrue(ok, f"Starter request #{i + 2} should be allowed")
                 self.assertEqual(info["daily_limit"], 15)
-            ok16, info16 = await premium.consume_request(910, handler="starter_test")
+            ok16, info16 = await prem_15.consume_request(910, handler="starter_test")
             self.assertFalse(ok16)
             self.assertEqual(info16["used_today"], 15)
             self.assertEqual(info16["remaining"], 0)
-            allowed_chk, _ = await premium.check_search_allowed(910, handler="starter_chk")
+            allowed_chk, _ = await prem_15.check_search_allowed(910, handler="starter_chk")
             self.assertFalse(allowed_chk)
 
-            # Monthly (plan_30d): allows exactly 20/day, blocks #21
-            for i in range(20):
-                ok, info = await premium.consume_request(920, handler="monthly_test")
-                self.assertTrue(ok, f"Monthly request #{i + 1} should be allowed")
-                self.assertEqual(info["daily_limit"], 20)
-            ok21, info21 = await premium.consume_request(920, handler="monthly_test")
-            self.assertFalse(ok21)
-            self.assertEqual(info21["used_today"], 20)
+            # Higher custom limit (>250) is preserved
+            async def _get_prem_high(uid: int):
+                return {"user_id": uid, "plan_id": "plan_365d", "daily_search_limit": 300}
+
+            repos.get_premium = _get_prem_high  # type: ignore[method-assign]
+            _, info_hi = await premium.check_search_allowed(930, handler="high_custom")
+            self.assertEqual(info_hi["daily_limit"], 300)
 
         asyncio.run(_run())
 
@@ -1247,16 +1256,17 @@ class TestFeaturesV5(unittest.TestCase):
                 self.assertFalse(info_d2.get("used_from_extra"))
                 self.assertEqual(info_d2["extra_searches"], 4)
 
-            # Premium user 950: 15 daily + 1 extra top-up search
+            # Premium user 950: with premium_daily_search_limit=15, 15 daily + 1 extra top-up search
+            prem_wallet = PremiumService(repos, _make_settings(premium_daily_search_limit=15))
             await repos.add_extra_searches(950, 1)
             for _ in range(15):
-                ok, _ = await premium.consume_request(950, handler="prem_daily")
+                ok, _ = await prem_wallet.consume_request(950, handler="prem_daily")
                 self.assertTrue(ok)
-            ok16, info16 = await premium.consume_request(950, handler="prem_extra")
+            ok16, info16 = await prem_wallet.consume_request(950, handler="prem_extra")
             self.assertTrue(ok16)
             self.assertTrue(info16.get("used_from_extra"))
             self.assertEqual(info16["extra_searches"], 0)
-            ok17, _ = await premium.consume_request(950, handler="prem_blk")
+            ok17, _ = await prem_wallet.consume_request(950, handler="prem_blk")
             self.assertFalse(ok17)
 
             # My Profile shows Bonus / Top-Up Credits

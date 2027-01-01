@@ -49,8 +49,15 @@ def can_transition(current: str, target: PaymentStatus) -> bool:
 class PaymentWorkflow:
     """Handles manual payment submission, admin approval, and rejection."""
 
-    def __init__(self, repos: DatabaseRepositories) -> None:
+    def __init__(
+        self,
+        repos: DatabaseRepositories,
+        cache: Any | None = None,
+        settings: Any | None = None,
+    ) -> None:
         self._repos = repos
+        self._cache = cache
+        self._settings = settings
 
     async def submit_request(
         self,
@@ -181,6 +188,9 @@ class PaymentWorkflow:
             if total_searches <= 0:
                 raise ValueError("Invalid top-up search amount.")
             new_balance = await self._repos.add_extra_searches(int(updated["user_id"]), total_searches)
+            from services.cache import invalidate_user_caches
+
+            await invalidate_user_caches(self._cache, int(updated["user_id"]))
             if int(updated.get("lucky_bonus", 0) or 0) > 0 or int(updated.get("discount_percent", 0) or 0) > 0:
                 mark_claimed = getattr(self._repos, "mark_lucky_offer_claimed", None)
                 if callable(mark_claimed):
@@ -204,7 +214,12 @@ class PaymentWorkflow:
             }
 
         plan = await self._repos.get_plan(str(updated["plan_id"]))
-        daily_limit = resolve_plan_daily_limit(plan, plan_id=str(updated["plan_id"]))
+        plan_limit = resolve_plan_daily_limit(plan, plan_id=str(updated["plan_id"]))
+        if self._settings is not None:
+            env_prem_limit = max(1, int(getattr(self._settings, "premium_daily_search_limit", 250) or 250))
+            daily_limit = max(plan_limit, env_prem_limit)
+        else:
+            daily_limit = plan_limit
 
         premium = await self._repos.grant_premium(
             user_id=int(updated["user_id"]),
@@ -213,6 +228,9 @@ class PaymentWorkflow:
             daily_search_limit=daily_limit,
             granted_by=admin_id,
         )
+        from services.cache import invalidate_user_caches
+
+        await invalidate_user_caches(self._cache, int(updated["user_id"]))
         await self._repos.log_activity(
             "payment_approved",
             f"Admin {admin_id} approved {payment_id} for user {updated['user_id']}.",

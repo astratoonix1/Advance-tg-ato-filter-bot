@@ -466,8 +466,12 @@ async def cmd_start(
                 if isinstance(raw_done, dict):
                     done_info = raw_done
                 await cache.delete(f"done:{done_token}")
-            # Send the persistent Important Warning only if it wasn't already sent with the file.
-            if done_info and not int(done_info.get("warning_msg_id") or 0):
+            # Send the persistent Important Warning only if it wasn't already sent or scheduled with the file.
+            if (
+                done_info
+                and not int(done_info.get("warning_msg_id") or 0)
+                and not bool(done_info.get("warning_scheduled"))
+            ):
                 file_msg_id = int(done_info.get("file_msg_id") or 0)
                 del_mins = int(done_info.get("auto_delete_minutes") or 0)
                 if del_mins > 0:
@@ -511,17 +515,6 @@ async def cmd_start(
                     link_preview_options=_NO_PREVIEW,
                 )
                 return
-            from services.lucky_offer import schedule_low_credit_reminder
-
-            schedule_low_credit_reminder(
-                bot,
-                chat_id=uid,
-                user_id=uid,
-                tier_info=tier_info,
-                repos=repos,
-                settings=settings,
-                is_group=False,
-            )
             post = await repos.get_update_post_by_token(mv_token) if mv_token else None
             if post and post.get("query"):
                 from handlers.user.search import execute_search_screen
@@ -544,12 +537,34 @@ async def cmd_start(
                 except Exception as exc:
                     logger.warning("Deep-link search photo failed (%s); falling back to text.", type(exc).__name__)
                     await render_screen(message, text=text, reply_markup=kb, photo=None)
+                from services.lucky_offer import schedule_low_credit_reminder
+
+                schedule_low_credit_reminder(
+                    bot,
+                    chat_id=uid,
+                    user_id=uid,
+                    tier_info=tier_info,
+                    repos=repos,
+                    settings=settings,
+                    is_group=False,
+                )
                 return
             sent_fb = await message.answer(
                 tr(t, "start_mv_fallback", "Please type the movie name below to search our library."),
                 link_preview_options=_NO_PREVIEW,
             )
             schedule_object_delete(sent_fb, delay_seconds=TEMP_ALERT_AUTO_DELETE_SECONDS, bot=bot)
+            from services.lucky_offer import schedule_low_credit_reminder
+
+            schedule_low_credit_reminder(
+                bot,
+                chat_id=uid,
+                user_id=uid,
+                tier_info=tier_info,
+                repos=repos,
+                settings=settings,
+                is_group=False,
+            )
             return
         if payload.startswith("movie_"):
             movie_key = payload[6:].strip().lower()
@@ -677,8 +692,9 @@ async def cmd_start(
                 schedule_object_delete(sent_nf, delay_seconds=TEMP_ALERT_AUTO_DELETE_SECONDS, bot=bot)
                 return
             if charged_now and tier_info_after is not None:
-                from services.lucky_offer import schedule_low_credit_reminder
+                from services.lucky_offer import LOW_CREDIT_DELAY_SECONDS, schedule_low_credit_reminder
 
+                reminder_delay = float(res.get("warning_delay_seconds") or 0.0) + float(LOW_CREDIT_DELAY_SECONDS)
                 schedule_low_credit_reminder(
                     bot,
                     chat_id=uid,
@@ -687,6 +703,7 @@ async def cmd_start(
                     repos=repos,
                     settings=settings,
                     is_group=False,
+                    delay_seconds=reminder_delay,
                 )
             return
 

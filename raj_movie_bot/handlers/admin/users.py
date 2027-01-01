@@ -402,6 +402,7 @@ async def cmd_add_premium(
     bot: Bot,
     settings: Settings,
     repos: DatabaseRepositories,
+    cache=None,
 ) -> None:
     parts = (message.text or "").split()
     if len(parts) < 3:
@@ -418,10 +419,11 @@ async def cmd_add_premium(
     except ValueError:
         await message.answer("Days must be between 1 and 3650.")
         return
+    default_prem_limit = max(1, int(getattr(settings, "premium_daily_search_limit", 250) or 250))
     daily_limit = (
-        int(parts[3])
+        max(default_prem_limit, int(parts[3]))
         if len(parts) >= 4 and parts[3].isdigit()
-        else settings.premium_daily_search_limit
+        else default_prem_limit
     )
     prem = await repos.grant_premium(
         user_id=uid,
@@ -430,6 +432,9 @@ async def cmd_add_premium(
         daily_search_limit=daily_limit,
         granted_by=message.from_user.id,
     )
+    from services.cache import invalidate_user_caches
+
+    await invalidate_user_caches(cache, uid)
     await repos.log_activity(
         "premium_granted",
         f"Admin {message.from_user.id} granted {days}d premium to {uid}.",
@@ -452,7 +457,7 @@ async def cmd_add_premium(
 
 
 @router.message(Command("removepremium"))
-async def cmd_remove_premium(message: Message, repos: DatabaseRepositories) -> None:
+async def cmd_remove_premium(message: Message, repos: DatabaseRepositories, cache=None) -> None:
     parts = (message.text or "").split()
     if len(parts) < 2:
         await message.answer("Usage: <code>/removepremium &lt;user_id&gt;</code>")
@@ -463,6 +468,9 @@ async def cmd_remove_premium(message: Message, repos: DatabaseRepositories) -> N
         return
     ok = await repos.revoke_premium(uid)
     if ok:
+        from services.cache import invalidate_user_caches
+
+        await invalidate_user_caches(cache, uid)
         await repos.log_activity("premium_revoked", f"Revoked premium for {uid}.", actor_id=message.from_user.id)
         await message.answer(f"Revoked Premium access for <code>{uid}</code>.")
     else:

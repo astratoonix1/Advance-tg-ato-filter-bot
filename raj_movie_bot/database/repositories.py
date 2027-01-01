@@ -247,6 +247,25 @@ class DatabaseRepositories:
         )
         return new_count
 
+    async def reset_daily_usage(self, user_id: int, date_key: str | None = None) -> int:
+        """Reset today's (IST) consumed daily quota counter to 0 (e.g., on fresh Premium activation)."""
+        uid = int(user_id)
+        day = date_key or today_key()
+        now = utc_now()
+        await self.db[Collections.DAILY_USAGE].update_one(
+            {"user_id": uid, "date_key": day},
+            {
+                "$set": {"count": 0, "updated_at": now},
+                "$setOnInsert": {"user_id": uid, "date_key": day, "created_at": now},
+            },
+            upsert=True,
+        )
+        await self.db[Collections.USERS].update_one(
+            {"user_id": uid},
+            {"$set": {"daily_search_date": day, "daily_searches": 0}},
+        )
+        return 0
+
     async def get_extra_searches(self, user_id: int) -> int:
         """Read persistent non-expiring Search Top-Up balance from users.extra_searches."""
         doc = await self.db[Collections.USERS].find_one(
@@ -812,6 +831,7 @@ class DatabaseRepositories:
         plan_id: str,
         daily_search_limit: int,
         granted_by: int,
+        reset_usage: bool = True,
     ) -> dict[str, Any]:
         now = utc_now()
         existing = await self.get_premium(user_id)
@@ -835,6 +855,8 @@ class DatabaseRepositories:
             upsert=True,
             return_document=ReturnDocument.AFTER,
         )
+        if reset_usage:
+            await self.reset_daily_usage(int(user_id), date_key=today_key(now))
         return doc or {}
 
     async def revoke_premium(self, user_id: int) -> bool:
