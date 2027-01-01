@@ -109,6 +109,8 @@ class Settings:
     bot_version: str = "3.1.0"
     banner_url: str = ""
     banner_urls: Tuple[str, ...] = field(default_factory=tuple)
+    gif_enabled: bool = False
+    start_video_url: str = ""
     welcome_media_url: str = ""
     developer_photo_url: str = ""
     developer_credit: str = DEVELOPER_CREDIT
@@ -281,6 +283,8 @@ def load_settings(env_file: Path | None = None, *, validate: bool = True) -> Set
         bot_version=os.getenv("BOT_VERSION", "3.1.0").strip() or "3.1.0",
         banner_url=os.getenv("BANNER_URL", "").strip(),
         banner_urls=_parse_str_tuple(os.getenv("BANNER_URLS", "")),
+        gif_enabled=_parse_bool(os.getenv("GIF"), False),
+        start_video_url=os.getenv("START_VIDEO_URL", "").strip(),
         welcome_media_url=os.getenv("WELCOME_MEDIA_URL", "").strip(),
         developer_photo_url=os.getenv("DEVELOPER_PHOTO_URL", "").strip(),
         developer_credit=os.getenv("DEVELOPER_CREDIT", DEVELOPER_CREDIT).strip() or DEVELOPER_CREDIT,

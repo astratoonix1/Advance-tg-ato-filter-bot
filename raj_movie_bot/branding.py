@@ -28,6 +28,7 @@ ASSETS_DIR = Path(__file__).resolve().parent / "assets"
 BANNERS_DIR = ASSETS_DIR / "banners"
 BANNER_FILES: tuple[Path, ...] = tuple(BANNERS_DIR / f"banner_{idx}.jpg" for idx in range(1, 6))
 BANNER_PHOTO_PATH = ASSETS_DIR / "banner.jpg"
+START_VIDEO_PATH = ASSETS_DIR / "rajdev.mp4"
 DEVELOPER_PHOTO_PATH = ASSETS_DIR / "developer_profile.jpg"
 DEVELOPER_ALT_PHOTO_PATH = ASSETS_DIR / "developer.jpg"
 

@@ -51,6 +51,7 @@ from localization.manager import LocalizationManager
 from middlewares.anti_link import AntiLinkMiddleware
 from middlewares.auth import AuthContextMiddleware
 from middlewares.chat_mode import ChatModeMiddleware
+from middlewares.command_reaction import CommandReactionMiddleware
 from middlewares.error_handler import ErrorLoggingMiddleware
 from middlewares.force_sub import ForceSubscribeMiddleware
 from middlewares.i18n import I18nMiddleware
@@ -319,6 +320,7 @@ async def main() -> None:
     auth_mw = AuthContextMiddleware(repos, settings, i18n, cache=cache, log_channel=log_channel)
     anti_link_mw = AntiLinkMiddleware(settings, log_channel, is_edited=False)
     anti_link_edited_mw = AntiLinkMiddleware(settings, log_channel, is_edited=True)
+    cmd_reaction_mw = CommandReactionMiddleware()
     chat_mode_mw = ChatModeMiddleware(repos, settings, cache=cache)
     i18n_mw = I18nMiddleware(i18n)
     throttle_mw = ThrottleMiddleware(cache, settings, i18n)
@@ -326,6 +328,7 @@ async def main() -> None:
 
     dp.message.outer_middleware(error_mw)
     dp.message.outer_middleware(anti_link_mw)
+    dp.message.outer_middleware(cmd_reaction_mw)
     dp.message.outer_middleware(auth_mw)
     dp.message.outer_middleware(chat_mode_mw)
     dp.message.outer_middleware(i18n_mw)

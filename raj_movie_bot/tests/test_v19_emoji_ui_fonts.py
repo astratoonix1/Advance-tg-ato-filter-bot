@@ -327,7 +327,6 @@ class TestEmojiRoutingAndShowcaseUI(unittest.TestCase):
                 banner_url="",
             )
             with (
-                patch("handlers.user.start._send_and_delete_welcome_intro", new=AsyncMock()),
                 patch("handlers.user.start._send_start_banner", new=AsyncMock(return_value=sent_welcome)),
                 patch("handlers.user.start.schedule_object_delete"),
             ):

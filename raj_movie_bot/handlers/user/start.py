@@ -22,9 +22,9 @@ from aiogram.types import CallbackQuery, FSInputFile, LinkPreviewOptions, Messag
 
 from branding import (
     BANNER_PHOTO_PATH,
+    START_VIDEO_PATH,
     list_local_banner_paths,
     resolve_developer_photo_path,
-    resolve_welcome_intro_path,
     select_rotating_banner,
 )
 from config import Settings
@@ -58,12 +58,6 @@ from utils.security import escape_html
 from utils.telegram_ui import is_media_message, safe_edit_or_send
 from utils.time_utils import IST_TZ, ensure_utc, format_uptime, ist_now
 from utils.ui import render_screen
-from utils.welcome_media import (
-    WELCOME_ASSET_FILE_ID_CACHE,
-    clear_welcome_asset_cache,
-    extract_media_file_id,
-    send_local_welcome_asset,
-)
 
 logger = logging.getLogger(__name__)
 router = Router(name="user_start")
@@ -73,48 +67,91 @@ _NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
 _LAST_BANNER_INDEX_BY_USER: dict[int, int] = {}
 _MAX_ROTATION_TRACK = 5000
 _PAID_LOCK = asyncio.Lock()
-WELCOME_INTRO_SECONDS = 5.0
-_WELCOME_INTRO_FILE_ID_CACHE = WELCOME_ASSET_FILE_ID_CACHE
+_START_VIDEO_FILE_ID_CACHE: dict[str, str] = {}
 
 
-def clear_welcome_intro_cache() -> None:
-    """Clear optional in-memory welcome intro file_id cache."""
-    clear_welcome_asset_cache()
+def clear_start_video_cache() -> None:
+    """Clear in-memory cached Telegram file_id for the /start video/animation."""
+    _START_VIDEO_FILE_ID_CACHE.clear()
 
 
-def _extract_media_file_id(sent_msg: object, *, is_gif: bool) -> str:
-    return extract_media_file_id(sent_msg, is_gif=is_gif)
+def _extract_start_video_file_id(sent_msg: object) -> str:
+    for attr in ("animation", "video"):
+        media = getattr(sent_msg, attr, None)
+        fid = getattr(media, "file_id", None)
+        if isinstance(fid, str) and fid.strip():
+            return fid.strip()
+    return ""
 
 
-async def _send_and_delete_welcome_intro(
+async def _send_start_video(
     target_message: Message,
     *,
-    delay_seconds: float | None = None,
-) -> bool:
-    """Send local welcome.gif (or png/jpg fallback), wait 5s, delete it, then show menu."""
-    intro_path = resolve_welcome_intro_path()
-    if intro_path is None:
-        return False
+    caption: str,
+    reply_markup: object,
+    settings: Settings,
+) -> Message | None:
+    """Send combined /start video/animation (START_VIDEO_URL or assets/rajdev.mp4) with file_id caching."""
+    remote_url = str(getattr(settings, "start_video_url", "") or "").strip()
+    if remote_url:
+        cache_key = remote_url
+        fresh_source: object = remote_url
+    elif START_VIDEO_PATH.is_file() and START_VIDEO_PATH.stat().st_size > 0:
+        resolved = START_VIDEO_PATH.resolve()
+        cache_key = str(resolved)
+        fresh_source = FSInputFile(str(resolved))
+    else:
+        logger.warning("GIF=True enabled but no START_VIDEO_URL or local assets/rajdev.mp4 found.")
+        return None
 
-    wait_s = WELCOME_INTRO_SECONDS if delay_seconds is None else max(0.0, float(delay_seconds))
-    sent_intro = await send_local_welcome_asset(
-        target_message,
-        asset_path=intro_path,
-        fallback_to_text=False,
-    )
-    if sent_intro is None:
-        return False
+    cached_fid = _START_VIDEO_FILE_ID_CACHE.get(cache_key)
+    sources: list[tuple[bool, object]] = []
+    if cached_fid:
+        sources.append((True, cached_fid))
+    sources.append((False, fresh_source))
 
-    if wait_s > 0:
-        await asyncio.sleep(wait_s)
+    answer_anim = getattr(target_message, "answer_animation", None)
+    answer_vid = getattr(target_message, "answer_video", None)
 
-    del_fn = getattr(sent_intro, "delete", None)
-    if callable(del_fn):
-        try:
-            await del_fn()
-        except Exception as exc:
-            logger.debug("Welcome intro delete skipped (%s).", type(exc).__name__)
-    return True
+    for is_cached, src in sources:
+        # Try animation first (silent looping GIF-style playback), then video fallback
+        sent: Message | None = None
+        if callable(answer_anim):
+            try:
+                sent = await answer_anim(
+                    animation=src,
+                    caption=caption,
+                    reply_markup=reply_markup,
+                )
+            except Exception as exc:
+                logger.debug(
+                    "Start animation send failed (%s, cached=%s); trying video/refresh.",
+                    type(exc).__name__,
+                    is_cached,
+                )
+        if sent is None and callable(answer_vid):
+            try:
+                sent = await answer_vid(
+                    video=src,
+                    caption=caption,
+                    reply_markup=reply_markup,
+                )
+            except Exception as exc:
+                logger.debug(
+                    "Start video send failed (%s, cached=%s).",
+                    type(exc).__name__,
+                    is_cached,
+                )
+        if sent is not None:
+            new_fid = _extract_start_video_file_id(sent)
+            if new_fid:
+                _START_VIDEO_FILE_ID_CACHE[cache_key] = new_fid
+            return sent
+        if is_cached:
+            _START_VIDEO_FILE_ID_CACHE.pop(cache_key, None)
+
+    logger.warning("GIF=True start video send failed for key=%s; falling back to rotating photos.", cache_key)
+    return None
 
 _ADMIN_HELP_SECTION = (
     "\n\n<b>🛠 𝗔𝗗𝗠𝗜𝗡 𝗖𝗢𝗠𝗠𝗔𝗡𝗗𝗦</b>\n━━━━━━━━━━━━━━━━\n"
@@ -219,7 +256,17 @@ async def _send_start_banner(
     settings: Settings,
     user_id: int = 0,
 ) -> Message | None:
-    """Send rotating banner: BANNER_URLS -> BANNER_URL -> 5 local banners -> text fallback."""
+    """Send /start media: GIF=True video/animation (cached file_id) else 5 rotating photos -> text fallback."""
+    if bool(getattr(settings, "gif_enabled", False)):
+        sent_video = await _send_start_video(
+            target_message,
+            caption=caption,
+            reply_markup=reply_markup,
+            settings=settings,
+        )
+        if sent_video is not None:
+            return sent_video
+
     # 1. Rotating remote URLs / file_ids (BANNER_URLS)
     if settings.banner_urls:
         url_pool = list(settings.banner_urls)
@@ -603,7 +650,6 @@ async def cmd_start(
             await premium.maybe_activate_free_trial(uid, is_admin=is_admin)
         except Exception as exc:
             logger.debug("Free trial check skipped on /start for user=%s: %s", uid, type(exc).__name__)
-    await _send_and_delete_welcome_intro(message)
     caption, ident = await _render_start_caption(
         settings=settings,
         repos=repos,
@@ -669,7 +715,7 @@ async def cb_home(
     )
     if callback.message:
         uid = callback.from_user.id if callback.from_user else 0
-        if getattr(callback.message, "photo", None):
+        if is_media_message(callback.message):
             try:
                 await render_screen(
                     callback,

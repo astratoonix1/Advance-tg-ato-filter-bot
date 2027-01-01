@@ -4,22 +4,35 @@
 #                             Keep original copyright & creator credit intact.
 # ---------------------------------------------------------------------------
 
-"""Unit tests for local-file 5-second Welcome Intro on normal /start (skipped on deep-links)."""
+"""Unit tests for /start GIF toggle (rajdev.mp4), 5s intro removal & non-blocking command reactions."""
 
 from __future__ import annotations
 
 import asyncio
+import os
+import sys
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from branding import WELCOME_GIF_PATH, resolve_welcome_intro_path
-from handlers.user.start import (
-    WELCOME_INTRO_SECONDS,
-    _WELCOME_INTRO_FILE_ID_CACHE,
-    clear_welcome_intro_cache,
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+import test_features_v5  # noqa: F401, E402
+
+from branding import START_VIDEO_PATH  # noqa: E402
+from config import load_settings  # noqa: E402
+from handlers.user import start as start_mod  # noqa: E402
+from handlers.user.start import (  # noqa: E402
+    _START_VIDEO_FILE_ID_CACHE,
+    clear_start_video_cache,
     cmd_start,
+)
+from middlewares.command_reaction import (  # noqa: E402
+    COMMAND_REACTION_EMOJIS,
+    CommandReactionMiddleware,
 )
 
 
@@ -45,11 +58,13 @@ def _dummy_t(key: str, default: str = "", **kwargs):
         return text
 
 
-def _make_settings() -> SimpleNamespace:
+def _make_settings(*, gif_enabled: bool = False, start_video_url: str = "") -> SimpleNamespace:
     return SimpleNamespace(
         bot_name="Advance Auto-Filter Bot",
         banner_urls=(),
         banner_url="",
+        gif_enabled=gif_enabled,
+        start_video_url=start_video_url,
         owner_id=100,
         owner_name="Owner",
         owner_username="owner_bot",
@@ -64,83 +79,62 @@ def _make_settings() -> SimpleNamespace:
     )
 
 
-class TestWelcomeIntro(unittest.TestCase):
+class TestStartVideoToggleAndReactions(unittest.TestCase):
     def setUp(self) -> None:
-        clear_welcome_intro_cache()
+        clear_start_video_cache()
 
-    def test_bundled_welcome_gif_exists_and_resolves_first(self) -> None:
-        self.assertTrue(WELCOME_GIF_PATH.is_file())
-        self.assertGreater(WELCOME_GIF_PATH.stat().st_size, 0)
-        resolved = resolve_welcome_intro_path()
-        self.assertEqual(resolved, WELCOME_GIF_PATH)
-        self.assertEqual(WELCOME_INTRO_SECONDS, 5.0)
+    def test_5s_temp_intro_removed_and_rajdev_video_bundled(self) -> None:
+        self.assertFalse(hasattr(start_mod, "_send_and_delete_welcome_intro"))
+        self.assertFalse(hasattr(start_mod, "WELCOME_INTRO_SECONDS"))
+        start_src = (ROOT / "handlers" / "user" / "start.py").read_text(encoding="utf-8")
+        self.assertNotIn("_send_and_delete_welcome_intro", start_src)
+        self.assertNotIn("asyncio.sleep", start_src)
+        self.assertEqual(START_VIDEO_PATH.name, "rajdev.mp4")
+        self.assertTrue(START_VIDEO_PATH.is_file())
+        self.assertGreater(START_VIDEO_PATH.stat().st_size, 0)
 
-    def test_normal_start_sends_local_gif_waits_5s_deletes_then_menu(self) -> None:
+    def test_gif_env_var_parsing_defaults_false_and_accepts_truthy_values(self) -> None:
+        base_env = {
+            "BOT_TOKEN": "123456:ABCDEF_fake_token",
+            "OWNER_ID": "100",
+            "MONGO_URI": "mongodb://localhost:27017",
+        }
+        with patch.dict(os.environ, base_env, clear=False):
+            os.environ.pop("GIF", None)
+            os.environ.pop("START_VIDEO_URL", None)
+            self.assertFalse(load_settings(validate=False).gif_enabled)
+
+        for truthy in ("true", "TRUE", "True", "1", "yes", "YES"):
+            with patch.dict(os.environ, {**base_env, "GIF": truthy, "START_VIDEO_URL": "https://cdn.example/rajdev.mp4"}, clear=False):
+                s = load_settings(validate=False)
+                self.assertTrue(s.gif_enabled, f"Expected GIF={truthy!r} -> True")
+                self.assertEqual(s.start_video_url, "https://cdn.example/rajdev.mp4")
+
+        for falsy in ("false", "0", "no", ""):
+            with patch.dict(os.environ, {**base_env, "GIF": falsy}, clear=False):
+                self.assertFalse(load_settings(validate=False).gif_enabled, f"Expected GIF={falsy!r} -> False")
+
+    def test_gif_true_sends_video_with_caption_caches_file_id_and_refreshes_on_stale(self) -> None:
         async def _run() -> None:
-            events: list[str] = []
-            intro_msg = SimpleNamespace(
-                animation=SimpleNamespace(file_id="cached_gif_id_1"),
-                delete=AsyncMock(side_effect=lambda: events.append("delete")),
-            )
-
-            async def _fake_answer_anim(**kwargs):
-                events.append(f"send_anim:{type(kwargs['animation']).__name__}")
-                return intro_msg
-
-            async def _fake_sleep(secs: float):
-                events.append(f"sleep:{secs}")
-
             repos = SimpleNamespace(get_setting=AsyncMock(return_value={}))
-            msg = SimpleNamespace(
+            sent_1 = SimpleNamespace(
+                chat=SimpleNamespace(id=111),
+                message_id=501,
+                animation=SimpleNamespace(file_id="cached_rajdev_vid_1"),
+            )
+            msg1 = SimpleNamespace(
                 text="/start",
                 from_user=SimpleNamespace(id=111, first_name="Raj"),
-                answer_animation=AsyncMock(side_effect=_fake_answer_anim),
-                answer_photo=AsyncMock(side_effect=lambda **kw: events.append("menu")),
-                answer=AsyncMock(side_effect=lambda *a, **kw: events.append("menu")),
-            )
-
-            with patch("handlers.user.start.asyncio.sleep", side_effect=_fake_sleep):
-                await cmd_start(
-                    message=msg,
-                    bot=MagicMock(),
-                    settings=_make_settings(),
-                    repos=repos,
-                    db_manager=MagicMock(),
-                    cache=_MemCache(),
-                    premium=SimpleNamespace(),
-                    tmdb=None,
-                    t=_dummy_t,
-                    is_admin=False,
-                )
-
-            self.assertIn("FSInputFile", events[0])
-            self.assertEqual(events[1:4], ["sleep:5.0", "delete", "menu"])
-            self.assertEqual(_WELCOME_INTRO_FILE_ID_CACHE[str(WELCOME_GIF_PATH.resolve())], "cached_gif_id_1")
-
-        asyncio.run(_run())
-
-    def test_stale_cached_file_id_reuploads_local_file_and_ignores_delete_error(self) -> None:
-        async def _run() -> None:
-            cache_key = str(WELCOME_GIF_PATH.resolve())
-            _WELCOME_INTRO_FILE_ID_CACHE[cache_key] = "stale_old_bot_token_id"
-
-            intro_msg = SimpleNamespace(
-                animation=SimpleNamespace(file_id="fresh_gif_id_2"),
-                delete=AsyncMock(side_effect=RuntimeError("message already deleted")),
-            )
-            msg = SimpleNamespace(
-                text="/start",
-                from_user=SimpleNamespace(id=222, first_name="Test"),
-                answer_animation=AsyncMock(side_effect=[RuntimeError("wrong file identifier"), intro_msg]),
+                answer_animation=AsyncMock(return_value=sent_1),
+                answer_video=AsyncMock(),
                 answer_photo=AsyncMock(),
                 answer=AsyncMock(),
             )
-            repos = SimpleNamespace(get_setting=AsyncMock(return_value={}))
-            with patch("handlers.user.start.asyncio.sleep", new_callable=AsyncMock):
+            with patch("handlers.user.start.schedule_object_delete"):
                 await cmd_start(
-                    message=msg,
+                    message=msg1,
                     bot=MagicMock(),
-                    settings=_make_settings(),
+                    settings=_make_settings(gif_enabled=True),
                     repos=repos,
                     db_manager=MagicMock(),
                     cache=_MemCache(),
@@ -149,95 +143,165 @@ class TestWelcomeIntro(unittest.TestCase):
                     t=_dummy_t,
                     is_admin=False,
                 )
-            self.assertEqual(msg.answer_animation.await_count, 2)
-            # Second call fell back to local FSInputFile
-            second_arg = msg.answer_animation.call_args_list[1].kwargs["animation"]
-            self.assertIn("FSInputFile", type(second_arg).__name__)
-            self.assertEqual(_WELCOME_INTRO_FILE_ID_CACHE[cache_key], "fresh_gif_id_2")
-            # Menu still sent even though delete raised
-            self.assertTrue(msg.answer_photo.await_count >= 1 or msg.answer.await_count >= 1)
+            msg1.answer_animation.assert_awaited_once()
+            msg1.answer_photo.assert_not_awaited()
+            first_kwargs = msg1.answer_animation.call_args.kwargs
+            self.assertIn("FSInputFile", type(first_kwargs["animation"]).__name__)
+            self.assertIn("𝐉𝐀𝐈 𝐒𝐇𝐑𝐈 𝐑𝐀𝐌", first_kwargs["caption"])
+            self.assertIsNotNone(first_kwargs["reply_markup"])
+            cache_key = str(START_VIDEO_PATH.resolve())
+            self.assertEqual(_START_VIDEO_FILE_ID_CACHE[cache_key], "cached_rajdev_vid_1")
 
-        asyncio.run(_run())
-
-    def test_deeplinks_skip_welcome_intro(self) -> None:
-        async def _run() -> None:
-            doc = {"fingerprint": "abc123", "title": "Dune", "channel_id": -1001, "message_id": 5}
-            repos = SimpleNamespace(
-                get_setting=AsyncMock(return_value={}),
-                get_file_by_fingerprint=AsyncMock(return_value=doc),
-                get_update_post_by_movie_key=AsyncMock(return_value=None),
-                get_update_post_by_token=AsyncMock(return_value=None),
-                search_files=AsyncMock(return_value=[]),
-                list_all_file_titles=AsyncMock(return_value=[]),
-                record_search=AsyncMock(),
-                db={"files": SimpleNamespace(find_one=AsyncMock(return_value=doc))},
+            # Second /start reuses cached Telegram file_id (no disk re-upload)
+            sent_2 = SimpleNamespace(
+                chat=SimpleNamespace(id=111),
+                message_id=502,
+                animation=SimpleNamespace(file_id="cached_rajdev_vid_1"),
             )
-            premium = SimpleNamespace(
-                consume_request=AsyncMock(return_value=(True, {"daily_limit": 3})),
-                get_user_tier_info=AsyncMock(return_value={"is_premium": False}),
-            )
-            for payload in ("/start file_abc123", "/start movie_dune_2021"):
-                msg = SimpleNamespace(
-                    text=payload,
-                    from_user=SimpleNamespace(id=333, first_name="Fast"),
-                    answer_animation=AsyncMock(),
-                    answer_photo=AsyncMock(),
-                    answer=AsyncMock(),
-                )
-                with patch("handlers.user.start.send_file_to_pm", new_callable=AsyncMock, return_value={"ok": True}), patch(
-                    "handlers.user.start.render_screen", new_callable=AsyncMock
-                ):
-                    await cmd_start(
-                        message=msg,
-                        bot=MagicMock(),
-                        settings=_make_settings(),
-                        repos=repos,
-                        db_manager=MagicMock(),
-                        cache=_MemCache(),
-                        premium=premium,
-                        tmdb=None,
-                        t=_dummy_t,
-                        is_admin=False,
-                    )
-                msg.answer_animation.assert_not_awaited()
-
-        asyncio.run(_run())
-
-    def test_png_fallback_uses_answer_photo(self) -> None:
-        async def _run() -> None:
-            fake_png = Path(__file__).resolve()
-            intro_msg = SimpleNamespace(photo=[SimpleNamespace(file_id="png_fid")], delete=AsyncMock())
-            msg = SimpleNamespace(
+            msg2 = SimpleNamespace(
                 text="/start",
-                from_user=SimpleNamespace(id=444, first_name="Png"),
-                answer_animation=AsyncMock(),
-                answer_photo=AsyncMock(side_effect=[intro_msg, None]),
+                from_user=SimpleNamespace(id=111, first_name="Raj"),
+                answer_animation=AsyncMock(return_value=sent_2),
+                answer_video=AsyncMock(),
+                answer_photo=AsyncMock(),
                 answer=AsyncMock(),
             )
+            with patch("handlers.user.start.schedule_object_delete"):
+                await cmd_start(
+                    message=msg2,
+                    bot=MagicMock(),
+                    settings=_make_settings(gif_enabled=True),
+                    repos=repos,
+                    db_manager=MagicMock(),
+                    cache=_MemCache(),
+                    premium=SimpleNamespace(),
+                    tmdb=None,
+                    t=_dummy_t,
+                    is_admin=False,
+                )
+            self.assertEqual(msg2.answer_animation.call_args.kwargs["animation"], "cached_rajdev_vid_1")
+
+            # Expired/stale cached file_id automatically refreshes with fresh FSInputFile
+            _START_VIDEO_FILE_ID_CACHE[cache_key] = "stale_expired_fid"
+            sent_3 = SimpleNamespace(
+                chat=SimpleNamespace(id=222),
+                message_id=503,
+                video=SimpleNamespace(file_id="fresh_vid_id_2"),
+            )
+            msg3 = SimpleNamespace(
+                text="/start",
+                from_user=SimpleNamespace(id=222, first_name="New"),
+                answer_animation=AsyncMock(side_effect=RuntimeError("animation rejected")),
+                answer_video=AsyncMock(side_effect=[RuntimeError("wrong file_id"), sent_3]),
+                answer_photo=AsyncMock(),
+                answer=AsyncMock(),
+            )
+            with patch("handlers.user.start.schedule_object_delete"):
+                await cmd_start(
+                    message=msg3,
+                    bot=MagicMock(),
+                    settings=_make_settings(gif_enabled=True),
+                    repos=repos,
+                    db_manager=MagicMock(),
+                    cache=_MemCache(),
+                    premium=SimpleNamespace(),
+                    tmdb=None,
+                    t=_dummy_t,
+                    is_admin=False,
+                )
+            self.assertEqual(_START_VIDEO_FILE_ID_CACHE[cache_key], "fresh_vid_id_2")
+            self.assertIn("FSInputFile", type(msg3.answer_video.call_args_list[-1].kwargs["video"]).__name__)
+            msg3.answer_photo.assert_not_awaited()
+
+        asyncio.run(_run())
+
+    def test_gif_false_keeps_existing_5_rotating_photos(self) -> None:
+        async def _run() -> None:
             repos = SimpleNamespace(get_setting=AsyncMock(return_value={}))
-            with patch("handlers.user.start.resolve_welcome_intro_path", return_value=fake_png.with_suffix(".png")), patch(
-                "handlers.user.start.asyncio.sleep", new_callable=AsyncMock
-            ):
-                # Override suffix check by using a real existing Path mock
-                mock_path = MagicMock(spec=Path)
-                mock_path.suffix = ".png"
-                mock_path.resolve.return_value = Path("/tmp/welcome.png")
-                with patch("handlers.user.start.resolve_welcome_intro_path", return_value=mock_path):
-                    await cmd_start(
-                        message=msg,
-                        bot=MagicMock(),
-                        settings=_make_settings(),
-                        repos=repos,
-                        db_manager=MagicMock(),
-                        cache=_MemCache(),
-                        premium=SimpleNamespace(),
-                        tmdb=None,
-                        t=_dummy_t,
-                        is_admin=False,
-                    )
+            sent_photo = SimpleNamespace(chat=SimpleNamespace(id=333), message_id=601)
+            msg = SimpleNamespace(
+                text="/start",
+                from_user=SimpleNamespace(id=333, first_name="PhotoUser"),
+                answer_animation=AsyncMock(),
+                answer_video=AsyncMock(),
+                answer_photo=AsyncMock(return_value=sent_photo),
+                answer=AsyncMock(),
+            )
+            with patch("handlers.user.start.schedule_object_delete"):
+                await cmd_start(
+                    message=msg,
+                    bot=MagicMock(),
+                    settings=_make_settings(gif_enabled=False),
+                    repos=repos,
+                    db_manager=MagicMock(),
+                    cache=_MemCache(),
+                    premium=SimpleNamespace(),
+                    tmdb=None,
+                    t=_dummy_t,
+                    is_admin=False,
+                )
             msg.answer_animation.assert_not_awaited()
-            intro_msg.delete.assert_awaited_once()
-            self.assertGreaterEqual(msg.answer_photo.await_count, 1)
+            msg.answer_video.assert_not_awaited()
+            msg.answer_photo.assert_awaited_once()
+
+        asyncio.run(_run())
+
+    def test_command_reaction_middleware_is_non_blocking_and_ignores_errors(self) -> None:
+        async def _run() -> None:
+            mw = CommandReactionMiddleware()
+            events: list[str] = []
+
+            async def _slow_react(**kwargs):
+                await asyncio.sleep(0.05)
+                events.append("reacted")
+
+            bot = MagicMock(set_message_reaction=AsyncMock(side_effect=_slow_react))
+            handler = AsyncMock(side_effect=lambda e, d: events.append("handler") or "ok")
+
+            for cmd_text in ("/start", "/search Avatar", "/plans", "/profile", "/help"):
+                events.clear()
+                cmd_msg = SimpleNamespace(
+                    text=cmd_text,
+                    chat=SimpleNamespace(id=-100555, type="supergroup"),
+                    message_id=77,
+                    bot=bot,
+                )
+                res = await mw(handler, cmd_msg, {"bot": bot})
+                self.assertEqual(res, "ok")
+                # Handler finishes BEFORE the slow reaction completes (non-blocking background task!)
+                self.assertEqual(events[0], "handler")
+                await asyncio.sleep(0.08)
+                self.assertIn("reacted", events)
+                chosen_reaction = bot.set_message_reaction.call_args.kwargs["reaction"][0]
+                emoji = getattr(chosen_reaction, "emoji", None) or chosen_reaction.get("emoji")
+                self.assertIn(emoji, COMMAND_REACTION_EMOJIS)
+
+            # Plain text (non-command) does NOT trigger command reaction middleware
+            bot_plain = MagicMock(set_message_reaction=AsyncMock())
+            plain_msg = SimpleNamespace(
+                text="Avatar 2009",
+                chat=SimpleNamespace(id=99, type="private"),
+                message_id=88,
+                bot=bot_plain,
+            )
+            await mw(handler, plain_msg, {"bot": bot_plain})
+            await asyncio.sleep(0.02)
+            bot_plain.set_message_reaction.assert_not_awaited()
+
+            # Reaction failure (e.g., disabled in group) never crashes or blocks handler
+            bot_fail = MagicMock(set_message_reaction=AsyncMock(side_effect=RuntimeError("reactions disabled")))
+            fail_msg = SimpleNamespace(
+                text="/start",
+                chat=SimpleNamespace(id=-100999, type="supergroup"),
+                message_id=99,
+                bot=bot_fail,
+            )
+            res_fail = await mw(AsyncMock(return_value="safe"), fail_msg, {"bot": bot_fail})
+            self.assertEqual(res_fail, "safe")
+            await asyncio.sleep(0.02)
+
+            bot_py = (ROOT / "bot.py").read_text(encoding="utf-8")
+            self.assertIn("dp.message.outer_middleware(cmd_reaction_mw)", bot_py)
 
         asyncio.run(_run())
 

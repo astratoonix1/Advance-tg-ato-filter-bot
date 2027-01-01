@@ -368,7 +368,8 @@ class TestStartAndTempAutoDelete(unittest.TestCase):
                     t=_dummy_t,
                     is_admin=False,
                 )
-            self.assertEqual(events, ["intro_send", "sleep:5.0", "intro_delete", "welcome_send"])
+            self.assertEqual(events, ["welcome_send"])
+            user_msg.answer_animation.assert_not_awaited()
             self.assertEqual(START_WELCOME_AUTO_DELETE_SECONDS, 180)
             scheduled = [(c.args[0], c.kwargs["delay_seconds"]) for c in mock_del.call_args_list]
             self.assertIn((welcome_msg, 180), scheduled)
