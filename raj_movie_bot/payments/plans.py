@@ -232,6 +232,73 @@ def format_plan_line(plan: dict[str, Any]) -> str:
     )
 
 
+def format_topup_showcase_line(pack: dict[str, Any]) -> str:
+    """Format a Search Top-Up pack line matching the upgraded wallet showcase UI."""
+    base = int(pack.get("base_searches", 0))
+    bonus = int(pack.get("bonus_searches", 0))
+    total = int(pack.get("total_searches", base + bonus))
+    amount_text = escape_html(format_amount(int(pack.get("price", 0)), str(pack.get("currency", "INR"))))
+    if bonus > 0:
+        return (
+            f"▸ ⚡ <b>{base} Searches</b> — <code>{amount_text}</code>"
+            f" 🎁 <i>(+{bonus} Free)</i> · <b>{total} total</b>"
+        )
+    return f"▸ ⚡ <b>{base} Searches</b> — <code>{amount_text}</code> · <i>{total} total</i>"
+
+
+_BENEFIT_EMOJI_MAP: dict[str, tuple[str, str]] = {
+    "fast direct delivery": ("⚡", "Fast Delivery"),
+    "fast delivery": ("⚡", "Fast Delivery"),
+    "priority requests": ("🎯", "Priority Requests"),
+    "admin support": ("🛡", "Admin Support"),
+    "priority support": ("🛡", "Priority Support"),
+    "faster uploads": ("🚀", "Faster Uploads"),
+    "no wait queue": ("⏩", "No Wait Queue"),
+    "full admin support": ("🛡", "Full Admin Support"),
+    "website support": ("🌐", "Website Support"),
+    "early access": ("⚡", "Early Access"),
+    "full admin care": ("🛡", "Full Admin Care"),
+    "premium user list": ("🏆", "VIP List"),
+    "vip list": ("🏆", "VIP List"),
+    "custom requests": ("🎯", "Custom Requests"),
+}
+
+
+def _decorate_benefit(raw_benefit: str) -> str:
+    cleaned = str(raw_benefit or "").strip()
+    mapped = _BENEFIT_EMOJI_MAP.get(cleaned.lower())
+    if mapped:
+        icon, label = mapped
+        return f"{icon} {escape_html(label)}"
+    return escape_html(cleaned)
+
+
+def format_plan_showcase_line(plan: dict[str, Any]) -> str:
+    """Format a plan entry matching the upgraded Premium Subscription Plans showcase UI."""
+    raw_name = str(plan.get("name", "Plan")).strip()
+    # Avoid duplicating duration when plan name is formatted like "Starter — 7 Days"
+    short_name = raw_name.split("—", 1)[0].strip() if "—" in raw_name else raw_name
+    days = int(plan.get("duration_days", 30))
+    price = int(plan.get("price", 0))
+    currency = str(plan.get("currency", "INR"))
+    emoji = escape_html(str(plan.get("emoji") or _PLAN_EMOJI_BY_DAYS.get(days, "💎")))
+    limit = resolve_plan_daily_limit(plan)
+    benefits = " · ".join(_decorate_benefit(b) for b in resolve_plan_benefits(plan))
+    amount_text = escape_html(format_amount(price, currency))
+    per_day_raw = plan_per_day_text(price, days, currency)
+    per_day = escape_html(per_day_raw)
+    badge = str(plan.get("badge") or "").strip()
+    if badge and badge.lstrip("~").lower() == per_day_raw.lstrip("~").lower():
+        badge = ""
+    badge_suffix = f" · <i>{escape_html(badge)}</i>" if badge else ""
+    return (
+        f"{emoji} <b>{escape_html(short_name)}</b> · <code>{days} Days</code> — "
+        f"<b>{amount_text}</b> (<code>{per_day}</code>){badge_suffix}\n"
+        f"  ▸ 🔍 {limit} searches/day · 📺 Up to {limit} streams/day\n"
+        f"  ▸ {benefits}"
+    )
+
+
 def get_plan_summary(plan: dict[str, Any]) -> str:
     days = int(plan.get("duration_days", 0))
     price = int(plan.get("price", 0))

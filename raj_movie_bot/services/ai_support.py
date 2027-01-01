@@ -67,6 +67,40 @@ _FALLBACK_REPLIES: tuple[str, ...] = (
 )
 
 
+_EMOJI_RE = re.compile(
+    "["
+    "\U0001F1E6-\U0001F1FF"  # regional indicator flags
+    "\U0001F300-\U0001F5FF"  # misc symbols & pictographs
+    "\U0001F600-\U0001F64F"  # emoticons
+    "\U0001F680-\U0001F6FF"  # transport & map symbols
+    "\U0001F700-\U0001F77F"  # alchemical symbols
+    "\U0001F780-\U0001F7FF"  # geometric shapes extended
+    "\U0001F800-\U0001F8FF"  # supplemental arrows-c
+    "\U0001F900-\U0001F9FF"  # supplemental symbols & pictographs
+    "\U0001FA00-\U0001FAFF"  # chess & symbols extended-a
+    "\u203C\u2049"           # double exclamation / excl-question
+    "\u20E3"                 # combining enclosing keycap
+    "\u231A-\u231B"          # watch, hourglass
+    "\u23E9-\u23F3"          # media/timer symbols
+    "\u23F8-\u23FA"          # play/stop/record symbols
+    "\u2600-\u26FF"          # miscellaneous symbols
+    "\u2700-\u27BF"          # dingbats
+    "\u2934-\u2935"          # curved arrows
+    "\u2B05-\u2B07"          # directional arrows
+    "\u2B1B-\u2B1C"          # black/white large squares
+    "\u2B50\u2B55"           # star, heavy circle
+    "]",
+    flags=re.UNICODE,
+)
+
+
+def contains_emoji(text: str) -> bool:
+    """Return True if text contains any standard Unicode emoji character."""
+    if not text:
+        return False
+    return bool(_EMOJI_RE.search(text))
+
+
 def is_bot_help_query(
     text: str,
     *,

@@ -1261,7 +1261,7 @@ class TestFeaturesV5(unittest.TestCase):
                 await cb_topup_menu(cb, settings, repos, _fake_t)
             mock_render.assert_awaited_once()
             kwargs = mock_render.call_args.kwargs
-            self.assertIn("Extra Top-Up Balance: <b>4</b> searches", kwargs["text"])
+            self.assertIn("<b>Extra Top-Up Balance:</b> <code>4 searches</code>", kwargs["text"])
             self.assertIn("5 Searches", kwargs["text"])
             self.assertIn("100 Searches", kwargs["text"])
             kb_rows = kwargs["reply_markup"].inline_keyboard

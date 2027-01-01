@@ -52,7 +52,7 @@ from services.auto_delete import (
 from services.file_delivery import send_file_to_pm
 from services.force_sub import ForceSubscribeService
 from services.premium import format_quota_exceeded_text
-from utils.fonts import to_bold_serif
+from utils.fonts import cancel_font_cycle, start_font_cycle, to_bold_serif
 from utils.security import escape_html
 from utils.telegram_ui import is_media_message, safe_edit_or_send
 from utils.time_utils import IST_TZ, ensure_utc, format_uptime, ist_now
@@ -517,6 +517,26 @@ async def cmd_start(
             delay_seconds=START_WELCOME_AUTO_DELETE_SECONDS,
             bot=bot,
         )
+        sent_cid = getattr(getattr(sent_welcome, "chat", None), "id", None)
+        sent_mid = getattr(sent_welcome, "message_id", None)
+        if (
+            isinstance(sent_cid, int)
+            and not isinstance(sent_cid, bool)
+            and isinstance(sent_mid, int)
+            and not isinstance(sent_mid, bool)
+            and sent_cid != 0
+            and sent_mid > 0
+        ):
+            start_font_cycle(
+                bot,
+                sent_cid,
+                sent_mid,
+                base_text=caption,
+                reply_markup=kb,
+                interval_seconds=5.0,
+                is_caption=bool(getattr(sent_welcome, "photo", None)),
+                header_only=False,
+            )
     schedule_object_delete(
         message,
         delay_seconds=START_WELCOME_AUTO_DELETE_SECONDS,
@@ -546,6 +566,7 @@ async def cb_home(
     t: Translator,
     is_admin: bool = False,
 ) -> None:
+    _cancel_start_font_cycle(callback)
     caption, ident = await _render_start_caption(
         settings=settings,
         repos=repos,
@@ -611,9 +632,25 @@ async def cb_home(
 
 # --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
+def _cancel_start_font_cycle(callback: CallbackQuery) -> None:
+    msg = getattr(callback, "message", None)
+    if msg is None:
+        return
+    cid = getattr(getattr(msg, "chat", None), "id", None)
+    mid = getattr(msg, "message_id", None)
+    if (
+        isinstance(cid, int)
+        and not isinstance(cid, bool)
+        and isinstance(mid, int)
+        and not isinstance(mid, bool)
+    ):
+        cancel_font_cycle(cid, mid)
+
+
 @router.callback_query(F.data == "menu:more")
 async def cb_more_menu(callback: CallbackQuery, t: Translator, state=None) -> None:
     """Render secondary options submenu cleanly in place without stacking messages."""
+    _cancel_start_font_cycle(callback)
     if state is not None:
         try:
             await state.clear()
@@ -645,6 +682,7 @@ async def cb_top_searches(
     t: Translator,
     is_admin: bool = False,
 ) -> None:
+    _cancel_start_font_cycle(callback)
     allowed, tier_info = await premium.check_search_allowed(
         callback.from_user.id,
         is_admin=is_admin,
@@ -695,6 +733,7 @@ async def cmd_help(message: Message, t: Translator, is_admin: bool = False, is_o
 
 @router.callback_query(F.data == "menu:help")
 async def cb_help(callback: CallbackQuery, t: Translator, is_admin: bool = False, is_owner: bool = False) -> None:
+    _cancel_start_font_cycle(callback)
     body = _build_help_body(t, is_admin=is_admin, is_owner=is_owner)
     reset_if_sliding_active(callback, delay_seconds=START_IDLE_RESET_SECONDS)
     await safe_edit_or_send(callback, body, reply_markup=help_about_keyboard(t))
@@ -784,6 +823,7 @@ async def cb_menu_info(
     started_at,
     t: Translator | None = None,
 ) -> None:
+    _cancel_start_font_cycle(callback)
     text, kb = await _build_info_payload(settings, repos, db_manager, started_at, from_file=False, t=t)
     reset_if_sliding_active(callback, delay_seconds=START_IDLE_RESET_SECONDS)
     await safe_edit_or_send(callback, text, reply_markup=kb)
@@ -815,6 +855,7 @@ async def cb_info_from_file(
 
 @router.callback_query(F.data == "msg:close")
 async def cb_close_message(callback: CallbackQuery) -> None:
+    _cancel_start_font_cycle(callback)
     if callback.message:
         try:
             await callback.message.delete()
@@ -966,6 +1007,7 @@ async def cb_developer_from_menu(
     repos: DatabaseRepositories,
     t: Translator,
 ) -> None:
+    _cancel_start_font_cycle(callback)
     await _send_developer_profile(callback, settings, repos, t, back_callback="menu:info")
     await callback.answer()
 

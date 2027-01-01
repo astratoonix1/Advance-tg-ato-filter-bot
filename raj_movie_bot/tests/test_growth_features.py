@@ -237,7 +237,7 @@ class TestGrowthFeatures(unittest.TestCase):
             self.assertIn("Invite &amp; Earn", info_text)
             self.assertIn("Daily Bonus", info_text)
             self.assertIn("Promo / Redeem Code", info_text)
-            self.assertIn("Free vs Premium / Top-Up", info_text)
+            self.assertIn("Plan Comparison", info_text)
 
         asyncio.run(_run_ui())
 

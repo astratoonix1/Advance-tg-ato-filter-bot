@@ -605,7 +605,7 @@ class TestStreamOnlineIntegration(unittest.TestCase):
         from handlers.user.payments import _build_payment_caption
 
         en_plans_hdr = TRANSLATIONS["en"]["plans_header_text"]
-        self.assertIn("not available for Free users", en_plans_hdr)
+        self.assertIn("Paid members only", en_plans_hdr)
         self.assertIn("1 stream = 1 quota", en_plans_hdr)
         sample_cap = _build_payment_caption(
             DEFAULT_PLANS[0],

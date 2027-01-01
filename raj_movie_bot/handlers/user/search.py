@@ -41,7 +41,7 @@ from keyboards.user_kb import (
 )
 from localization.manager import tr
 from services.ai_messages import get_friendly_message
-from services.ai_support import GeminiSupportService, is_bot_help_query
+from services.ai_support import GeminiSupportService, contains_emoji, is_bot_help_query
 from services.auto_delete import (
     FSUB_PROMPT_AUTO_DELETE_SECONDS,
     SEARCH_IDLE_DELETE_SECONDS,
@@ -1686,7 +1686,22 @@ async def handle_plain_text_search(
         )
     )
     query = _strip_bot_mention(raw_text, bot_uname)
-    if not query or query.startswith("/") or len(query) < 2:
+    if not query or query.startswith("/"):
+        return
+
+    # Always route any message containing an emoji directly to AI (skip movie search)
+    if contains_emoji(query) and ai_support is not None and ai_support.is_configured:
+        flags = await repos.get_setting("runtime_flags", {}) or {}
+        if bool(flags.get("ai_assistant_enabled", True)):
+            tier_info = await premium.get_user_tier_info(user.id, is_admin=is_admin)
+            is_prem = bool(tier_info.get("is_premium") or is_admin)
+            ai_res = await ai_support.ask(user.id, query, is_premium=is_prem)
+            reply_txt = str(ai_res.get("text") or "").strip()
+            if reply_txt:
+                await message.answer(reply_txt, link_preview_options=_NO_PREVIEW)
+                return
+
+    if len(query) < 2:
         return
 
     # Direct pre-DB AI trigger only for explicit group @mentions or replies to the bot

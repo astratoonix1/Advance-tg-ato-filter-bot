@@ -47,6 +47,12 @@ _SLIDING_DELETE_TASKS: dict[tuple[int, int], asyncio.Task[None]] = {}
 def cancel_sliding_delete(chat_id: int, message_id: int) -> bool:
     """Cancel and remove any pending sliding auto-delete task for (chat_id, message_id)."""
     key = (int(chat_id or 0), int(message_id or 0))
+    try:
+        from utils.fonts import cancel_font_cycle
+
+        cancel_font_cycle(key[0], key[1])
+    except Exception:
+        pass
     task = _SLIDING_DELETE_TASKS.pop(key, None)
     if task is not None and not task.done():
         task.cancel()
@@ -104,6 +110,12 @@ def schedule_or_reset_delete(
         current = asyncio.current_task()
         try:
             await asyncio.sleep(delay)
+            try:
+                from utils.fonts import cancel_font_cycle
+
+                cancel_font_cycle(cid, mid)
+            except Exception:
+                pass
             if callable(del_fn):
                 await del_fn()
             elif can_bot_delete:

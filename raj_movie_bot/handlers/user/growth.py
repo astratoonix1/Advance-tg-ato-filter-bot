@@ -27,6 +27,7 @@ from handlers.user.payments import (
 from keyboards.styles import STYLE_BLUE, STYLE_GREEN
 from keyboards.user_kb import free_credits_keyboard
 from localization.manager import tr
+from utils.fonts import cancel_font_cycle, start_font_cycle
 from utils.security import escape_html
 from utils.telegram_ui import is_media_message, safe_edit_or_send
 from utils.time_utils import format_datetime
@@ -89,6 +90,59 @@ def _free_credits_info_keyboard(t=None) -> InlineKeyboardMarkup:
     )
 
 
+def _build_streak_bar(current_day: int, target_days: int) -> str:
+    """Render a compact Unicode streak progress bar matching the account quota bar style."""
+    total = max(1, min(int(target_days or 7), 14))
+    raw_target = max(1, int(target_days or 7))
+    filled = int(round((max(0, min(int(current_day or 0), raw_target)) / raw_target) * total))
+    filled = max(0, min(total, filled))
+    return ("▓" * filled) + ("░" * (total - filled))
+
+
+def _maybe_start_hub_font_animation(event: CallbackQuery | Message, sent_msg: object | None, text: str, kb: object) -> None:
+    target = sent_msg if sent_msg is not None else getattr(event, "message", None)
+    if target is None:
+        return
+    chat_id = getattr(getattr(target, "chat", None), "id", None)
+    msg_id = getattr(target, "message_id", None)
+    if (
+        not isinstance(chat_id, int)
+        or isinstance(chat_id, bool)
+        or not isinstance(msg_id, int)
+        or isinstance(msg_id, bool)
+        or chat_id == 0
+        or msg_id <= 0
+    ):
+        return
+    bot_ref = getattr(event, "bot", None) or getattr(target, "bot", None)
+    if bot_ref is None:
+        return
+    start_font_cycle(
+        bot_ref,
+        chat_id,
+        msg_id,
+        base_text=text,
+        reply_markup=kb,
+        interval_seconds=5.0,
+        header_only=True,
+    )
+
+
+def _cancel_hub_font_animation(event: CallbackQuery | Message) -> None:
+    target = event if isinstance(event, Message) else getattr(event, "message", None)
+    if target is None:
+        return
+    chat_id = getattr(getattr(target, "chat", None), "id", None)
+    msg_id = getattr(target, "message_id", None)
+    if (
+        isinstance(chat_id, int)
+        and not isinstance(chat_id, bool)
+        and isinstance(msg_id, int)
+        and not isinstance(msg_id, bool)
+    ):
+        cancel_font_cycle(chat_id, msg_id)
+
+
 def _build_free_credits_text(settings: Settings, t=None) -> str:
     ref_reward = max(1, int(getattr(settings, "referral_reward_searches", 2) or 2))
     streak_days = max(1, int(getattr(settings, "streak_target_days", 7) or 7))
@@ -96,12 +150,13 @@ def _build_free_credits_text(settings: Settings, t=None) -> str:
     return tr(
         t,
         "free_credits_hub_text",
-        "<b>🎁 𝗙𝗥𝗘𝗘 𝗖𝗥𝗘𝗗𝗜𝗧𝗦 𝗛𝗨𝗕</b>\n━━━━━━━━━━━━━━━━\n"
-        "Earn extra searches &amp; bonus balance — usable for both <b>Search</b> and <b>Stream Online</b>:\n"
-        "▸ <b>Invite:</b> +{ref_reward} searches per friend's first search\n"
-        "▸ <b>Bonus:</b> {streak_days}-day check-in streak = +{streak_reward} bonus searches\n"
-        "▸ <b>Redeem:</b> Apply promo codes for searches or Premium days\n\n"
-        "Pick an option below:",
+        "<b>🎁 𝗙𝗥𝗘𝗘 𝗖𝗥𝗘𝗗𝗜𝗧𝗦 𝗛𝗨𝗕</b>\n"
+        "━━━━━━━━━━━━━━━━━━\n"
+        "✨ Earn extra searches &amp; bonus balance for both 🔍 <b>Search</b> &amp; 📺 <b>Stream Online</b>:\n"
+        "▸ 🤝 <b>Invite &amp; Earn:</b> <code>+{ref_reward}</code> searches per friend's first search\n"
+        "▸ 🔥 <b>{streak_days}-Day Streak:</b> Check in daily for <code>+{streak_reward}</code> bonus searches\n"
+        "▸ 🎟 <b>Redeem Code:</b> Unlock free searches or Premium days\n"
+        "👇 <b>Choose an option below:</b>",
         ref_reward=ref_reward,
         streak_days=streak_days,
         streak_reward=streak_reward,
@@ -118,20 +173,22 @@ def _build_free_credits_info_text(settings: Settings, t=None) -> str:
     return tr(
         t,
         "free_credits_info_text",
-        "ℹ️ <b>Free Credits — Info &amp; Rules</b>\n\n"
+        "<b>ℹ️ 𝗙𝗥𝗘𝗘 𝗖𝗥𝗘𝗗𝗜𝗧𝗦 — 𝗜𝗡𝗙𝗢 &amp; 𝗥𝗨𝗟𝗘𝗦</b>\n"
+        "━━━━━━━━━━━━━━━━━━\n"
         "<b>1. 🎁 Invite &amp; Earn</b>\n"
-        "Share your unique link (<code>/invite</code>). When a new user joins and finishes their "
-        "first search, you get <b>+{ref_reward} Extra Top-Up Searches</b>. Self-referrals &amp; duplicates are blocked.\n\n"
-        "<b>2. 📅 Daily Bonus (7-Day Streak)</b>\n"
-        "Claim once per IST day (<code>/claim</code>). Check in <b>{streak_days} consecutive days</b> "
-        "to unlock <b>+{streak_reward} Bonus Top-Up Searches</b>. Missing a day resets the streak to Day 1.\n\n"
+        "▸ Share <code>/invite</code>. When a friend joins &amp; completes their first search, you get <b>+{ref_reward} Extra Searches</b>.\n"
+        "▸ 🚫 <i>Self-referrals &amp; duplicates are blocked.</i>\n"
+        "<b>2. 📅 Daily Bonus ({streak_days}-Day Streak)</b>\n"
+        "▸ Claim once per IST day via <code>/claim</code>.\n"
+        "▸ {streak_days} consecutive days = <b>+{streak_reward} Bonus Searches</b>. Missing a day resets to Day 1.\n"
         "<b>3. 🎟 Promo / Redeem Code</b>\n"
-        "Use <code>/redeem CODE</code> or tap <b>Redeem</b>. Codes respect expiry date, max global uses, "
-        "and can be redeemed <b>once per user</b>.\n\n"
-        "<b>4. 💎 Free vs Premium / Top-Up</b>\n"
-        "▸ <b>Free:</b> {free_limit} searches/day · No Stream Online · {free_del} min file delete\n"
-        "▸ <b>Premium:</b> 15–100/day · Stream Online (1 stream = 1 quota) · {prem_del} min file delete\n"
-        "▸ <b>Top-Up:</b> Never expires at midnight · Unlocks Stream Online (1 stream = 1 balance)",
+        "▸ Use <code>/redeem CODE</code> or tap <b>Redeem</b>.\n"
+        "▸ Codes follow expiry dates, global limits &amp; 1 use per user.\n"
+        "▸ 📢 <i>Joining our official channel is mandatory to use redeem codes.</i>\n"
+        "<b>4. 💎 Plan Comparison</b>\n"
+        "▸ 🆓 <b>Free:</b> <code>{free_limit}/day</code> · No Stream · <code>{free_del} min</code> delete\n"
+        "▸ 💎 <b>Premium:</b> <code>15–100/day</code> · 📺 Stream Online · <code>{prem_del} min</code> delete\n"
+        "▸ ⚡ <b>Top-Up:</b> Never expires · 📺 Unlocks Stream (<code>1 stream = 1 balance</code>)",
         ref_reward=ref_reward,
         streak_days=streak_days,
         streak_reward=streak_reward,
@@ -189,7 +246,7 @@ async def _build_referral_screen(
     return text, _referral_keyboard(ref_link, t=t)
 
 
-def _format_claim_result(result: dict, t=None) -> str:
+def _format_claim_result(result: dict, t=None, *, streak_reward: int = 2) -> str:
     target = int(result.get("target_days", 7) or 7)
     display_streak = int(result.get("display_streak", 0) or 0)
     balance = int(result.get("extra_searches", 0) or 0)
@@ -206,7 +263,7 @@ def _format_claim_result(result: dict, t=None) -> str:
             balance=balance,
         )
     if result.get("completed_streak"):
-        reward = int(result.get("reward_searches", 2) or 2)
+        reward = int(result.get("reward_searches", streak_reward) or streak_reward)
         return tr(
             t,
             "claim_completed_text",
@@ -220,17 +277,23 @@ def _format_claim_result(result: dict, t=None) -> str:
             balance=balance,
         )
     remaining = max(0, target - display_streak)
+    reward_target = max(1, int(streak_reward or 2))
+    streak_bar = _build_streak_bar(display_streak, target)
     return tr(
         t,
         "claim_day_text",
-        "<b>✅ 𝗗𝗔𝗜𝗟𝗬 𝗖𝗛𝗘𝗖𝗞-𝗜𝗡 𝗖𝗟𝗔𝗜𝗠𝗘𝗗 — 𝗗𝗔𝗬 {display_streak} / {target}</b>\n━━━━━━━━━━━━━━━━\n"
-        "Keep coming back every day! Check in for <b>{remaining} more day(s)</b> "
-        "to unlock your <b>Bonus Top-Up Searches</b> reward.\n\n"
-        "▸ Extra Top-Up Balance: <b>{balance}</b> searches\n"
-        "<i>Missing a day resets your streak back to Day 1.</i>",
+        "<b>✅ 𝗗𝗔𝗜𝗟𝗬 𝗖𝗛𝗘𝗖𝗞-𝗜𝗡 𝗖𝗟𝗔𝗜𝗠𝗘𝗗</b>\n"
+        "━━━━━━━━━━━━━━━━━━\n"
+        "🔥 <b>Streak Progress:</b> <code>Day {display_streak} / {target}</code>\n"
+        "<code>{streak_bar}</code>\n"
+        "▸ ⏳ Check in <b>{remaining} more day(s)</b> to unlock your <b>+{reward} Bonus Searches</b> reward!\n"
+        "▸ 💼 <b>Extra Top-Up Balance:</b> <code>{balance} searches</code>\n"
+        "⚠️ <i>Missing a day resets your streak back to Day 1.</i>",
         display_streak=display_streak,
         target=target,
+        streak_bar=streak_bar,
         remaining=remaining,
+        reward=reward_target,
         balance=balance,
     )
 
@@ -300,37 +363,46 @@ async def _send_free_credits_voice(target: CallbackQuery | Message, settings: Se
 
 @router.message(Command("freecredits"))
 async def cmd_free_credits(message: Message, settings: Settings, t=None) -> None:
-    await message.answer(
-        _build_free_credits_text(settings, t=t),
-        reply_markup=free_credits_keyboard(from_file=False, t=t),
+    text = _build_free_credits_text(settings, t=t)
+    kb = free_credits_keyboard(from_file=False, t=t)
+    sent_msg = await message.answer(
+        text,
+        reply_markup=kb,
         link_preview_options=_NO_PREVIEW,
     )
+    _maybe_start_hub_font_animation(message, sent_msg, text, kb)
     await _send_free_credits_voice(message, settings, t=t)
 
 
 @router.callback_query(F.data == "menu:free_credits")
 async def cb_free_credits_menu(callback: CallbackQuery, settings: Settings, t=None) -> None:
+    _cancel_hub_font_animation(callback)
     text = _build_free_credits_text(settings, t=t)
     msg = callback.message
     # When opened from a delivered movie/video/document, reply below so the movie file is never deleted.
     if msg is not None and is_media_message(msg) and not getattr(msg, "photo", None):
-        await msg.answer(
+        kb = free_credits_keyboard(from_file=True, t=t)
+        sent_msg = await msg.answer(
             text,
-            reply_markup=free_credits_keyboard(from_file=True, t=t),
+            reply_markup=kb,
             link_preview_options=_NO_PREVIEW,
         )
+        _maybe_start_hub_font_animation(callback, sent_msg, text, kb)
     else:
+        kb = free_credits_keyboard(from_file=False, t=t)
         await safe_edit_or_send(
             callback,
             text,
-            reply_markup=free_credits_keyboard(from_file=False, t=t),
+            reply_markup=kb,
         )
+        _maybe_start_hub_font_animation(callback, msg, text, kb)
     await callback.answer()
     await _send_free_credits_voice(callback, settings, t=t)
 
 
 @router.callback_query(F.data == "menu:free_credits_info")
 async def cb_free_credits_info(callback: CallbackQuery, settings: Settings, t=None) -> None:
+    _cancel_hub_font_animation(callback)
     await safe_edit_or_send(
         callback,
         _build_free_credits_info_text(settings, t=t),
@@ -368,6 +440,7 @@ async def cb_referral_menu(
     settings: Settings,
     t=None,
 ) -> None:
+    _cancel_hub_font_animation(callback)
     if not callback.from_user:
         await callback.answer()
         return
@@ -391,12 +464,17 @@ async def cmd_claim(
 ) -> None:
     if not message.from_user:
         return
+    reward_amt = int(getattr(settings, "streak_reward_searches", 2) or 2)
     res = await repos.claim_daily_streak(
         message.from_user.id,
         target_days=int(getattr(settings, "streak_target_days", 7) or 7),
-        reward_searches=int(getattr(settings, "streak_reward_searches", 2) or 2),
+        reward_searches=reward_amt,
     )
-    await message.answer(_format_claim_result(res, t=t), reply_markup=_streak_keyboard(t=t), link_preview_options=_NO_PREVIEW)
+    await message.answer(
+        _format_claim_result(res, t=t, streak_reward=reward_amt),
+        reply_markup=_streak_keyboard(t=t),
+        link_preview_options=_NO_PREVIEW,
+    )
 
 
 @router.callback_query(F.data == "menu:claim")
@@ -406,13 +484,15 @@ async def cb_claim_menu(
     settings: Settings,
     t=None,
 ) -> None:
+    _cancel_hub_font_animation(callback)
     if not callback.from_user:
         await callback.answer()
         return
+    reward_amt = int(getattr(settings, "streak_reward_searches", 2) or 2)
     res = await repos.claim_daily_streak(
         callback.from_user.id,
         target_days=int(getattr(settings, "streak_target_days", 7) or 7),
-        reward_searches=int(getattr(settings, "streak_reward_searches", 2) or 2),
+        reward_searches=reward_amt,
     )
     toast = (
         tr(t, "claim_toast_bonus", "Bonus unlocked!")
@@ -423,7 +503,11 @@ async def cb_claim_menu(
             else tr(t, "claim_toast_day", "Day {day} claimed!", day=res.get("display_streak"))
         )
     )
-    await safe_edit_or_send(callback, _format_claim_result(res, t=t), reply_markup=_streak_keyboard(t=t))
+    await safe_edit_or_send(
+        callback,
+        _format_claim_result(res, t=t, streak_reward=reward_amt),
+        reply_markup=_streak_keyboard(t=t),
+    )
     await callback.answer(toast, show_alert=bool(res.get("completed_streak")))
 
 
@@ -444,9 +528,11 @@ async def cmd_redeem(
             tr(
                 t,
                 "redeem_prompt_text",
-                "<b>🎟 𝗥𝗘𝗗𝗘𝗘𝗠 𝗣𝗥𝗢𝗠𝗢 𝗖𝗢𝗗𝗘</b>\n━━━━━━━━━━━━━━━━\n"
-                "Send your promo code now (e.g., <code>DIWALI10</code>), or use "
-                "<code>/redeem CODE</code>.\nSend /cancel to abort.",
+                "<b>🎟 𝗥𝗘𝗗𝗘𝗘𝗠 𝗣𝗥𝗢𝗠𝗢 𝗖𝗢𝗗𝗘</b>\n"
+                "━━━━━━━━━━━━━━━━━━\n"
+                "✍️ Send your promo code now (e.g. <code>DIWALI10</code>), or use <code>/redeem CODE</code>.\n"
+                "▸ 📢 <b>Note:</b> <i>Remember, joining our official channel is mandatory to redeem any promo code.</i>\n"
+                "▸ ❌ Send <code>/cancel</code> to abort.",
             ),
             reply_markup=_redeem_back_keyboard(t=t),
             link_preview_options=_NO_PREVIEW,
@@ -467,15 +553,18 @@ async def cmd_redeem(
 
 @router.callback_query(F.data == "menu:redeem")
 async def cb_redeem_menu(callback: CallbackQuery, state: FSMContext, t=None) -> None:
+    _cancel_hub_font_animation(callback)
     await state.set_state(RedeemForm.waiting_code)
     await safe_edit_or_send(
         callback,
         tr(
             t,
             "redeem_prompt_text",
-            "<b>🎟 𝗥𝗘𝗗𝗘𝗘𝗠 𝗣𝗥𝗢𝗠𝗢 𝗖𝗢𝗗𝗘</b>\n━━━━━━━━━━━━━━━━\n"
-            "Send your promo code now (e.g., <code>DIWALI10</code>), or use "
-            "<code>/redeem CODE</code>.\nSend /cancel to abort.",
+            "<b>🎟 𝗥𝗘𝗗𝗘𝗘𝗠 𝗣𝗥𝗢𝗠𝗢 𝗖𝗢𝗗𝗘</b>\n"
+            "━━━━━━━━━━━━━━━━━━\n"
+            "✍️ Send your promo code now (e.g. <code>DIWALI10</code>), or use <code>/redeem CODE</code>.\n"
+            "▸ 📢 <b>Note:</b> <i>Remember, joining our official channel is mandatory to redeem any promo code.</i>\n"
+            "▸ ❌ Send <code>/cancel</code> to abort.",
         ),
         reply_markup=_redeem_back_keyboard(t=t),
     )

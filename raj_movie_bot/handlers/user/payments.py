@@ -30,7 +30,9 @@ from payments.plans import (
     TOPUP_PACKS,
     format_amount,
     format_plan_line,
+    format_plan_showcase_line,
     format_topup_line,
+    format_topup_showcase_line,
     get_topup_pack,
     plan_per_day_text,
     resolve_plan_benefits,
@@ -48,6 +50,7 @@ from services.payment_progress import (
     start_payment_progress_animation,
 )
 from services.premium import PremiumService
+from utils.fonts import cancel_font_cycle, start_font_cycle
 from utils.log_channel import LogChannelService
 from utils.pagination import parse_callback_data
 from utils.security import escape_html, is_valid_payment_reference
@@ -324,6 +327,58 @@ async def _send_payment_qr_card(
     )
 
 
+def _maybe_start_font_animation(
+    event: CallbackQuery | Message,
+    sent_msg: object | None,
+    *,
+    base_text: str,
+    reply_markup: object | None,
+    header_only: bool = True,
+) -> None:
+    target = sent_msg if sent_msg is not None else getattr(event, "message", None)
+    if target is None:
+        return
+    chat_obj = getattr(target, "chat", None)
+    chat_id = getattr(chat_obj, "id", None)
+    msg_id = getattr(target, "message_id", None)
+    if (
+        not isinstance(chat_id, int)
+        or isinstance(chat_id, bool)
+        or not isinstance(msg_id, int)
+        or isinstance(msg_id, bool)
+        or chat_id == 0
+        or msg_id <= 0
+    ):
+        return
+    bot_ref = getattr(event, "bot", None) or getattr(target, "bot", None)
+    if bot_ref is None:
+        return
+    start_font_cycle(
+        bot_ref,
+        chat_id,
+        msg_id,
+        base_text=base_text,
+        reply_markup=reply_markup,
+        interval_seconds=5.0,
+        header_only=header_only,
+    )
+
+
+def _cancel_msg_font_animation(event: CallbackQuery | Message) -> None:
+    target = event if isinstance(event, Message) else getattr(event, "message", None)
+    if target is None:
+        return
+    chat_id = getattr(getattr(target, "chat", None), "id", None)
+    msg_id = getattr(target, "message_id", None)
+    if (
+        isinstance(chat_id, int)
+        and not isinstance(chat_id, bool)
+        and isinstance(msg_id, int)
+        and not isinstance(msg_id, bool)
+    ):
+        cancel_font_cycle(chat_id, msg_id)
+
+
 async def _render_plans(
     repos: DatabaseRepositories,
     settings: Settings,
@@ -342,11 +397,11 @@ async def _render_plans(
         ),
     ]
     for plan in plans:
-        lines.append(format_plan_line(plan))
-    lines.append("")
-    lines.append(f"<i>{escape_html(t('payment_pending_note'))}</i>")
+        lines.append(format_plan_showcase_line(plan))
+    lines.append("━━━━━━━━━━━━━━━━━━")
     if upi_display:
-        lines.append("\n" + tr(t, "upi_id_label", upi_id=escape_html(upi_display)))
+        lines.append(tr(t, "upi_id_label", upi_id=escape_html(upi_display)))
+    lines.append(f"🔒 <i>{escape_html(t('payment_pending_note'))}</i>")
     kb = plans_keyboard(plans, t)
     return "\n".join(lines), kb
 
@@ -385,7 +440,8 @@ async def cmd_myplan(
             text = summary + text
         except Exception:
             logger.exception("Failed building current plan summary for /myplan")
-    await message.answer(text, reply_markup=kb, link_preview_options=_NO_PREVIEW)
+    sent_msg = await message.answer(text, reply_markup=kb, link_preview_options=_NO_PREVIEW)
+    _maybe_start_font_animation(message, sent_msg, base_text=text, reply_markup=kb, header_only=True)
     await _send_promo_audio(
         message,
         path=_PREMIUM_VOICE_PATH,
@@ -403,9 +459,11 @@ async def cb_premium_menu(
     repos: DatabaseRepositories,
     t: Translator,
 ) -> None:
+    _cancel_msg_font_animation(callback)
     text, kb = await _render_plans(repos, settings, t)
     reset_if_sliding_active(callback, delay_seconds=START_IDLE_RESET_SECONDS)
     await safe_edit_or_send(callback, text, reply_markup=kb)
+    _maybe_start_font_animation(callback, callback.message, base_text=text, reply_markup=kb, header_only=True)
     await callback.answer()
     await _send_promo_audio(
         callback,
@@ -424,6 +482,7 @@ async def cb_topup_menu(
     repos: DatabaseRepositories,
     t: Translator,
 ) -> None:
+    _cancel_msg_font_animation(callback)
     balance = await repos.get_extra_searches(callback.from_user.id)
     pay_cfg = await repos.get_setting("payment_config", {}) or {}
     upi_display = str(settings.upi_id or pay_cfg.get("upi_id") or _DEFAULT_UPI_ID).strip()
@@ -432,18 +491,27 @@ async def cb_topup_menu(
         tr(t, "topup_header_text", balance=balance),
     ]
     for pack in TOPUP_PACKS:
-        lines.append(format_topup_line(pack))
-    lines.append("")
-    lines.append(f"<i>{escape_html(t('payment_pending_note'))}</i>")
+        lines.append(format_topup_showcase_line(pack))
+    lines.append("━━━━━━━━━━━━━━━━━━")
     if upi_display:
-        lines.append("\n" + tr(t, "upi_id_label", upi_id=escape_html(upi_display)))
+        lines.append(tr(t, "upi_id_label", upi_id=escape_html(upi_display)))
+    lines.append(f"🔒 <i>{escape_html(t('payment_pending_note'))}</i>")
+    rendered_text = "\n".join(lines)
+    topup_kb = topup_keyboard(TOPUP_PACKS, t=t)
     reset_if_sliding_active(callback, delay_seconds=START_IDLE_RESET_SECONDS)
-    await render_screen(
+    sent_msg = await render_screen(
         callback,
-        text="\n".join(lines),
-        reply_markup=topup_keyboard(TOPUP_PACKS, t=t),
+        text=rendered_text,
+        reply_markup=topup_kb,
         photo=None,
         preserve_media=True,
+    )
+    _maybe_start_font_animation(
+        callback,
+        sent_msg if sent_msg is not None else callback.message,
+        base_text=rendered_text,
+        reply_markup=topup_kb,
+        header_only=True,
     )
     await callback.answer()
     await _send_promo_audio(
@@ -464,6 +532,7 @@ async def cb_select_topup(
     repos: DatabaseRepositories,
     t: Translator | None = None,
 ) -> None:
+    _cancel_msg_font_animation(callback)
     parts = parse_callback_data(callback.data, "topup")
     if not parts:
         await callback.answer()
@@ -544,6 +613,7 @@ async def cb_select_plan(
     repos: DatabaseRepositories,
     t: Translator | None = None,
 ) -> None:
+    _cancel_msg_font_animation(callback)
     parts = parse_callback_data(callback.data, "plan")
     if not parts:
         await callback.answer()
