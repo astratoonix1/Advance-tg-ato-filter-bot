@@ -11,6 +11,7 @@ var DIST_ROOT = path.resolve(__dirname, "dist");
 var PORT = Number(process.env.PORT || 3e3);
 var isProduction = process.env.NODE_ENV === "production";
 var SKIP_DIRS = /* @__PURE__ */ new Set(["__pycache__", ".pytest_cache", ".venv", "venv", "node_modules", ".git"]);
+var IMAGE_EXTS = /* @__PURE__ */ new Set([".jpg", ".jpeg", ".png", ".webp", ".gif"]);
 function resolveSafeProjectPath(relPath) {
   const cleaned = relPath.replace(/^\/+/, "").replace(/\\/g, "/");
   if (!cleaned || cleaned.includes("..") || cleaned.includes("\0")) {
@@ -52,9 +53,12 @@ function scanTree(dir, relBase = "") {
       });
     } else if (entry.isFile()) {
       const stat = fs.statSync(absPath);
-      const content = fs.readFileSync(absPath, "utf-8");
-      const lines = content.length === 0 ? 0 : content.split(/\r?\n/).length;
       const ext = path.extname(entry.name).toLowerCase() || (entry.name.startsWith(".") ? entry.name.toLowerCase() : "file");
+      let lines = 0;
+      if (!IMAGE_EXTS.has(ext)) {
+        const content = fs.readFileSync(absPath, "utf-8");
+        lines = content.length === 0 ? 0 : content.split(/\r?\n/).length;
+      }
       fileCount += 1;
       totalLines += lines;
       totalBytes += stat.size;
@@ -95,6 +99,8 @@ function searchFiles(dir, needle, relBase = "", hits = [], limit = 80) {
     if (entry.isDirectory()) {
       searchFiles(absPath, needle, relPath, hits, limit);
     } else if (entry.isFile()) {
+      const ext = path.extname(entry.name).toLowerCase();
+      if (IMAGE_EXTS.has(ext)) continue;
       const lines = fs.readFileSync(absPath, "utf-8").split(/\r?\n/);
       for (let i = 0; i < lines.length; i += 1) {
         if (lines[i].toLowerCase().includes(lower)) {
@@ -155,6 +161,29 @@ async function startServer() {
     } catch (err) {
       res.status(500).json({ error: "Failed to read file", detail: String(err) });
     }
+  });
+  app.get("/api/project/asset", (req, res) => {
+    const relPath = String(req.query.path || "");
+    const safePath = resolveSafeProjectPath(relPath);
+    if (!safePath || !fs.existsSync(safePath) || !fs.statSync(safePath).isFile()) {
+      res.status(404).json({ error: "Asset not found" });
+      return;
+    }
+    const ext = path.extname(safePath).toLowerCase();
+    const mimeMap = {
+      ".jpg": "image/jpeg",
+      ".jpeg": "image/jpeg",
+      ".png": "image/png",
+      ".webp": "image/webp",
+      ".gif": "image/gif"
+    };
+    const mime = mimeMap[ext];
+    if (!mime) {
+      res.status(400).json({ error: "Unsupported asset type" });
+      return;
+    }
+    res.setHeader("Content-Type", mime);
+    res.sendFile(safePath);
   });
   app.get("/api/project/search", (req, res) => {
     const q = String(req.query.q || "").trim();

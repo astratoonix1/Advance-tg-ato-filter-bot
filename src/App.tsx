@@ -49,10 +49,21 @@ export default function App() {
     };
   }, []);
 
+  const isStandalone =
+    typeof window !== 'undefined' &&
+    Boolean((window as unknown as { __STANDALONE_HTML__?: boolean }).__STANDALONE_HTML__);
+
   const handleDownloadZip = () => {
     const a = document.createElement('a');
     a.href = '/api/project/download';
     a.download = 'raj_movie_bot.zip';
+    a.click();
+  };
+
+  const handleDownloadHtml = () => {
+    const a = document.createElement('a');
+    a.href = '/raj_movie_bot_preview.html';
+    a.download = 'raj_movie_bot_preview.html';
     a.click();
   };
 
@@ -85,14 +96,30 @@ export default function App() {
             ))}
           </nav>
 
-          <button
-            type="button"
-            onClick={handleDownloadZip}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-sky-600 hover:bg-sky-700 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" />
-            Download ZIP
-          </button>
+          {isStandalone ? (
+            <span className="text-xs font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
+              Standalone HTML
+            </span>
+          ) : (
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleDownloadHtml}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Download HTML
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadZip}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-sky-600 hover:bg-sky-700 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Download ZIP
+              </button>
+            </div>
+          )}
         </div>
       </header>
 
