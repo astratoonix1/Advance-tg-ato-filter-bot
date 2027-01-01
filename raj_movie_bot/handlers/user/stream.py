@@ -231,6 +231,10 @@ async def cb_file_more_toggle(
     if not stream_url and not stream_callback and tok:
         stream_callback = f"stream:{tok}"
 
+    from utils.vip import is_user_vip
+
+    uid = int(getattr(getattr(callback, "from_user", None), "id", 0) or 0)
+    vip = await is_user_vip(repos, uid)
     new_kb = file_delivery_keyboard(
         movie_group=ident["movie_group"],
         update_channel=ident["update_channel"],
@@ -238,6 +242,7 @@ async def cb_file_more_toggle(
         stream_callback=stream_callback,
         file_token=tok,
         expanded=expand,
+        is_vip=vip,
         t=t,
     )
     if callback.message and hasattr(callback.message, "edit_reply_markup"):

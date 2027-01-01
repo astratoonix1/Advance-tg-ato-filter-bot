@@ -59,6 +59,7 @@ class DatabaseRepositories:
                     "daily_search_date": today_key(now),
                     "total_searches": 0,
                     "extra_searches": 0,
+                    "is_vip": False,
                     "joined_at": now,
                 },
             },
@@ -1904,6 +1905,75 @@ class DatabaseRepositories:
             {"user_id": int(user_id)},
             {"$set": {"trial_active": False, "updated_at": utc_now()}},
         )
+
+    async def is_vip_user(self, user_id: int) -> bool:
+        """Return whether a user currently holds VIP status (defaults False)."""
+        doc = await self.db[Collections.USERS].find_one(
+            {"user_id": int(user_id)},
+            {"is_vip": 1},
+        )
+        return bool(doc.get("is_vip", False)) if isinstance(doc, dict) else False
+
+    async def set_user_vip(self, user_id: int, is_vip: bool) -> bool:
+        """Enable or disable VIP status on a user document."""
+        uid = int(user_id)
+        now = utc_now()
+        res = await self.db[Collections.USERS].update_one(
+            {"user_id": uid},
+            {
+                "$set": {"is_vip": bool(is_vip), "updated_at": now},
+                "$setOnInsert": {
+                    "user_id": uid,
+                    "first_name": "User",
+                    "last_name": "",
+                    "username": "",
+                    "language": "en",
+                    "is_banned": False,
+                    "ban_reason": "",
+                    "daily_searches": 0,
+                    "daily_search_date": today_key(now),
+                    "total_searches": 0,
+                    "extra_searches": 0,
+                    "joined_at": now,
+                },
+            },
+            upsert=True,
+        )
+        return bool(res.matched_count or res.upserted_id is not None)
+
+    async def reset_user_credits(self, user_id: int, date_key: str | None = None) -> None:
+        """Reset bonus/redeem/top-up credits and today's daily usage counter to 0."""
+        uid = int(user_id)
+        now = utc_now()
+        await self.db[Collections.USERS].update_one(
+            {"user_id": uid},
+            {
+                "$set": {
+                    "extra_searches": 0,
+                    "bonus_credits": 0,
+                    "updated_at": now,
+                }
+            },
+        )
+        await self.reset_daily_usage(uid, date_key=date_key)
+
+    async def remove_user_trial(self, user_id: int) -> bool:
+        """Cancel an active free trial and clear its trial credit limits."""
+        uid = int(user_id)
+        now = utc_now()
+        res = await self.db[Collections.USERS].update_one(
+            {"user_id": uid},
+            {
+                "$set": {
+                    "trial_active": False,
+                    "trial_expires_at": None,
+                    "trial_daily_limit": 0,
+                    "daily_search_limit": 0,
+                    "updated_at": now,
+                }
+            },
+        )
+        return bool(res.matched_count > 0)
 
 # ---------------------------------------------------------------------------
 # End of file — Original Creator & Author : Raj Dev (@raj_dev_01)

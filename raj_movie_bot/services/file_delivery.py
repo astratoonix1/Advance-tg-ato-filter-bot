@@ -27,6 +27,7 @@ from utils.pagination import build_callback_data
 from utils.security import escape_html
 from utils.telegram_ui import react_with_like
 from utils.time_utils import utc_now
+from utils.vip import is_user_vip, wrap_vip_royal_ui
 
 logger = logging.getLogger(__name__)
 Translator = Callable[..., str]
@@ -176,7 +177,7 @@ def schedule_file_warning_reply(
     return task
 
 
-def build_file_caption(doc: dict[str, Any], *, auto_delete_minutes: int = 0) -> str:
+def build_file_caption(doc: dict[str, Any], *, auto_delete_minutes: int = 0, is_vip: bool = False) -> str:
     """Build polished HTML caption for a delivered movie/file with optional auto-delete notice."""
     year_val = doc.get("year")
     year_suffix = f" ({year_val})" if year_val else ""
@@ -189,7 +190,10 @@ def build_file_caption(doc: dict[str, Any], *, auto_delete_minutes: int = 0) -> 
         f"▸ <b>Quality:</b> {escape_html(doc.get('quality', 'Unknown'))}{lang_suffix}\n"
         f"▸ <b>File:</b> <code>{escape_html(doc.get('file_name', ''))}</code>"
     )
-    return append_auto_delete_notice(caption, auto_delete_minutes)
+    caption = append_auto_delete_notice(caption, auto_delete_minutes)
+    if is_vip:
+        return wrap_vip_royal_ui(caption, max_len=1020)
+    return caption
 
 
 async def resolve_auto_delete_minutes(
@@ -250,6 +254,7 @@ async def send_file_to_pm(
     if not stream_url and fp:
         stream_callback = build_callback_data("stream", fp)
 
+    vip = await is_user_vip(repos, target_uid)
     delivery_kb = file_delivery_keyboard(
         movie_group=ident["movie_group"],
         update_channel=ident["update_channel"],
@@ -257,6 +262,7 @@ async def send_file_to_pm(
         stream_callback=stream_callback,
         file_token=file_token,
         expanded=False,
+        is_vip=vip,
     )
     auto_delete_minutes = await resolve_auto_delete_minutes(
         repos,
@@ -264,7 +270,7 @@ async def send_file_to_pm(
         target_uid,
         is_privileged=is_privileged,
     )
-    caption = build_file_caption(doc, auto_delete_minutes=auto_delete_minutes)
+    caption = build_file_caption(doc, auto_delete_minutes=auto_delete_minutes, is_vip=vip)
 
     extra_protect = {"protect_content": True} if get_protect_content_enabled() else {}
     sent_msg: Any = None

@@ -584,6 +584,9 @@ async def _execute_search_results(
         effective_year = int(year_override)
         stored_year = effective_year
 
+    from utils.vip import is_user_vip, wrap_vip_royal_ui
+
+    is_vip = await is_user_vip(repos, user_id)
     await cache.set_json(
         f"qtok:{q_token}",
         {
@@ -591,6 +594,8 @@ async def _execute_search_results(
             "quality": quality_override or "all",
             "lang": stored_lang,
             "year": stored_year,
+            "vip_owner_id": int(user_id) if is_vip else 0,
+            "vip_only": bool(is_vip),
         },
         ttl=900,
     )
@@ -738,6 +743,8 @@ async def _execute_search_results(
         suggestion=suggestion,
         is_group=is_group,
     )
+    if is_vip:
+        header = wrap_vip_royal_ui(header, max_len=1020 if banner_poster else None)
     return header[:1020] if banner_poster else header, kb, banner_poster
 
 
@@ -998,6 +1005,8 @@ async def cb_search_paginate(
     if not isinstance(stored, dict) or not stored.get("query"):
         await callback.answer(tr(t, "search_session_expired", "Search session expired. Please search again."), show_alert=True)
         return
+    if not await _enforce_vip_button_lock(callback, stored=stored, is_admin=is_admin):
+        return
     try:
         page = int(page_str)
     except ValueError:
@@ -1067,15 +1076,40 @@ async def cb_search_paginate(
     await callback.answer()
 
 
+async def _enforce_vip_button_lock(
+    callback: CallbackQuery,
+    *,
+    stored: dict[str, Any] | None,
+    is_admin: bool = False,
+) -> bool:
+    """Return False and show an alert if a non-owner non-admin taps a VIP user's result button."""
+    if not isinstance(stored, dict) or not stored.get("vip_only"):
+        return True
+    if is_admin:
+        return True
+    owner_id = int(stored.get("vip_owner_id") or 0)
+    tapper_id = int(getattr(callback.from_user, "id", 0) or 0)
+    if owner_id > 0 and tapper_id == owner_id:
+        return True
+    from utils.vip import VIP_LOCK_ALERT
+
+    await callback.answer(VIP_LOCK_ALERT, show_alert=True)
+    return False
+
+
 async def _load_filter_session(
     callback: CallbackQuery,
     cache: CacheService,
     q_token: str,
     t: Translator,
+    *,
+    is_admin: bool = False,
 ) -> dict[str, Any] | None:
     stored = await cache.get_json(f"qtok:{q_token}")
     if not isinstance(stored, dict) or not stored.get("query"):
         await callback.answer(tr(t, "search_session_expired", "Search session expired. Please search again."), show_alert=True)
+        return None
+    if not await _enforce_vip_button_lock(callback, stored=stored, is_admin=is_admin):
         return None
     return stored
 
@@ -1534,6 +1568,11 @@ async def handle_file_delivery_callback(
     uid = int(callback.from_user.id)
     is_group = _is_group_chat(getattr(callback.message, "chat", None))
 
+    if q_token:
+        stored_q = await cache.get_json(f"qtok:{q_token}")
+        if not await _enforce_vip_button_lock(callback, stored=stored_q, is_admin=is_admin):
+            return
+
     if not await _enforce_force_sub_guard(
         callback,
         bot=bot,
@@ -1738,6 +1777,10 @@ async def cb_send_file(
         return
     fp_prefix = parts[0]
     q_token = parts[1] if len(parts) >= 2 else ""
+    if q_token:
+        stored_q = await cache.get_json(f"qtok:{q_token}")
+        if not await _enforce_vip_button_lock(callback, stored=stored_q, is_admin=is_admin):
+            return
 
     doc = await repos.get_file_by_fingerprint(fp_prefix)
     if not doc:
@@ -1879,7 +1922,12 @@ async def handle_plain_text_search(
                 await message.answer(reply_txt, link_preview_options=_NO_PREVIEW)
                 return
 
-    await react_with_like(bot, message.chat.id, getattr(message, "message_id", 0))
+    from utils.vip import is_user_vip, schedule_vip_group_reaction
+
+    if is_group and await is_user_vip(repos, user.id):
+        schedule_vip_group_reaction(bot, message.chat.id, getattr(message, "message_id", 0))
+    else:
+        await react_with_like(bot, message.chat.id, getattr(message, "message_id", 0))
 
     text, kb, poster = await execute_search_screen(
         user_id=user.id,

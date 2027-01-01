@@ -719,6 +719,10 @@ async def cmd_start(
         t=t,
         user_name=getattr(message.from_user, "first_name", "") if message.from_user else "",
     )
+    from utils.vip import is_user_vip, wrap_vip_royal_ui
+
+    if await is_user_vip(repos, uid):
+        caption = wrap_vip_royal_ui(caption, max_len=1020)
     kb = main_menu_keyboard(
         t,
         is_admin=is_admin,
@@ -769,6 +773,11 @@ async def cb_home(
         t=t,
         user_name=getattr(callback.from_user, "first_name", "") if callback.from_user else "",
     )
+    from utils.vip import is_user_vip, wrap_vip_royal_ui
+
+    home_uid = callback.from_user.id if callback.from_user else 0
+    if await is_user_vip(repos, home_uid):
+        caption = wrap_vip_royal_ui(caption, max_len=1020)
     kb = main_menu_keyboard(
         t,
         is_admin=is_admin,

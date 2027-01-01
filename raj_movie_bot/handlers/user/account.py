@@ -180,7 +180,13 @@ async def _build_account_text(
                 )
             )
 
-    return "\n".join(lines)
+    result = "\n".join(lines)
+    from utils.vip import is_user_vip, wrap_vip_royal_ui
+
+    repos = getattr(premium, "_repos", None) or getattr(premium, "repos", None)
+    if await is_user_vip(repos, user_id):
+        return wrap_vip_royal_ui(result)
+    return result
 
 
 @router.message(Command("account"))

@@ -375,38 +375,73 @@ def users_list_keyboard(
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def user_detail_keyboard(user_id: int, *, is_blocked: bool, protected: bool = False) -> InlineKeyboardMarkup:
+def user_detail_keyboard(
+    user_id: int,
+    *,
+    is_blocked: bool,
+    protected: bool = False,
+    is_vip: bool = False,
+    has_premium: bool = False,
+    has_trial: bool = False,
+) -> InlineKeyboardMarkup:
+    del has_premium, has_trial
     rows: list[list[InlineKeyboardButton]] = []
     if not protected:
-        if is_blocked:
-            rows.append(
-                [
-                    InlineKeyboardButton(
-                        text="✅ Unblock User",
-                        callback_data=build_callback_data("users", "unblock", user_id),
-                        style=STYLE_GREEN,
-                    )
-                ]
+        block_btn = (
+            InlineKeyboardButton(
+                text="✅ Unblock",
+                callback_data=build_callback_data("users", "unblock", user_id),
+                style=STYLE_GREEN,
             )
-        else:
-            rows.append(
-                [
-                    InlineKeyboardButton(
-                        text="🚫 Block User",
-                        callback_data=build_callback_data("users", "block", user_id),
-                        style=STYLE_RED,
-                    )
-                ]
+            if is_blocked
+            else InlineKeyboardButton(
+                text="🚫 Block",
+                callback_data=build_callback_data("users", "block", user_id),
+                style=STYLE_RED,
             )
+        )
         rows.append(
             [
+                block_btn,
+                InlineKeyboardButton(
+                    text="🔄 Reset Credits / Redeem",
+                    callback_data=build_callback_data("users", "resetcred", user_id),
+                    style=STYLE_BLUE,
+                ),
+            ]
+        )
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text="❌ Un-Premium",
+                    callback_data=build_callback_data("users", "unprem", user_id),
+                    style=STYLE_RED,
+                ),
+                InlineKeyboardButton(
+                    text="🗑️ Remove Trial",
+                    callback_data=build_callback_data("users", "rmtrial", user_id),
+                    style=STYLE_RED,
+                ),
+            ]
+        )
+    vip_btn = InlineKeyboardButton(
+        text="👑 Remove VIP" if is_vip else "👑 Mark VIP",
+        callback_data=build_callback_data("users", "vip", user_id),
+        style=STYLE_RED if is_vip else STYLE_GREEN,
+    )
+    if not protected:
+        rows.append(
+            [
+                vip_btn,
                 InlineKeyboardButton(
                     text="🗑 Delete User",
                     callback_data=build_callback_data("users", "delprompt", user_id),
                     style=STYLE_RED,
-                )
+                ),
             ]
         )
+    else:
+        rows.append([vip_btn])
     rows.append(
         [
             InlineKeyboardButton(text="⬅️ Back to Users", callback_data="users:list:1", style=STYLE_BLUE),

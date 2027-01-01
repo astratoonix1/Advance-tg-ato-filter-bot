@@ -26,7 +26,7 @@ from keyboards.admin_kb import (
     users_list_keyboard,
 )
 from keyboards.styles import cancel_inline_keyboard
-from services.cache import CacheService
+from services.cache import CacheService, invalidate_user_caches
 from utils.log_channel import LogChannelService
 from utils.pagination import parse_callback_data
 from utils.security import escape_html, validate_telegram_id
@@ -47,9 +47,14 @@ def _is_protected_user(uid: int, settings: Settings) -> bool:
     return uid == settings.owner_id or uid in settings.all_admin_ids
 
 
-async def _invalidate_block_cache(cache: CacheService | None, uid: int) -> None:
+async def _invalidate_user_all(cache: CacheService | None, uid: int) -> None:
     if cache is not None:
         await cache.delete(f"usrblk:{uid}")
+        await invalidate_user_caches(cache, uid)
+
+
+async def _invalidate_block_cache(cache: CacheService | None, uid: int) -> None:
+    await _invalidate_user_all(cache, uid)
 
 
 async def _render_user_detail(
@@ -64,10 +69,23 @@ async def _render_user_detail(
             users_list_keyboard([], page=1, total_pages=1, mode="all"),
         )
     blocked = bool(user.get("is_blocked") or user.get("is_banned"))
+    is_vip = bool(user.get("is_vip", False))
     prem = await repos.get_premium(uid)
+    trial = None
+    if hasattr(repos, "get_user_trial") and callable(repos.get_user_trial):
+        try:
+            raw_trial = await repos.get_user_trial(uid)
+            if isinstance(raw_trial, dict):
+                trial = raw_trial
+        except Exception:
+            trial = None
+    trial_active = bool(trial and trial.get("trial_active")) or bool(user.get("trial_active", False))
+    trial_exp = (trial or {}).get("trial_expires_at") or user.get("trial_expires_at")
+    extra_credits = int(user.get("extra_searches", 0) or 0) + int(user.get("bonus_credits", 0) or 0)
     protected = _is_protected_user(uid, settings) or await repos.is_admin(uid)
     username = f"@{escape_html(user['username'])}" if user.get("username") else "N/A"
     reason = escape_html(user.get("block_reason") or user.get("ban_reason") or "None")
+    trial_label = f"🎁 Active until {format_datetime(trial_exp)}" if trial_active else "None"
     text = (
         f"<b>👤 𝗨𝗦𝗘𝗥 𝗗𝗘𝗧𝗔𝗜𝗟𝗦</b>\n━━━━━━━━━━━━━━━━\n"
         f"▸ Name: <b>{escape_html(user.get('first_name', 'User'))}</b>\n"
@@ -75,14 +93,24 @@ async def _render_user_detail(
         f"▸ Username: {username}\n"
         f"▸ Language: <b>{escape_html(str(user.get('language', 'en')).upper())}</b>\n"
         f"▸ Status: <b>{'🚫 BLOCKED' if blocked else '✅ ACTIVE'}</b>\n"
+        f"▸ VIP Status: <b>{'👑 VIP USER' if is_vip else 'Standard'}</b>\n"
         f"▸ Block Reason: {reason}\n"
         f"▸ Protected Role: <b>{'Yes (Owner/Admin)' if protected else 'No'}</b>\n"
         f"▸ Premium: <b>{'Active until ' + format_datetime(prem.get('expires_at')) if prem else 'Free Tier'}</b>\n"
+        f"▸ Trial Status: <b>{trial_label}</b>\n"
+        f"▸ Extra / Redeem Credits: <b>{extra_credits}</b>\n"
         f"▸ Searches Today / Total: <b>{user.get('daily_searches', 0)} / {user.get('total_searches', 0)}</b>\n"
         f"▸ Joined: {format_datetime(user.get('joined_at'))}\n"
         f"▸ Last Active: {format_datetime(user.get('last_active_at'))}"
     )
-    kb = user_detail_keyboard(uid, is_blocked=blocked, protected=protected)
+    kb = user_detail_keyboard(
+        uid,
+        is_blocked=blocked,
+        protected=protected,
+        is_vip=is_vip,
+        has_premium=bool(prem),
+        has_trial=trial_active,
+    )
     return text, kb
 
 
@@ -228,6 +256,125 @@ async def cb_user_unblock(
     text, kb = await _render_user_detail(uid, repos, settings)
     await safe_edit_or_send(callback, text, reply_markup=kb)
     await callback.answer("User unblocked.")
+
+
+@router.callback_query(F.data.startswith("users:resetcred:"))
+async def cb_user_reset_credits(
+    callback: CallbackQuery,
+    bot: Bot,
+    repos: DatabaseRepositories,
+    settings: Settings,
+    cache: CacheService | None = None,
+    log_channel: LogChannelService | None = None,
+) -> None:
+    parts = parse_callback_data(callback.data, "users")
+    uid = int(parts[1]) if parts and len(parts) >= 2 and parts[1].isdigit() else 0
+    if uid <= 0:
+        await callback.answer("Invalid user ID.", show_alert=True)
+        return
+    await repos.reset_user_credits(uid)
+    await _invalidate_user_all(cache, uid)
+    await repos.log_activity(
+        "user_credits_reset",
+        f"Admin {callback.from_user.id} reset credits/redeem and daily usage for user {uid}.",
+        actor_id=callback.from_user.id,
+    )
+    if log_channel and log_channel.enabled:
+        await log_channel.log_event(bot, "🔄 User Credits Reset", user_id=uid, actor_id=callback.from_user.id)
+    text, kb = await _render_user_detail(uid, repos, settings)
+    await safe_edit_or_send(callback, text, reply_markup=kb)
+    await callback.answer("Credits & daily usage reset to 0.")
+
+
+@router.callback_query(F.data.startswith("users:unprem:"))
+async def cb_user_unpremium(
+    callback: CallbackQuery,
+    bot: Bot,
+    repos: DatabaseRepositories,
+    settings: Settings,
+    cache: CacheService | None = None,
+    log_channel: LogChannelService | None = None,
+) -> None:
+    parts = parse_callback_data(callback.data, "users")
+    uid = int(parts[1]) if parts and len(parts) >= 2 and parts[1].isdigit() else 0
+    if uid <= 0:
+        await callback.answer("Invalid user ID.", show_alert=True)
+        return
+    revoked = await repos.revoke_premium(uid)
+    await _invalidate_user_all(cache, uid)
+    await repos.log_activity(
+        "premium_revoked",
+        f"Admin {callback.from_user.id} revoked premium for user {uid}.",
+        actor_id=callback.from_user.id,
+    )
+    if log_channel and log_channel.enabled:
+        await log_channel.log_event(bot, "❌ User Premium Revoked", user_id=uid, actor_id=callback.from_user.id)
+    text, kb = await _render_user_detail(uid, repos, settings)
+    await safe_edit_or_send(callback, text, reply_markup=kb)
+    await callback.answer("Premium revoked — moved to Free Tier." if revoked else "No active Premium found.")
+
+
+@router.callback_query(F.data.startswith("users:rmtrial:"))
+async def cb_user_remove_trial(
+    callback: CallbackQuery,
+    bot: Bot,
+    repos: DatabaseRepositories,
+    settings: Settings,
+    cache: CacheService | None = None,
+    log_channel: LogChannelService | None = None,
+) -> None:
+    parts = parse_callback_data(callback.data, "users")
+    uid = int(parts[1]) if parts and len(parts) >= 2 and parts[1].isdigit() else 0
+    if uid <= 0:
+        await callback.answer("Invalid user ID.", show_alert=True)
+        return
+    removed = await repos.remove_user_trial(uid)
+    await _invalidate_user_all(cache, uid)
+    await repos.log_activity(
+        "user_trial_removed",
+        f"Admin {callback.from_user.id} removed free trial for user {uid}.",
+        actor_id=callback.from_user.id,
+    )
+    if log_channel and log_channel.enabled:
+        await log_channel.log_event(bot, "🗑️ User Trial Removed", user_id=uid, actor_id=callback.from_user.id)
+    text, kb = await _render_user_detail(uid, repos, settings)
+    await safe_edit_or_send(callback, text, reply_markup=kb)
+    await callback.answer("Free trial removed." if removed else "No active trial found.")
+
+
+@router.callback_query(F.data.startswith("users:vip:"))
+async def cb_user_toggle_vip(
+    callback: CallbackQuery,
+    bot: Bot,
+    repos: DatabaseRepositories,
+    settings: Settings,
+    cache: CacheService | None = None,
+    log_channel: LogChannelService | None = None,
+) -> None:
+    parts = parse_callback_data(callback.data, "users")
+    uid = int(parts[1]) if parts and len(parts) >= 2 and parts[1].isdigit() else 0
+    if uid <= 0:
+        await callback.answer("Invalid user ID.", show_alert=True)
+        return
+    user = await repos.get_user(uid)
+    new_vip = not bool((user or {}).get("is_vip", False))
+    await repos.set_user_vip(uid, new_vip)
+    await _invalidate_user_all(cache, uid)
+    await repos.log_activity(
+        "user_vip_enabled" if new_vip else "user_vip_removed",
+        f"Admin {callback.from_user.id} set is_vip={new_vip} for user {uid}.",
+        actor_id=callback.from_user.id,
+    )
+    if log_channel and log_channel.enabled:
+        await log_channel.log_event(
+            bot,
+            "👑 User Marked VIP" if new_vip else "👑 User VIP Removed",
+            user_id=uid,
+            actor_id=callback.from_user.id,
+        )
+    text, kb = await _render_user_detail(uid, repos, settings)
+    await safe_edit_or_send(callback, text, reply_markup=kb)
+    await callback.answer("👑 User marked as VIP!" if new_vip else "VIP status removed.")
 
 
 @router.callback_query(F.data.startswith("users:delprompt:"))

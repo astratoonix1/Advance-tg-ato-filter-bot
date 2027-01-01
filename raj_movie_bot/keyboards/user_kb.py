@@ -125,6 +125,7 @@ def file_delivery_keyboard(
     stream_callback: str = "",
     file_token: str = "",
     expanded: bool = False,
+    is_vip: bool = False,
     t: Translator | None = None,
 ) -> InlineKeyboardMarkup:
     """Inline keyboard attached below every delivered movie/file message.
@@ -134,9 +135,11 @@ def file_delivery_keyboard(
       Row 2: [Update Channel]
     Expanded (expanded=True): shows Info, Movie Group, Update Channel, Free Credits, and Back.
     """
+    from utils.vip import VIP_WATCH_LABEL
+
     movie_url = normalize_tg_link(movie_group)
     update_url = normalize_tg_link(update_channel)
-    watch_label = tr(t, "btn_watch_online", "📺 Watch Online")
+    watch_label = VIP_WATCH_LABEL if is_vip else tr(t, "btn_watch_online", "📺 Watch Online")
     watch_btn: InlineKeyboardButton | None = None
     if stream_url:
         watch_btn = InlineKeyboardButton(text=watch_label, url=stream_url, style=STYLE_GREEN)
