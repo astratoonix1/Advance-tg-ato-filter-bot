@@ -38,9 +38,10 @@ def build_file_caption(doc: dict[str, Any], *, auto_delete_minutes: int = 0) -> 
     lang_text = ", ".join(str(lang).title() for lang in langs_list)
     lang_suffix = f" · Languages: {escape_html(lang_text)}" if lang_text else ""
     caption = (
-        f"<b>{escape_html(doc.get('title', 'Movie'))}</b>{year_suffix}\n"
-        f"Quality: <b>{escape_html(doc.get('quality', 'Unknown'))}</b>{lang_suffix}\n"
-        f"File: <code>{escape_html(doc.get('file_name', ''))}</code>"
+        f"<b>🎬 {escape_html(doc.get('title', 'Movie'))}</b>{year_suffix}\n"
+        "━━━━━━━━━━━━━━━━\n"
+        f"▸ <b>Quality:</b> {escape_html(doc.get('quality', 'Unknown'))}{lang_suffix}\n"
+        f"▸ <b>File:</b> <code>{escape_html(doc.get('file_name', ''))}</code>"
     )
     return append_auto_delete_notice(caption, auto_delete_minutes)
 

@@ -209,9 +209,9 @@ def _format_log_alert(
     safe_snippet = escape_html((snippet or "").strip()[:500]) or "(empty)"
     return (
         f"{action}\n"
-        f"• <b>Group:</b> {chat_title} (<code>{chat_id}</code>)\n"
-        f"• <b>User:</b> {full_name}{uname_part} (<code>{user_id}</code>)\n"
-        f"• <b>Deleted Message:</b>\n<code>{safe_snippet}</code>"
+        f"▸ <b>Group:</b> {chat_title} (<code>{chat_id}</code>)\n"
+        f"▸ <b>User:</b> {full_name}{uname_part} (<code>{user_id}</code>)\n"
+        f"▸ <b>Deleted Message:</b>\n<code>{safe_snippet}</code>"
     )
 
 

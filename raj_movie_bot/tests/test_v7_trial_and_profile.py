@@ -630,7 +630,7 @@ class TestFontStyleGenerator(unittest.TestCase):
             cb = _FakeCallback("menu:fonts")
             await cb_fonts_menu(cb, state, t_en)
             self.assertEqual(state.state, FontStyleForm.waiting_text)
-            self.assertIn("Font Style", cb.message.replies[-1])
+            self.assertIn("𝗙𝗢𝗡𝗧 𝗦𝗧𝗬𝗟𝗘", cb.message.replies[-1])
 
             # Empty input keeps waiting
             empty_msg = _FakeMessage("   ")

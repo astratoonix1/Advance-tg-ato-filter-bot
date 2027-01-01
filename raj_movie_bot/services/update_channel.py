@@ -208,8 +208,8 @@ def format_update_channel_caption(
             size_text = f"{size_bytes / (1024 * 1024):.0f} MB"
 
     lines = [
-        "🎬 <b>New Movie Uploaded!</b>\n",
-        f"• <b>Title:</b> {escape_html(title)}{year_suffix}",
+        "<b>🎬 𝗡𝗘𝗪 𝗥𝗘𝗟𝗘𝗔𝗦𝗘 𝗨𝗣𝗟𝗢𝗔𝗗𝗘𝗗</b>\n━━━━━━━━━━━━━━━━\n",
+        f"▸ <b>Title:</b> {escape_html(title)}{year_suffix}",
     ]
 
     rating_val = 0.0
@@ -235,19 +235,19 @@ def format_update_channel_caption(
             ]
 
     if rating_val > 0:
-        lines.append(f"• ⭐ <b>Rating:</b> {rating_val:.1f}/10")
+        lines.append(f"▸ ⭐ <b>Rating:</b> {rating_val:.1f}/10")
     if merged_langs:
-        lines.append(f"• 🔊 <b>Languages:</b> {escape_html(', '.join(merged_langs))}")
+        lines.append(f"▸ 🔊 <b>Languages:</b> {escape_html(', '.join(merged_langs))}")
     if merged_qualities:
         qual_line = " | ".join(escape_html(q) for q in merged_qualities)
         if size_text:
-            lines.append(f"• 🎞 <b>Quality:</b> {qual_line} · {escape_html(size_text)}")
+            lines.append(f"▸ 🎞 <b>Quality:</b> {qual_line} · {escape_html(size_text)}")
         else:
-            lines.append(f"• 🎞 <b>Quality:</b> {qual_line}")
+            lines.append(f"▸ 🎞 <b>Quality:</b> {qual_line}")
     elif size_text:
-        lines.append(f"• 🎞 <b>Size:</b> {escape_html(size_text)}")
+        lines.append(f"▸ 🎞 <b>Size:</b> {escape_html(size_text)}")
     if genres_list:
-        lines.append(f"• <b>Genre:</b> {', '.join(genres_list)}")
+        lines.append(f"▸ <b>Genre:</b> {', '.join(genres_list)}")
 
     lines.append("\nTap <b>Get File</b> below to view all qualities.")
     caption = "\n".join(lines)

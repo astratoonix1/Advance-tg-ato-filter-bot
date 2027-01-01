@@ -96,11 +96,11 @@ def _build_free_credits_text(settings: Settings, t=None) -> str:
     return tr(
         t,
         "free_credits_hub_text",
-        "🎁 <b>Free Credits Hub</b>\n\n"
+        "<b>🎁 𝗙𝗥𝗘𝗘 𝗖𝗥𝗘𝗗𝗜𝗧𝗦 𝗛𝗨𝗕</b>\n━━━━━━━━━━━━━━━━\n"
         "Earn extra searches &amp; bonus balance — usable for both <b>Search</b> and <b>Stream Online</b>:\n"
-        "• <b>Invite:</b> +{ref_reward} searches per friend's first search\n"
-        "• <b>Bonus:</b> {streak_days}-day check-in streak = +{streak_reward} bonus searches\n"
-        "• <b>Redeem:</b> Apply promo codes for searches or Premium days\n\n"
+        "▸ <b>Invite:</b> +{ref_reward} searches per friend's first search\n"
+        "▸ <b>Bonus:</b> {streak_days}-day check-in streak = +{streak_reward} bonus searches\n"
+        "▸ <b>Redeem:</b> Apply promo codes for searches or Premium days\n\n"
         "Pick an option below:",
         ref_reward=ref_reward,
         streak_days=streak_days,
@@ -129,9 +129,9 @@ def _build_free_credits_info_text(settings: Settings, t=None) -> str:
         "Use <code>/redeem CODE</code> or tap <b>Redeem</b>. Codes respect expiry date, max global uses, "
         "and can be redeemed <b>once per user</b>.\n\n"
         "<b>4. 💎 Free vs Premium / Top-Up</b>\n"
-        "• <b>Free:</b> {free_limit} searches/day · No Stream Online · {free_del} min file delete\n"
-        "• <b>Premium:</b> 15–100/day · Stream Online (1 stream = 1 quota) · {prem_del} min file delete\n"
-        "• <b>Top-Up:</b> Never expires at midnight · Unlocks Stream Online (1 stream = 1 balance)",
+        "▸ <b>Free:</b> {free_limit} searches/day · No Stream Online · {free_del} min file delete\n"
+        "▸ <b>Premium:</b> 15–100/day · Stream Online (1 stream = 1 quota) · {prem_del} min file delete\n"
+        "▸ <b>Top-Up:</b> Never expires at midnight · Unlocks Stream Online (1 stream = 1 balance)",
         ref_reward=ref_reward,
         streak_days=streak_days,
         streak_reward=streak_reward,
@@ -171,14 +171,14 @@ async def _build_referral_screen(
     text = tr(
         t,
         "referral_screen_text",
-        "🎁 <b>Invite &amp; Earn Free Top-Up Searches</b>\n\n"
+        "<b>🎁 𝗜𝗡𝗩𝗜𝗧𝗘 &amp; 𝗘𝗔𝗥𝗡 𝗙𝗥𝗘𝗘 𝗧𝗢𝗣-𝗨𝗣 𝗦𝗘𝗔𝗥𝗖𝗛𝗘𝗦</b>\n━━━━━━━━━━━━━━━━\n"
         "Share your unique referral link with friends. When a new user joins using your link "
         "and completes their <b>first search</b>, you earn <b>+{reward} Extra Top-Up Searches</b> "
         "(never expire &amp; also unlock Stream Online!).\n\n"
         "🔗 <b>Your Referral Link (tap to copy):</b>\n{link_line}\n\n"
-        "• Total Successful Invites: <b>{referral_count}</b>\n"
-        "• Total Searches Earned: <b>{referral_earned_searches}</b>\n"
-        "• Current Extra Top-Up Balance: <b>{extra_searches}</b> searches\n\n"
+        "▸ Total Successful Invites: <b>{referral_count}</b>\n"
+        "▸ Total Searches Earned: <b>{referral_earned_searches}</b>\n"
+        "▸ Current Extra Top-Up Balance: <b>{extra_searches}</b> searches\n\n"
         "<i>Self-referrals and duplicate accounts are automatically blocked.</i>",
         reward=reward,
         link_line=link_line,
@@ -197,9 +197,9 @@ def _format_claim_result(result: dict, t=None) -> str:
         return tr(
             t,
             "claim_already_text",
-            "📅 <b>Daily Bonus — Already Claimed Today</b>\n\n"
-            "• Current Streak: <b>Day {display_streak} / {target}</b>\n"
-            "• Extra Top-Up Balance: <b>{balance}</b> searches\n\n"
+            "<b>📅 𝗗𝗔𝗜𝗟𝗬 𝗕𝗢𝗡𝗨𝗦 — 𝗔𝗟𝗥𝗘𝗔𝗗𝗬 𝗖𝗟𝗔𝗜𝗠𝗘𝗗</b>\n━━━━━━━━━━━━━━━━\n"
+            "▸ Current Streak: <b>Day {display_streak} / {target}</b>\n"
+            "▸ Extra Top-Up Balance: <b>{balance}</b> searches\n\n"
             "Come back after <b>12:00 AM IST</b> tomorrow to continue your streak!",
             display_streak=display_streak,
             target=target,
@@ -210,11 +210,11 @@ def _format_claim_result(result: dict, t=None) -> str:
         return tr(
             t,
             "claim_completed_text",
-            "🎉 <b>{target}-Day Streak Completed!</b>\n\n"
+            "<b>🎉 {target}-𝗗𝗔𝗬 𝗦𝗧𝗥𝗘𝗔𝗞 𝗖𝗢𝗠𝗣𝗟𝗘𝗧𝗘𝗗!</b>\n━━━━━━━━━━━━━━━━\n"
             "Awesome! You checked in for <b>{target} consecutive days</b> and earned "
             "<b>+{reward} Bonus Top-Up Searches</b> (also usable for Stream Online!).\n\n"
-            "• Extra Top-Up Balance: <b>{balance}</b> searches\n"
-            "• Next Cycle: Starts fresh at <b>Day 1</b> tomorrow!",
+            "▸ Extra Top-Up Balance: <b>{balance}</b> searches\n"
+            "▸ Next Cycle: Starts fresh at <b>Day 1</b> tomorrow!",
             target=target,
             reward=reward,
             balance=balance,
@@ -223,10 +223,10 @@ def _format_claim_result(result: dict, t=None) -> str:
     return tr(
         t,
         "claim_day_text",
-        "✅ <b>Daily Check-In Claimed — Day {display_streak} / {target}</b>\n\n"
+        "<b>✅ 𝗗𝗔𝗜𝗟𝗬 𝗖𝗛𝗘𝗖𝗞-𝗜𝗡 𝗖𝗟𝗔𝗜𝗠𝗘𝗗 — 𝗗𝗔𝗬 {display_streak} / {target}</b>\n━━━━━━━━━━━━━━━━\n"
         "Keep coming back every day! Check in for <b>{remaining} more day(s)</b> "
         "to unlock your <b>Bonus Top-Up Searches</b> reward.\n\n"
-        "• Extra Top-Up Balance: <b>{balance}</b> searches\n"
+        "▸ Extra Top-Up Balance: <b>{balance}</b> searches\n"
         "<i>Missing a day resets your streak back to Day 1.</i>",
         display_streak=display_streak,
         target=target,
@@ -244,9 +244,9 @@ def _format_redeem_result(result: dict, t=None) -> str:
             return tr(
                 t,
                 "redeem_ok_premium",
-                "🎉 <b>Promo Code Redeemed: <code>{code}</code></b>\n\n"
-                "• Reward: <b>+{rval} Day(s) of Premium</b>\n"
-                "• Premium Expiry: <b>{expiry}</b>\n"
+                "<b>🎉 𝗣𝗥𝗢𝗠𝗢 𝗖𝗢𝗗𝗘 𝗥𝗘𝗗𝗘𝗘𝗠𝗘𝗗: <code>{code}</code></b>\n━━━━━━━━━━━━━━━━\n"
+                "▸ Reward: <b>+{rval} Day(s) of Premium</b>\n"
+                "▸ Premium Expiry: <b>{expiry}</b>\n"
                 "Enjoy higher daily quota, Stream Online &amp; 220-min file retention!",
                 code=code,
                 rval=rval,
@@ -256,9 +256,9 @@ def _format_redeem_result(result: dict, t=None) -> str:
         return tr(
             t,
             "redeem_ok_searches",
-            "🎉 <b>Promo Code Redeemed: <code>{code}</code></b>\n\n"
-            "• Reward: <b>+{rval} Extra Top-Up Searches</b>\n"
-            "• Extra Top-Up Balance: <b>{bal}</b> searches\n"
+            "<b>🎉 𝗣𝗥𝗢𝗠𝗢 𝗖𝗢𝗗𝗘 𝗥𝗘𝗗𝗘𝗘𝗠𝗘𝗗: <code>{code}</code></b>\n━━━━━━━━━━━━━━━━\n"
+            "▸ Reward: <b>+{rval} Extra Top-Up Searches</b>\n"
+            "▸ Extra Top-Up Balance: <b>{bal}</b> searches\n"
             "These never expire at midnight IST and also work for Stream Online!",
             code=code,
             rval=rval,
@@ -444,7 +444,7 @@ async def cmd_redeem(
             tr(
                 t,
                 "redeem_prompt_text",
-                "🎟 <b>Redeem Promo Code</b>\n\n"
+                "<b>🎟 𝗥𝗘𝗗𝗘𝗘𝗠 𝗣𝗥𝗢𝗠𝗢 𝗖𝗢𝗗𝗘</b>\n━━━━━━━━━━━━━━━━\n"
                 "Send your promo code now (e.g., <code>DIWALI10</code>), or use "
                 "<code>/redeem CODE</code>.\nSend /cancel to abort.",
             ),
@@ -473,7 +473,7 @@ async def cb_redeem_menu(callback: CallbackQuery, state: FSMContext, t=None) -> 
         tr(
             t,
             "redeem_prompt_text",
-            "🎟 <b>Redeem Promo Code</b>\n\n"
+            "<b>🎟 𝗥𝗘𝗗𝗘𝗘𝗠 𝗣𝗥𝗢𝗠𝗢 𝗖𝗢𝗗𝗘</b>\n━━━━━━━━━━━━━━━━\n"
             "Send your promo code now (e.g., <code>DIWALI10</code>), or use "
             "<code>/redeem CODE</code>.\nSend /cancel to abort.",
         ),

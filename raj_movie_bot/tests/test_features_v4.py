@@ -510,7 +510,7 @@ class TestFeaturesV4(unittest.TestCase):
             {"title": "Inception", "year": 2010, "quality": "1080p", "languages": ["hindi", "english"], "file_size": 1500 * 1024 * 1024},
             tmdb_details={"vote_average": 8.8, "genres": [{"name": "Sci-Fi"}, {"name": "Action"}]},
         )
-        self.assertIn("New Movie Uploaded!", caption)
+        self.assertIn("𝗡𝗘𝗪 𝗥𝗘𝗟𝗘𝗔𝗦𝗘 𝗨𝗣𝗟𝗢𝗔𝗗𝗘𝗗", caption)
         self.assertIn("Inception", caption)
         self.assertIn("8.8/10", caption)
         self.assertLessEqual(len(caption), 1024)

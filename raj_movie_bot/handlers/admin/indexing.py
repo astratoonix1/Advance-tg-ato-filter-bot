@@ -192,11 +192,11 @@ async def handle_forwarded_channel_for_index(
     already_db = channel_id in active_ids
 
     text = (
-        "🗂 <b>Channel Post Detected (Forward-to-Index)</b>\n\n"
-        f"• Channel: <b>{title}</b>\n"
-        f"• Channel ID: <code>{channel_id}</code>\n"
-        f"• Detected Last Msg ID: <code>{last_msg_id}</code>\n"
-        f"• Auto-Index DB Channel: <b>{'Yes' if already_db else 'No'}</b>\n\n"
+        "<b>🗂 𝗖𝗛𝗔𝗡𝗡𝗘𝗟 𝗣𝗢𝗦𝗧 𝗗𝗘𝗧𝗘𝗖𝗧𝗘𝗗</b>\n━━━━━━━━━━━━━━━━\n"
+        f"▸ Channel: <b>{title}</b>\n"
+        f"▸ Channel ID: <code>{channel_id}</code>\n"
+        f"▸ Detected Last Msg ID: <code>{last_msg_id}</code>\n"
+        f"▸ Auto-Index DB Channel: <b>{'Yes' if already_db else 'No'}</b>\n\n"
         "<i>Make sure the bot is an admin in this channel before starting.</i>"
     )
     await message.answer(
@@ -239,11 +239,11 @@ async def handle_tme_link_for_index(
     already_db = channel_id in active_ids
 
     await message.answer(
-        "🗂 <b>Channel Link Detected</b>\n\n"
-        f"• Channel: <b>{escape_html(title)}</b>\n"
-        f"• Channel ID: <code>{channel_id}</code>\n"
-        f"• Detected Last Msg ID: <code>{last_msg_id}</code>\n"
-        f"• Auto-Index DB Channel: <b>{'Yes' if already_db else 'No'}</b>",
+        "<b>🗂 𝗖𝗛𝗔𝗡𝗡𝗘𝗟 𝗟𝗜𝗡𝗞 𝗗𝗘𝗧𝗘𝗖𝗧𝗘𝗗</b>\n━━━━━━━━━━━━━━━━\n"
+        f"▸ Channel: <b>{escape_html(title)}</b>\n"
+        f"▸ Channel ID: <code>{channel_id}</code>\n"
+        f"▸ Detected Last Msg ID: <code>{last_msg_id}</code>\n"
+        f"▸ Auto-Index DB Channel: <b>{'Yes' if already_db else 'No'}</b>",
         reply_markup=forward_index_confirm_keyboard(
             channel_id=channel_id,
             last_msg_id=last_msg_id,
@@ -416,10 +416,10 @@ async def cmd_start_index(
 
     if len(parts) < 4:
         await message.answer(
-            "<b>Channel Indexing</b>\n\n"
-            "• <b>Forward-to-Index:</b> Forward the last post from any channel (or paste its <code>t.me</code> link).\n"
-            "• <b>Manual Range:</b> <code>/index &lt;channel_id&gt; &lt;start_msg_id&gt; &lt;end_msg_id&gt;</code>\n"
-            "• <b>Stop Job:</b> <code>/index stop &lt;channel_id&gt;</code>"
+            "<b>📥 𝗖𝗛𝗔𝗡𝗡𝗘𝗟 𝗜𝗡𝗗𝗘𝗫𝗜𝗡𝗚</b>\n━━━━━━━━━━━━━━━━\n"
+            "▸ <b>Forward-to-Index:</b> Forward the last post from any channel (or paste its <code>t.me</code> link).\n"
+            "▸ <b>Manual Range:</b> <code>/index &lt;channel_id&gt; &lt;start_msg_id&gt; &lt;end_msg_id&gt;</code>\n"
+            "▸ <b>Stop Job:</b> <code>/index stop &lt;channel_id&gt;</code>"
         )
         return
 
@@ -492,12 +492,12 @@ async def cmd_reindex(
 async def cb_indexing_jobs(callback: CallbackQuery, repos: DatabaseRepositories) -> None:
     jobs = await repos.list_indexing_jobs(limit=8)
     if not jobs:
-        text = "<b>Indexing Jobs</b>\n\nNo indexing jobs recorded yet."
+        text = "<b>📥 𝗜𝗡𝗗𝗘𝗫𝗜𝗡𝗚 𝗝𝗢𝗕𝗦</b>\n━━━━━━━━━━━━━━━━\nNo indexing jobs recorded yet."
     else:
-        lines = ["<b>Recent Indexing Jobs</b>\n"]
+        lines = ["<b>📥 𝗥𝗘𝗖𝗘𝗡𝗧 𝗜𝗡𝗗𝗘𝗫𝗜𝗡𝗚 𝗝𝗢𝗕𝗦</b>\n━━━━━━━━━━━━━━━━\n"]
         for job in jobs:
             lines.append(
-                f"• <code>{escape_html(job['job_id'])}</code> · {escape_html(job['status']).upper()}\n"
+                f"▸ <code>{escape_html(job['job_id'])}</code> · {escape_html(job['status']).upper()}\n"
                 f"  Channel: <code>{job['channel_id']}</code> · +{job.get('inserted', 0)} new · "
                 f"{job.get('duplicates', 0)} dup · {job.get('failed', 0)} fail"
             )

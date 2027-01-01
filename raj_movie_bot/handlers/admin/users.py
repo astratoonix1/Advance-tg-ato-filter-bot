@@ -68,18 +68,18 @@ async def _render_user_detail(
     username = f"@{escape_html(user['username'])}" if user.get("username") else "N/A"
     reason = escape_html(user.get("block_reason") or user.get("ban_reason") or "None")
     text = (
-        f"👤 <b>User Details</b>\n\n"
-        f"• Name: <b>{escape_html(user.get('first_name', 'User'))}</b>\n"
-        f"• User ID: <code>{uid}</code>\n"
-        f"• Username: {username}\n"
-        f"• Language: <b>{escape_html(str(user.get('language', 'en')).upper())}</b>\n"
-        f"• Status: <b>{'🚫 BLOCKED' if blocked else '✅ ACTIVE'}</b>\n"
-        f"• Block Reason: {reason}\n"
-        f"• Protected Role: <b>{'Yes (Owner/Admin)' if protected else 'No'}</b>\n"
-        f"• Premium: <b>{'Active until ' + format_datetime(prem.get('expires_at')) if prem else 'Free Tier'}</b>\n"
-        f"• Searches Today / Total: <b>{user.get('daily_searches', 0)} / {user.get('total_searches', 0)}</b>\n"
-        f"• Joined: {format_datetime(user.get('joined_at'))}\n"
-        f"• Last Active: {format_datetime(user.get('last_active_at'))}"
+        f"<b>👤 𝗨𝗦𝗘𝗥 𝗗𝗘𝗧𝗔𝗜𝗟𝗦</b>\n━━━━━━━━━━━━━━━━\n"
+        f"▸ Name: <b>{escape_html(user.get('first_name', 'User'))}</b>\n"
+        f"▸ User ID: <code>{uid}</code>\n"
+        f"▸ Username: {username}\n"
+        f"▸ Language: <b>{escape_html(str(user.get('language', 'en')).upper())}</b>\n"
+        f"▸ Status: <b>{'🚫 BLOCKED' if blocked else '✅ ACTIVE'}</b>\n"
+        f"▸ Block Reason: {reason}\n"
+        f"▸ Protected Role: <b>{'Yes (Owner/Admin)' if protected else 'No'}</b>\n"
+        f"▸ Premium: <b>{'Active until ' + format_datetime(prem.get('expires_at')) if prem else 'Free Tier'}</b>\n"
+        f"▸ Searches Today / Total: <b>{user.get('daily_searches', 0)} / {user.get('total_searches', 0)}</b>\n"
+        f"▸ Joined: {format_datetime(user.get('joined_at'))}\n"
+        f"▸ Last Active: {format_datetime(user.get('last_active_at'))}"
     )
     kb = user_detail_keyboard(uid, is_blocked=blocked, protected=protected)
     return text, kb
@@ -103,7 +103,7 @@ async def _render_users_page(
     )
     heading = "🚫 Blocked Users" if only_blocked else "👥 Manage Users"
     text = (
-        f"<b>{heading}</b>\n"
+        f"<b>👥 {heading}</b>\n━━━━━━━━━━━━━━━━\n"
         f"Total: <b>{total:,}</b> · Page <b>{safe_page}/{total_pages}</b>\n\n"
         "Tap a user below to inspect, block/unblock, or delete."
     )
@@ -237,7 +237,7 @@ async def cb_user_del_prompt(callback: CallbackQuery, settings: Settings, repos:
         return
     await safe_edit_or_send(
         callback,
-        f"🗑 <b>Delete User <code>{uid}</code>?</b>\n\n"
+        f"<b>🗑 𝗗𝗘𝗟𝗘𝗧𝗘 𝗨𝗦𝗘𝗥 <code>{uid}</code>?</b>\n━━━━━━━━━━━━━━━━\n"
         "This permanently removes the user record, search history, premium status, and payment records.",
         reply_markup=delete_user_confirm_keyboard(uid),
     )
@@ -352,7 +352,7 @@ async def cmd_delete_user(message: Message, repos: DatabaseRepositories, setting
         await message.answer("Invalid user ID or protected Owner/Admin account.")
         return
     await message.answer(
-        f"🗑 <b>Delete User <code>{uid}</code>?</b>\n\n"
+        f"<b>🗑 𝗗𝗘𝗟𝗘𝗧𝗘 𝗨𝗦𝗘𝗥 <code>{uid}</code>?</b>\n━━━━━━━━━━━━━━━━\n"
         "This permanently deletes their profile, search history, premium access, and payment history.",
         reply_markup=delete_user_confirm_keyboard(uid),
     )
@@ -433,8 +433,8 @@ async def cmd_add_premium(
     exp = format_datetime(prem.get("expires_at"))
     await message.answer(
         f"💎 Granted <b>{days} days</b> Premium to <code>{uid}</code>\n"
-        f"• Expires: <b>{exp}</b>\n"
-        f"• Daily Search Limit: <b>{daily_limit} searches/day</b>"
+        f"▸ Expires: <b>{exp}</b>\n"
+        f"▸ Daily Search Limit: <b>{daily_limit} searches/day</b>"
     )
     try:
         await bot.send_message(

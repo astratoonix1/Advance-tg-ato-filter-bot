@@ -57,21 +57,21 @@ def format_movie_request_alert(
     if username:
         user_line += f" (@{escape_html(username.lstrip('@'))})"
     lines = [
-        "📩 <b>New Movie Request</b>\n",
-        f"• <b>Request ID:</b> <code>{escape_html(request_id)}</code>",
-        f"• <b>Movie / Query:</b> <b>{escape_html(query)}</b>",
+        "<b>📩 𝗡𝗘𝗪 𝗠𝗢𝗩𝗜𝗘 𝗥𝗘𝗤𝗨𝗘𝗦𝗧</b>\n━━━━━━━━━━━━━━━━\n",
+        f"▸ <b>Request ID:</b> <code>{escape_html(request_id)}</code>",
+        f"▸ <b>Movie / Query:</b> <b>{escape_html(query)}</b>",
     ]
     if tmdb_id:
-        lines.append(f"• <b>TMDB ID:</b> <code>{int(tmdb_id)}</code>")
+        lines.append(f"▸ <b>TMDB ID:</b> <code>{int(tmdb_id)}</code>")
     lines.extend(
         [
-            f"• <b>User:</b> {user_line}",
-            f"• <b>User ID:</b> <code>{int(user_id)}</code>",
+            f"▸ <b>User:</b> {user_line}",
+            f"▸ <b>User ID:</b> <code>{int(user_id)}</code>",
         ]
     )
     if chat_id:
-        lines.append(f"• <b>Chat ID:</b> <code>{int(chat_id)}</code>")
-    lines.append("• <b>Status:</b> <b>PENDING</b>")
+        lines.append(f"▸ <b>Chat ID:</b> <code>{int(chat_id)}</code>")
+    lines.append("▸ <b>Status:</b> <b>PENDING</b>")
     return "\n".join(lines)
 
 

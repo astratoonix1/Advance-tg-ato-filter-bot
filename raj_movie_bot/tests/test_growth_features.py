@@ -448,7 +448,7 @@ class TestGrowthFeatures(unittest.TestCase):
             self.assertEqual(bot.send_message.await_count, 1)
             args = bot.send_message.call_args
             self.assertEqual(args.args[0], 777)
-            self.assertIn("Premium Expiry Reminder", args.args[1])
+            self.assertIn("𝗣𝗥𝗘𝗠𝗜𝗨𝗠 𝗘𝗫𝗣𝗜𝗥𝗬 𝗥𝗘𝗠𝗜𝗡𝗗𝗘𝗥", args.args[1])
             kb = args.kwargs["reply_markup"]
             self.assertEqual(kb.inline_keyboard[0][0].callback_data, "menu:premium")
 

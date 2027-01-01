@@ -147,7 +147,7 @@ class BotScheduler:
                 try:
                     await self._bot.send_message(
                         uid,
-                        "⏰ <b>Premium Expiry Reminder</b>\n\n"
+                        "<b>⏰ 𝗣𝗥𝗘𝗠𝗜𝗨𝗠 𝗘𝗫𝗣𝗜𝗥𝗬 𝗥𝗘𝗠𝗜𝗡𝗗𝗘𝗥</b>\n━━━━━━━━━━━━━━━━\n"
                         f"Your Premium subscription expires on <b>{expiry_text}</b> (within 48 hours).\n"
                         "Renew early to keep your higher daily quota, <b>Stream Online</b>, "
                         "and <b>220-minute</b> file retention active without interruption!",

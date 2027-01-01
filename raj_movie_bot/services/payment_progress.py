@@ -4,13 +4,13 @@
 #                             Keep original copyright & creator credit intact.
 # ---------------------------------------------------------------------------
 
-"""Stylish 3-stage animated payment progress tracker for manual verification."""
+"""Advanced gateway-style 10-block animated payment progress tracker."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any
+from typing import Any, Sequence
 
 from aiogram import Bot
 from aiogram.exceptions import (
@@ -27,26 +27,34 @@ logger = logging.getLogger(__name__)
 
 _NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
 
-PROGRESS_BAR_WIDTH = 20
-STAGE_1_STEPS: tuple[int, ...] = (12, 25, 38, 50)
-STAGE_1_STEP_DELAY_SECONDS: float = 1.0
-STAGE_2_MILESTONES: tuple[int, ...] = (58, 66, 75, 83, 91, 99)
-STAGE_2_TOTAL_SECONDS: float = 3600.0  # 1 hour spread across milestone edits
-STAGE_2_INITIAL_PAUSE_SECONDS: float = 5.0
+PROGRESS_BAR_WIDTH = 10
 
-_STAGE_LABELS: list[tuple[int, str]] = [
-    (1, "Payment screenshot received — initializing verification..."),
-    (12, "Uploading proof to verification queue..."),
-    (25, "Checking payment details..."),
-    (38, "Queuing for manual review..."),
-    (50, "Proof verified in queue — awaiting admin check..."),
-    (58, "Processing verification request..."),
-    (66, "Review in progress..."),
-    (75, "Cross-checking transaction details..."),
-    (83, "Preparing final confirmation..."),
-    (91, "Almost done — waiting on final sign-off..."),
-    (99, "Admin final verification pending..."),
-    (100, "Payment verified and approved!"),
+HEADER_PROCESSING = "⚡ 𝗣𝗔𝗬𝗠𝗘𝗡𝗧 𝗩𝗘𝗥𝗜𝗙𝗜𝗖𝗔𝗧𝗜𝗢𝗡"
+HEADER_FINAL_HOLD = "⏳ 𝗙𝗜𝗡𝗔𝗟 𝗔𝗣𝗣𝗥𝗢𝗩𝗔𝗟"
+HEADER_APPROVED = "✅ 𝗣𝗔𝗬𝗠𝗘𝗡𝗧 𝗔𝗣𝗣𝗥𝗢𝗩𝗘𝗗"
+HEADER_REJECTED = "❌ 𝗣𝗔𝗬𝗠𝗘𝗡𝗧 𝗥𝗘𝗝𝗘𝗖𝗧𝗘𝗗"
+
+INITIAL_PERCENT = 0
+INITIAL_STAGE_TEXT = "Initializing request..."
+
+# Exact gateway schedule: (delay_seconds_before_edit, percent, stage_label)
+PROGRESS_SCHEDULE: tuple[tuple[float, int, str], ...] = (
+    (10.0, 10, "Screenshot received"),
+    (30.0, 20, "Scanning payment proof"),
+    (60.0, 30, "Checking receiver details"),
+    (180.0, 40, "Matching transaction"),
+    (300.0, 50, "Cross-checking reference"),
+    (300.0, 60, "Syncing payment ledger"),
+    (600.0, 70, "Security audit check"),
+    (600.0, 80, "Queueing admin desk"),
+    (600.0, 90, "Almost ready for approval"),
+    (600.0, 99, "Admin final verification pending..."),
+)
+
+_STAGE_LOOKUP: list[tuple[int, str]] = [
+    (INITIAL_PERCENT, INITIAL_STAGE_TEXT),
+    *[(pct, label) for _, pct, label in PROGRESS_SCHEDULE],
+    (100, "Payment verified and plan activated!"),
 ]
 
 # In-memory registry of active progress animation tasks keyed by payment_id
@@ -54,10 +62,10 @@ _PROGRESS_TASKS: dict[str, asyncio.Task[None]] = {}
 
 
 def format_block_progress_bar(percent: int, width: int = PROGRESS_BAR_WIDTH) -> str:
-    """Render a stylish Unicode block progress bar clamped cleanly to [0, 100].
+    """Render an exact 10-block Unicode progress bar clamped cleanly to [0, 100].
 
-    Guarantees that 1% shows at least 1 block and 99% never appears full (width - 1),
-    while 0% is empty and 100% is completely filled.
+    0% -> empty (0 blocks), 10%-90% -> pct // 10 blocks, 99% -> width - 1 blocks
+    (never appears full before 100%), and 100% -> full width blocks.
     """
     safe_width = max(4, int(width or PROGRESS_BAR_WIDTH))
     pct = max(0, min(100, int(percent)))
@@ -66,16 +74,16 @@ def format_block_progress_bar(percent: int, width: int = PROGRESS_BAR_WIDTH) -> 
     elif pct == 100:
         filled = safe_width
     else:
-        raw = int(round((pct / 100.0) * safe_width))
+        raw = int((pct / 100.0) * safe_width)
         filled = max(1, min(safe_width - 1, raw))
     return ("▓" * filled) + ("░" * (safe_width - filled))
 
 
 def get_progress_stage_text(percent: int) -> str:
-    """Return the clean status stage label for a given progress percentage."""
+    """Return the exact status stage label for a given progress percentage."""
     pct = max(0, min(100, int(percent)))
-    label = _STAGE_LABELS[0][1]
-    for threshold, text in _STAGE_LABELS:
+    label = INITIAL_STAGE_TEXT
+    for threshold, text in _STAGE_LOOKUP:
         if pct >= threshold:
             label = text
         else:
@@ -86,14 +94,14 @@ def get_progress_stage_text(percent: int) -> str:
 def format_payment_progress_text(
     *,
     payment_id: str,
-    percent: int = 1,
+    percent: int = 0,
     status: str = "pending",
     stage_text: str = "",
     plan_label: str = "",
     amount_text: str = "",
     extra_note: str = "",
 ) -> str:
-    """Format the stylish /start-matching HTML progress tracker message."""
+    """Format the advanced gateway-style HTML progress tracker message."""
     safe_pid = escape_html(str(payment_id or ""))
     safe_plan = escape_html(str(plan_label or "").strip())
     safe_amount = escape_html(str(amount_text or "").strip())
@@ -103,32 +111,32 @@ def format_payment_progress_text(
     if norm_status == "approved":
         bar = format_block_progress_bar(100)
         lines = [
-            "<b>✅ Payment Approved — Plan Activated!</b>",
-            "━━━━━━━━━━━━━━━━━━",
-            f"<code>{bar}</code> <b>100%</b>",
+            f"╔══ <b>{HEADER_APPROVED}</b> ══╗",
+            "━━━━━━━━━━━━━━━━━━━━",
+            f"<code>{bar}  100%</code>",
             "",
-            f"• <b>Payment ID:</b> <code>{safe_pid}</code>",
+            f"▸ <b>Payment ID:</b> <code>{safe_pid}</code>",
         ]
         if safe_plan:
-            lines.append(f"• <b>Plan:</b> {safe_plan}")
+            lines.append(f"▸ <b>Plan:</b> {safe_plan}")
         if safe_amount:
-            lines.append(f"• <b>Amount:</b> {safe_amount}")
-        lines.append("• <b>Status:</b> <b>Approved ✅</b>")
+            lines.append(f"▸ <b>Amount:</b> {safe_amount}")
+        lines.append("▸ <b>Status:</b> <b>Approved — Plan Live ✅</b>")
         if safe_note:
             lines.extend(["", safe_note])
         return "\n".join(lines)
 
     if norm_status == "rejected":
         lines = [
-            "<b>❌ Payment Rejected</b>",
-            "━━━━━━━━━━━━━━━━━━",
-            f"• <b>Payment ID:</b> <code>{safe_pid}</code>",
+            f"╔══ <b>{HEADER_REJECTED}</b> ══╗",
+            "━━━━━━━━━━━━━━━━━━━━",
+            f"▸ <b>Payment ID:</b> <code>{safe_pid}</code>",
         ]
         if safe_plan:
-            lines.append(f"• <b>Plan:</b> {safe_plan}")
+            lines.append(f"▸ <b>Plan:</b> {safe_plan}")
         if safe_amount:
-            lines.append(f"• <b>Amount:</b> {safe_amount}")
-        lines.append("• <b>Status:</b> <b>Rejected ❌</b>")
+            lines.append(f"▸ <b>Amount:</b> {safe_amount}")
+        lines.append("▸ <b>Status:</b> <b>Rejected ❌</b>")
         lines.append("")
         if safe_note:
             lines.append(safe_note)
@@ -139,21 +147,22 @@ def format_payment_progress_text(
             )
         return "\n".join(lines)
 
-    pct = max(1, min(99, int(percent)))
+    pct = max(0, min(99, int(percent)))
     bar = format_block_progress_bar(pct)
+    header = HEADER_FINAL_HOLD if pct >= 99 else HEADER_PROCESSING
     stage = escape_html(stage_text or get_progress_stage_text(pct))
     lines = [
-        "<b>⚡ Your payment is currently processing...</b>",
-        "━━━━━━━━━━━━━━━━━━",
-        f"<code>{bar}</code> <b>{pct}%</b>",
+        f"╔══ <b>{header}</b> ══╗",
+        "━━━━━━━━━━━━━━━━━━━━",
+        f"<code>{bar}  {pct}%</code>",
         "",
-        f"• <b>Payment ID:</b> <code>{safe_pid}</code>",
+        f"▸ <b>Payment ID:</b> <code>{safe_pid}</code>",
     ]
     if safe_plan:
-        lines.append(f"• <b>Plan:</b> {safe_plan}")
+        lines.append(f"▸ <b>Plan:</b> {safe_plan}")
     if safe_amount:
-        lines.append(f"• <b>Amount:</b> {safe_amount}")
-    lines.append(f"• <b>Status:</b> <i>{stage}</i>")
+        lines.append(f"▸ <b>Amount:</b> {safe_amount}")
+    lines.append(f"▸ <b>Stage:</b> <i>{stage}</i>")
     if safe_note:
         lines.extend(["", safe_note])
     return "\n".join(lines)
@@ -267,38 +276,17 @@ async def _run_payment_progress(
     message_id: int,
     plan_label: str = "",
     amount_text: str = "",
-    stage1_delay: float = STAGE_1_STEP_DELAY_SECONDS,
-    stage2_total_seconds: float = STAGE_2_TOTAL_SECONDS,
-    stage2_initial_pause: float = STAGE_2_INITIAL_PAUSE_SECONDS,
+    schedule: Sequence[tuple[float, int, str]] = PROGRESS_SCHEDULE,
+    delay_scale: float = 1.0,
     repos: Any | None = None,
 ) -> None:
-    """Execute Stage 1 (12→50% fast) and Stage 2 (58→99% over 1 hour)."""
+    """Walk the exact 10-block schedule and hold at 99% until admin action."""
     try:
-        # Stage 1: immediate smooth animation to 50%
-        for pct in STAGE_1_STEPS:
-            if stage1_delay > 0:
-                await asyncio.sleep(stage1_delay)
-            text = format_payment_progress_text(
-                payment_id=payment_id,
-                percent=pct,
-                status="pending",
-                plan_label=plan_label,
-                amount_text=amount_text,
-            )
-            keep_going = await _safe_edit_progress_message(bot, chat_id, message_id, text)
-            if not keep_going:
-                return
-
-        # Brief pause at 50% before slow 1-hour milestone progression
-        if stage2_initial_pause > 0:
-            await asyncio.sleep(stage2_initial_pause)
-
-        # Stage 2: slow auto-progress 50% -> 99% over ~1 hour
-        step_count = len(STAGE_2_MILESTONES)
-        step_delay = (max(0.0, float(stage2_total_seconds)) / step_count) if step_count else 0.0
-        for pct in STAGE_2_MILESTONES:
-            if step_delay > 0:
-                await asyncio.sleep(step_delay)
+        scale = max(0.0, float(delay_scale))
+        for delay_seconds, pct, stage_label in schedule:
+            wait_s = max(0.0, float(delay_seconds)) * scale
+            if wait_s > 0:
+                await asyncio.sleep(wait_s)
             if repos is not None and hasattr(repos, "get_payment"):
                 try:
                     current = await repos.get_payment(payment_id)
@@ -310,6 +298,7 @@ async def _run_payment_progress(
                 payment_id=payment_id,
                 percent=pct,
                 status="pending",
+                stage_text=stage_label,
                 plan_label=plan_label,
                 amount_text=amount_text,
             )
@@ -334,12 +323,11 @@ def start_payment_progress_animation(
     message_id: int,
     plan_label: str = "",
     amount_text: str = "",
-    stage1_delay: float = STAGE_1_STEP_DELAY_SECONDS,
-    stage2_total_seconds: float = STAGE_2_TOTAL_SECONDS,
-    stage2_initial_pause: float = STAGE_2_INITIAL_PAUSE_SECONDS,
+    schedule: Sequence[tuple[float, int, str]] | None = None,
+    delay_scale: float = 1.0,
     repos: Any | None = None,
 ) -> asyncio.Task[None] | None:
-    """Launch (or replace) the background 3-stage progress animation task."""
+    """Launch (or replace) the background 10-block progress animation task."""
     pid = str(payment_id or "")
     if not pid or not chat_id or not message_id or bot is None:
         return None
@@ -349,6 +337,7 @@ def start_payment_progress_animation(
     except RuntimeError:
         logger.warning("No running event loop to start progress animation for %s", pid)
         return None
+    active_schedule = tuple(schedule) if schedule is not None else PROGRESS_SCHEDULE
     task = loop.create_task(
         _run_payment_progress(
             bot,
@@ -357,9 +346,8 @@ def start_payment_progress_animation(
             message_id=int(message_id),
             plan_label=plan_label,
             amount_text=amount_text,
-            stage1_delay=stage1_delay,
-            stage2_total_seconds=stage2_total_seconds,
-            stage2_initial_pause=stage2_initial_pause,
+            schedule=active_schedule,
+            delay_scale=delay_scale,
             repos=repos,
         )
     )

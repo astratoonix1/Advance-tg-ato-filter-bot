@@ -39,18 +39,18 @@ async def _render_settings(repos: DatabaseRepositories) -> tuple[str, object]:
     ai_on = bool(flags.get("ai_assistant_enabled", True))
     style_label = "Colorful" if style_mode == BUTTON_STYLE_COLORFUL else "Clean White"
     text = (
-        "<b>⚙️ Runtime Settings</b>\n\n"
-        f"• Maintenance Mode: <b>{'ON' if flags.get('maintenance_mode') else 'OFF'}</b>\n"
-        f"• Force-Subscribe: <b>{'ON' if flags.get('force_sub_enabled') else 'OFF'}</b>\n"
-        f"• Fuzzy Search: <b>{'ON' if flags.get('fuzzy_search_enabled', True) else 'OFF'}</b>\n"
-        f"• TMDB Poster: <b>{'ON' if tmdb_banner_on else 'OFF'}</b>\n"
-        f"• Protect Content: <b>{'ON' if protect_on else 'OFF'}</b>\n"
-        f"• AI Assistant: <b>{'ON' if ai_on else 'OFF'}</b>\n"
-        f"• Button Style: <b>{style_label}</b>\n"
-        f"• Update Channel Autopost: <b>{'ON' if autopost_on else 'OFF'}</b>\n"
-        f"• Free Daily Limit: <b>{flags.get('free_daily_search_limit', 3)}</b>\n"
-        f"• Premium Daily Limit: <b>{flags.get('premium_daily_search_limit', 250)}</b>\n"
-        f"• Results Per Page: <b>{flags.get('results_per_page', 8)}</b>\n\n"
+        "<b>⚙️ 𝗥𝗨𝗡𝗧𝗜𝗠𝗘 𝗦𝗘𝗧𝗧𝗜𝗡𝗚𝗦</b>\n━━━━━━━━━━━━━━━━\n"
+        f"▸ Maintenance Mode: <b>{'ON' if flags.get('maintenance_mode') else 'OFF'}</b>\n"
+        f"▸ Force-Subscribe: <b>{'ON' if flags.get('force_sub_enabled') else 'OFF'}</b>\n"
+        f"▸ Fuzzy Search: <b>{'ON' if flags.get('fuzzy_search_enabled', True) else 'OFF'}</b>\n"
+        f"▸ TMDB Poster: <b>{'ON' if tmdb_banner_on else 'OFF'}</b>\n"
+        f"▸ Protect Content: <b>{'ON' if protect_on else 'OFF'}</b>\n"
+        f"▸ AI Assistant: <b>{'ON' if ai_on else 'OFF'}</b>\n"
+        f"▸ Button Style: <b>{style_label}</b>\n"
+        f"▸ Update Channel Autopost: <b>{'ON' if autopost_on else 'OFF'}</b>\n"
+        f"▸ Free Daily Limit: <b>{flags.get('free_daily_search_limit', 3)}</b>\n"
+        f"▸ Premium Daily Limit: <b>{flags.get('premium_daily_search_limit', 250)}</b>\n"
+        f"▸ Results Per Page: <b>{flags.get('results_per_page', 8)}</b>\n\n"
         "Commands: <code>/maintenance on|off</code>, <code>/setowner name|username</code>, "
         "<code>/setprice plan_30d 199</code>, <code>/setwelcome &lt;text&gt;</code>, "
         "<code>/setabout &lt;text&gt;</code>, <code>/setlimit free|premium &lt;n&gt;</code>"
@@ -172,11 +172,11 @@ async def cb_review_movie_request(
     query = str(updated.get("query") or "Movie")
     badge = "✅ MARKED UPLOADED" if status == "uploaded" else "❌ DISMISSED"
     text = (
-        f"📩 <b>Movie Request — {badge}</b>\n\n"
-        f"• <b>Request ID:</b> <code>{escape_html(request_id)}</code>\n"
-        f"• <b>Movie / Query:</b> <b>{escape_html(query)}</b>\n"
-        f"• <b>User ID:</b> <code>{int(updated.get('user_id') or 0)}</code>\n"
-        f"• <b>Reviewed By:</b> <code>{callback.from_user.id}</code>"
+        f"<b>📩 𝗠𝗢𝗩𝗜𝗘 𝗥𝗘𝗤𝗨𝗘𝗦𝗧 — {badge}</b>\n━━━━━━━━━━━━━━━━\n"
+        f"▸ <b>Request ID:</b> <code>{escape_html(request_id)}</code>\n"
+        f"▸ <b>Movie / Query:</b> <b>{escape_html(query)}</b>\n"
+        f"▸ <b>User ID:</b> <code>{int(updated.get('user_id') or 0)}</code>\n"
+        f"▸ <b>Reviewed By:</b> <code>{callback.from_user.id}</code>"
     )
     await render_screen(callback, text=text, reply_markup=None, photo=None, preserve_media=True)
     await callback.answer(badge)

@@ -49,7 +49,8 @@ def format_movie_card(movie: dict[str, Any], *, available_files: int = 0, t: Any
         overview = overview[:477].rstrip() + "..."
 
     lines = [
-        f"🎬 <b>{title}</b> ({escape_html(year)})",
+        f"<b>🎬 {title}</b> ({escape_html(year)})",
+        "━━━━━━━━━━━━━━━━",
         tr(t, "movie_card_rating", "⭐ Rating: <b>{rating}/10</b>  |  🌐 Lang: <b>{lang}</b>", rating=f"{rating:.1f}", lang=lang),
     ]
     if runtime:

@@ -21,10 +21,10 @@ router = Router(name="admin_promos")
 _NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
 
 _USAGE = (
-    "🎟 <b>Usage:</b>\n"
+    "<b>🎟 𝗣𝗥𝗢𝗠𝗢 𝗖𝗢𝗗𝗘 𝗨𝗦𝗔𝗚𝗘</b>\n━━━━━━━━━━━━━━━━\n"
     "<code>/genpromo &lt;CODE&gt; &lt;TYPE&gt; &lt;VALUE&gt; &lt;MAX_USES&gt; &lt;EXPIRY_DAYS&gt;</code>\n\n"
-    "• <code>TYPE</code>: <code>searches</code> (Extra Top-Up) or <code>premium</code> (days)\n"
-    "• Examples:\n"
+    "▸ <code>TYPE</code>: <code>searches</code> (Extra Top-Up) or <code>premium</code> (days)\n"
+    "▸ Examples:\n"
     "  <code>/genpromo DIWALI10 searches 10 50 7</code>\n"
     "  <code>/genpromo TONNYFREE premium 3 25 5</code>"
 )
@@ -83,11 +83,11 @@ async def cmd_genpromo(message: Message, repos: DatabaseRepositories) -> None:
         else f"{doc['reward_value']} Day(s) of Premium"
     )
     await message.answer(
-        "✅ <b>Promo Code Created!</b>\n\n"
-        f"• Code: <code>{escape_html(doc['code'])}</code>\n"
-        f"• Reward: <b>{escape_html(reward_label)}</b>\n"
-        f"• Max Uses: <b>{doc['max_uses']}</b>\n"
-        f"• Expires: <b>{escape_html(format_datetime(doc.get('expires_at')))}</b>\n\n"
+        "<b>✅ 𝗣𝗥𝗢𝗠𝗢 𝗖𝗢𝗗𝗘 𝗖𝗥𝗘𝗔𝗧𝗘𝗗</b>\n━━━━━━━━━━━━━━━━\n"
+        f"▸ Code: <code>{escape_html(doc['code'])}</code>\n"
+        f"▸ Reward: <b>{escape_html(reward_label)}</b>\n"
+        f"▸ Max Uses: <b>{doc['max_uses']}</b>\n"
+        f"▸ Expires: <b>{escape_html(format_datetime(doc.get('expires_at')))}</b>\n\n"
         f"Users can redeem with: <code>/redeem {escape_html(doc['code'])}</code>",
         link_preview_options=_NO_PREVIEW,
     )

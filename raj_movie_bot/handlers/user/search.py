@@ -153,7 +153,7 @@ async def _enforce_force_sub_guard(
     prompt = tr(
         t,
         "force_sub_title",
-        "<b>Join Required Channels</b>\n\nPlease join the required channel(s) below first, then tap <b>🔄 Verify / Try Again</b>.",
+        "<b>🔒 𝗝𝗢𝗜𝗡 𝗥𝗘𝗤𝗨𝗜𝗥𝗘𝗗 𝗖𝗛𝗔𝗡𝗡𝗘𝗟𝗦</b>\n━━━━━━━━━━━━━━━━\nPlease join the required channel(s) below first, then tap <b>🔄 Verify / Try Again</b>.",
     )
     verify_label = tr(t, "btn_verify_join", "🔄 Verify / Try Again")
     kb = force_sub_keyboard(missing, verify_label, t=t)

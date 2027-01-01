@@ -96,16 +96,16 @@ async def _build_account_text(
         tr(t, "profile_title", "<b>👤 My Profile</b>"),
         "",
         tr(t, "profile_section_user", "<b>User Details</b>"),
-        tr(t, "profile_name", "• Name: <b>{name}</b>", name=escape_html(first_name)),
-        tr(t, "profile_id", "• User ID: <code>{user_id}</code>", user_id=user_id),
-        tr(t, "profile_lang", "• Language: <b>{lang}</b>", lang=lang_label),
+        tr(t, "profile_name", "▸ Name: <b>{name}</b>", name=escape_html(first_name)),
+        tr(t, "profile_id", "▸ User ID: <code>{user_id}</code>", user_id=user_id),
+        tr(t, "profile_lang", "▸ Language: <b>{lang}</b>", lang=lang_label),
         "",
         tr(t, "profile_section_credits", "<b>⚡ Credits Status</b>"),
     ]
 
     if tier_kind == "admin":
-        lines.append(tr(t, "profile_credits_admin", "• Credits: <b>Unlimited</b> (Admin)"))
-        lines.append(tr(t, "profile_credits_admin_spent", "• Credits Spent Today: <b>{spent}</b>", spent=used))
+        lines.append(tr(t, "profile_credits_admin", "▸ Credits: <b>Unlimited</b> (Admin)"))
+        lines.append(tr(t, "profile_credits_admin_spent", "▸ Credits Spent Today: <b>{spent}</b>", spent=used))
     else:
         bar = _build_progress_bar(used, limit)
         lines.append(tr(t, "profile_credits_bar", "<code>{bar}</code> <b>{used}/{limit}</b>", bar=bar, used=used, limit=limit))
@@ -120,39 +120,39 @@ async def _build_account_text(
 
     def _stream_status_line() -> str:
         if stream_mode == "topup":
-            return tr(t, "profile_stream_topup", "• Stream Online: <b>Unlocked</b> ({extra} bonus credits)", extra=extra)
+            return tr(t, "profile_stream_topup", "▸ Stream Online: <b>Unlocked</b> ({extra} bonus credits)", extra=extra)
         if stream_access["allowed"]:
-            return tr(t, "profile_stream_unlocked", "• Stream Online: <b>Unlocked</b> 📺")
-        return tr(t, "profile_stream_locked", "• Stream Online: <b>Locked</b> (Premium / Top-Up)")
+            return tr(t, "profile_stream_unlocked", "▸ Stream Online: <b>Unlocked</b> 📺")
+        return tr(t, "profile_stream_locked", "▸ Stream Online: <b>Locked</b> (Premium / Top-Up)")
 
     if tier_kind == "admin":
-        lines.append(tr(t, "profile_plan_name", "• Plan: <b>{plan_name}</b>", plan_name=plan_label))
-        lines.append(tr(t, "profile_plan_status_admin", "• Status: <b>Admin — Unlimited Credits</b> 🛡"))
+        lines.append(tr(t, "profile_plan_name", "▸ Plan: <b>{plan_name}</b>", plan_name=plan_label))
+        lines.append(tr(t, "profile_plan_status_admin", "▸ Status: <b>Admin — Unlimited Credits</b> 🛡"))
         lines.append(_stream_status_line())
     elif tier_kind == "premium" and is_trial:
         expiry = format_datetime(tier.get("expires_at")) if tier.get("expires_at") else "N/A"
         time_left = _compute_time_left_str(tier)
-        lines.append(tr(t, "profile_plan_name", "• Plan: <b>{plan_name}</b>", plan_name=plan_label))
-        lines.append(tr(t, "profile_plan_status_trial", "• Status: <b>🎁 Free Trial Active</b>"))
-        lines.append(tr(t, "profile_plan_time_left", "• Time Left: <b>{time_left}</b>", time_left=time_left))
-        lines.append(tr(t, "profile_plan_expiry", "• Expiry: <b>{expiry}</b>", expiry=expiry))
+        lines.append(tr(t, "profile_plan_name", "▸ Plan: <b>{plan_name}</b>", plan_name=plan_label))
+        lines.append(tr(t, "profile_plan_status_trial", "▸ Status: <b>🎁 Free Trial Active</b>"))
+        lines.append(tr(t, "profile_plan_time_left", "▸ Time Left: <b>{time_left}</b>", time_left=time_left))
+        lines.append(tr(t, "profile_plan_expiry", "▸ Expiry: <b>{expiry}</b>", expiry=expiry))
         lines.append(_stream_status_line())
     elif tier_kind == "premium":
         expiry = format_datetime(tier.get("expires_at")) if tier.get("expires_at") else "N/A"
         time_left = _compute_time_left_str(tier)
-        lines.append(tr(t, "profile_plan_name", "• Plan: <b>{plan_name}</b>", plan_name=plan_label))
-        lines.append(tr(t, "profile_plan_status_active", "• Status: <b>Active</b> ✅"))
-        lines.append(tr(t, "profile_plan_expiry", "• Expiry: <b>{expiry}</b>", expiry=expiry))
-        lines.append(tr(t, "profile_plan_time_left", "• Time Left: <b>{time_left}</b>", time_left=time_left))
+        lines.append(tr(t, "profile_plan_name", "▸ Plan: <b>{plan_name}</b>", plan_name=plan_label))
+        lines.append(tr(t, "profile_plan_status_active", "▸ Status: <b>Active</b> ✅"))
+        lines.append(tr(t, "profile_plan_expiry", "▸ Expiry: <b>{expiry}</b>", expiry=expiry))
+        lines.append(tr(t, "profile_plan_time_left", "▸ Time Left: <b>{time_left}</b>", time_left=time_left))
         lines.append(_stream_status_line())
     else:
         exhausted = remaining == 0 and extra == 0
-        lines.append(tr(t, "profile_plan_name", "• Plan: <b>{plan_name}</b>", plan_name=plan_label))
+        lines.append(tr(t, "profile_plan_name", "▸ Plan: <b>{plan_name}</b>", plan_name=plan_label))
         if exhausted:
-            lines.append(tr(t, "profile_plan_status_exhausted", "• Status: <b>Daily Quota Exhausted</b> ⛔"))
+            lines.append(tr(t, "profile_plan_status_exhausted", "▸ Status: <b>Daily Quota Exhausted</b> ⛔"))
         else:
-            lines.append(tr(t, "profile_plan_status_free", "• Status: <b>Free Plan</b>"))
-        lines.append(tr(t, "profile_plan_reset_note", "• Daily Credits Reset: <b>{reset_note}</b>", reset_note=reset_note))
+            lines.append(tr(t, "profile_plan_status_free", "▸ Status: <b>Free Plan</b>"))
+        lines.append(tr(t, "profile_plan_reset_note", "▸ Daily Credits Reset: <b>{reset_note}</b>", reset_note=reset_note))
         lines.append(_stream_status_line())
         if exhausted:
             lines.append("")
@@ -335,9 +335,9 @@ async def cmd_settings(message: Message, user_lang: str, t: Translator) -> None:
     text = tr(
         t,
         "settings_text",
-        "<b>User Settings</b>\n\n"
-        "• Current Language: <b>{lang}</b>\n"
-        "• Select a language below to update menus and alerts.",
+        "<b>⚙️ 𝗨𝗦𝗘𝗥 𝗦𝗘𝗧𝗧𝗜𝗡𝗚𝗦</b>\n━━━━━━━━━━━━━━━━\n"
+        "▸ Current Language: <b>{lang}</b>\n"
+        "▸ Select a language below to update menus and alerts.",
         lang=SUPPORTED_LANGUAGES.get(user_lang, "English"),
     )
     await message.answer(text, reply_markup=language_keyboard(user_lang, t), link_preview_options=_NO_PREVIEW)

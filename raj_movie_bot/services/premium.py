@@ -35,7 +35,7 @@ def format_quota_exceeded_text(limit: int, *, t: Any | None = None) -> str:
     return tr(
         t,
         "quota_exceeded_text",
-        "⛔ <b>Your free quota has expired.</b>\n"
+        "<b>⛔ 𝗤𝗨𝗢𝗧𝗔 𝗘𝗫𝗖𝗘𝗘𝗗𝗘𝗗</b>\n━━━━━━━━━━━━━━━━\n⛔ <b>Your free quota has expired.</b>\n"
         "You have used all <b>{limit}/{limit}</b> free requests for today. "
         "Please try again tomorrow (resets at {reset_note}), "
         "or upgrade to a Premium Plan for more daily searches.",

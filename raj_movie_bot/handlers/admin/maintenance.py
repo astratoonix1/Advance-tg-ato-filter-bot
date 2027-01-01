@@ -34,7 +34,7 @@ async def cmd_backup(message: Message, backup_manager: BackupManager, repos: Dat
     await message.answer_document(
         FSInputFile(info["path"], filename=info["filename"]),
         caption=(
-            f"💾 <b>Backup Created</b>\n"
+            f"<b>💾 𝗕𝗔𝗖𝗞𝗨𝗣 𝗖𝗥𝗘𝗔𝗧𝗘𝗗</b>\n━━━━━━━━━━━━━━━━\n"
             f"Docs: <b>{info['total_documents']}</b>\n"
             f"SHA-256: <code>{info['sha256'][:16]}...</code>"
         ),
@@ -66,7 +66,7 @@ async def cmd_restore(message: Message, backup_manager: BackupManager, repos: Da
     parts = (message.text or "").split()
     if len(parts) < 2:
         available = backup_manager.list_backups()[:5]
-        listing = "\n".join(f"• <code>{b['filename']}</code>" for b in available) or "No backups available."
+        listing = "\n".join(f"▸ <code>{b['filename']}</code>" for b in available) or "No backups available."
         await message.answer(f"Usage: <code>/restore &lt;filename&gt;</code>\n\nAvailable:\n{listing}")
         return
     try:
@@ -107,12 +107,12 @@ async def cmd_logs(message: Message, repos: DatabaseRepositories) -> None:
 async def cb_logs(callback: CallbackQuery, repos: DatabaseRepositories) -> None:
     db_logs = await repos.list_activity_logs(limit=12)
     body = "\n".join(
-        f"• [{escape_html(item.get('level', 'INFO'))}] {escape_html(item.get('message', ''))}"
+        f"▸ [{escape_html(item.get('level', 'INFO'))}] {escape_html(item.get('message', ''))}"
         for item in db_logs
     )
     await safe_edit_or_send(
         callback,
-        f"<b>📜 Activity Logs</b>\n\n{body or 'No events yet.'}"[:3900],
+        f"<b>📜 𝗔𝗖𝗧𝗜𝗩𝗜𝗧𝗬 𝗟𝗢𝗚𝗦</b>\n━━━━━━━━━━━━━━━━\n{body or 'No events yet.'}"[:3900],
         reply_markup=admin_back_keyboard(),
     )
     await callback.answer()

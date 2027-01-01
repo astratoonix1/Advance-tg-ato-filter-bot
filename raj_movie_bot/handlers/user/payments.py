@@ -145,7 +145,12 @@ async def _send_promo_audio(
         logger.warning("Unexpected error sending promo audio %s (%s: %s)", audio_name, type(exc).__name__, exc)
 
 
-OPTIONAL_UTR_FOLLOWUP_TEXT = "You haven't sent your UTR number yet. Please send it to us."
+OPTIONAL_UTR_FOLLOWUP_TEXT = (
+    "┌─ Optional Step ─────────┐\n"
+    "You haven't sent your UTR number yet.\n"
+    "Please send it to speed up verification.\n"
+    "└─────────────────────────┘"
+)
 _UTR_PREFIX_RE = re.compile(r"^(?:utr|ref|txn|reference)(?:\s*(?:id|no|number|#))?\s*[:\-]?\s*", re.IGNORECASE)
 
 
@@ -231,7 +236,7 @@ def _build_payment_caption(
             per_day=per_day,
             limit=limit,
         ),
-        *[f"• {escape_html(benefit)}" for benefit in benefits],
+        *[f"▸ {escape_html(benefit)}" for benefit in benefits],
     ]
     if upi_id:
         lines.append("\n" + tr(t, "upi_id_copy_label", upi_id=escape_html(upi_id)))
@@ -374,7 +379,7 @@ async def cmd_myplan(
             badge = "🎁 " if tier.get("is_trial") else ("💎 " if tier.get("is_premium") else "👤 ")
             summary = (
                 f"<b>{badge}Your Current Plan: {plan_name}</b>\n"
-                f"• Daily Search Limit: <b>{limit_str}</b>\n"
+                f"▸ Daily Search Limit: <b>{limit_str}</b>\n"
                 "━━━━━━━━━━━━━━━━━━\n\n"
             )
             text = summary + text
@@ -662,16 +667,16 @@ async def handle_payment_reference(
     if payment.get("payment_type") == "topup":
         plan_label = f"Search Top-Up (+{int(payment.get('topup_searches', 0))} searches)"
         detail_line = (
-            f"• Type: <b>Search Top-Up</b> (+{int(payment.get('topup_searches', 0))} searches)\n"
+            f"▸ Type: <b>Search Top-Up</b> (+{int(payment.get('topup_searches', 0))} searches)\n"
         )
     else:
         plan_label = f"{plan_id} ({payment['duration_days']} days)"
-        detail_line = f"• Plan: <b>{escape_html(plan_id)}</b> ({payment['duration_days']} days)\n"
+        detail_line = f"▸ Plan: <b>{escape_html(plan_id)}</b> ({payment['duration_days']} days)\n"
 
-    # Send stylish animated progress tracker message (Stage 1 starts at 1% -> 50%, then Stage 2 -> 99% over 1h)
+    # Send gateway-style 10-block animated progress tracker (starts at 0%, holds at 99% until admin action)
     initial_progress = format_payment_progress_text(
         payment_id=payment["payment_id"],
-        percent=1,
+        percent=0,
         status="pending",
         plan_label=plan_label,
         amount_text=amount_text,
@@ -716,13 +721,13 @@ async def handle_payment_reference(
 
     ref_display = escape_html(payment["reference_id"]) if payment.get("reference_id") else "Not provided yet (optional)"
     admin_alert = (
-        f"💳 <b>New Payment Verification Request</b>\n\n"
-        f"• Request ID: <code>{payment['payment_id']}</code>\n"
-        f"• User ID: <code>{message.from_user.id}</code>\n"
+        f"<b>💳 𝗡𝗘𝗪 𝗣𝗔𝗬𝗠𝗘𝗡𝗧 𝗩𝗘𝗥𝗜𝗙𝗜𝗖𝗔𝗧𝗜𝗢𝗡</b>\n━━━━━━━━━━━━━━━━\n"
+        f"▸ Request ID: <code>{payment['payment_id']}</code>\n"
+        f"▸ User ID: <code>{message.from_user.id}</code>\n"
         f"{detail_line}"
-        f"• Amount: <b>{escape_html(amount_text)}</b>\n"
-        f"• UTR / Reference: <code>{ref_display}</code>\n"
-        f"• Status: <b>PENDING MANUAL REVIEW</b>"
+        f"▸ Amount: <b>{escape_html(amount_text)}</b>\n"
+        f"▸ UTR / Reference: <code>{ref_display}</code>\n"
+        f"▸ Status: <b>PENDING MANUAL REVIEW</b>"
     )
     kb = admin_payment_review_keyboard(payment["payment_id"])
     for admin_id in settings.all_admin_ids:
@@ -785,14 +790,14 @@ async def handle_optional_utr(
 
     await message.answer(
         f"✅ UTR received and added to payment <code>{escape_html(payment_id)}</code>!\n"
-        f"• UTR: <code>{escape_html(utr)}</code>",
+        f"▸ UTR: <code>{escape_html(utr)}</code>",
         link_preview_options=_NO_PREVIEW,
     )
     admin_update = (
-        f"🔄 <b>Payment UTR Update</b>\n\n"
-        f"• Request ID: <code>{escape_html(payment_id)}</code>\n"
-        f"• User ID: <code>{user_id}</code>\n"
-        f"• UTR / Reference: <code>{escape_html(utr)}</code>"
+        f"<b>🔄 𝗣𝗔𝗬𝗠𝗘𝗡𝗧 𝗨𝗧𝗥 𝗨𝗣𝗗𝗔𝗧𝗘</b>\n━━━━━━━━━━━━━━━━\n"
+        f"▸ Request ID: <code>{escape_html(payment_id)}</code>\n"
+        f"▸ User ID: <code>{user_id}</code>\n"
+        f"▸ UTR / Reference: <code>{escape_html(utr)}</code>"
     )
     for admin_id in settings.all_admin_ids:
         try:

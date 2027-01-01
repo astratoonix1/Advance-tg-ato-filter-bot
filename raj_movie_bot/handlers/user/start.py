@@ -116,7 +116,7 @@ async def _send_and_delete_welcome_intro(
     return True
 
 _ADMIN_HELP_SECTION = (
-    "\n\n<b>Admin Commands</b>\n"
+    "\n\n<b>🛠 𝗔𝗗𝗠𝗜𝗡 𝗖𝗢𝗠𝗠𝗔𝗡𝗗𝗦</b>\n━━━━━━━━━━━━━━━━\n"
     "/admin — Open Admin Panel\n"
     "/stats — Bot &amp; database statistics\n"
     "/index &lt;channel_id&gt; &lt;start&gt; &lt;end&gt; — Index movie channel\n"

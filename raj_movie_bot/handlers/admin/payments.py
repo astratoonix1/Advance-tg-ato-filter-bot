@@ -38,18 +38,18 @@ async def cb_pending_payments(callback: CallbackQuery, repos: DatabaseRepositori
         return
     for pay in pending:
         if pay.get("payment_type") == "topup":
-            plan_line = f"• Type: <b>Search Top-Up</b> (+{int(pay.get('topup_searches', 0))} searches)\n"
+            plan_line = f"▸ Type: <b>Search Top-Up</b> (+{int(pay.get('topup_searches', 0))} searches)\n"
         else:
-            plan_line = f"• Plan: <b>{escape_html(pay['plan_id'])}</b> ({pay['duration_days']}d)\n"
+            plan_line = f"▸ Plan: <b>{escape_html(pay['plan_id'])}</b> ({pay['duration_days']}d)\n"
         ref_val = str(pay.get("reference_id") or pay.get("utr") or "").strip()
         ref_display = escape_html(ref_val) if ref_val else "Not provided"
         text = (
-            f"💳 <b>{escape_html(pay['payment_id'])}</b>\n"
-            f"• User: <code>{pay['user_id']}</code>\n"
+            f"<b>💳 𝗣𝗘𝗡𝗗𝗜𝗡𝗚 𝗣𝗔𝗬𝗠𝗘𝗡𝗧</b> · <code>{escape_html(pay['payment_id'])}</code>\n━━━━━━━━━━━━━━━━\n"
+            f"▸ User: <code>{pay['user_id']}</code>\n"
             f"{plan_line}"
-            f"• Amount: <b>{escape_html(pay['currency'])} {pay['amount']}</b>\n"
-            f"• UTR / Reference: <code>{ref_display}</code>\n"
-            f"• Status: <b>PENDING</b>"
+            f"▸ Amount: <b>{escape_html(pay['currency'])} {pay['amount']}</b>\n"
+            f"▸ UTR / Reference: <code>{ref_display}</code>\n"
+            f"▸ Status: <b>PENDING</b>"
         )
         if callback.message:
             await callback.message.answer(
@@ -91,8 +91,8 @@ async def cb_review_payment(
                 plan_label = f"Search Top-Up (+{added} searches)"
                 extra_note = (
                     f"🎉 Added <b>+{added}</b> searches to your wallet.\n"
-                    f"• Extra Top-Up Balance: <b>{new_balance}</b> searches\n"
-                    "• 📺 Stream Online: Unlocked (uses 1 balance per stream)"
+                    f"▸ Extra Top-Up Balance: <b>{new_balance}</b> searches\n"
+                    "▸ 📺 Stream Online: Unlocked (uses 1 balance per stream)"
                 )
                 await safe_edit_caption_or_text(
                     callback,
@@ -116,8 +116,8 @@ async def cb_review_payment(
                             int(updated["user_id"]),
                             f"🎉 Your payment <b>{payment_id}</b> has been verified and approved!\n"
                             f"Added <b>+{added}</b> searches to your wallet.\n"
-                            f"• Extra Top-Up Balance: <b>{new_balance}</b> searches\n"
-                            "• 📺 Stream Online: Unlocked (uses 1 balance per stream)",
+                            f"▸ Extra Top-Up Balance: <b>{new_balance}</b> searches\n"
+                            "▸ 📺 Stream Online: Unlocked (uses 1 balance per stream)",
                         )
                     except TelegramAPIError:
                         pass
@@ -126,9 +126,9 @@ async def cb_review_payment(
                 daily_limit = int(result.get("daily_search_limit", 0) or 0)
                 plan_label = f"{updated.get('plan_id', 'Premium')} ({updated.get('duration_days', 0)} days)"
                 stream_note = (
-                    f"\n• 📺 Stream Online: Up to <b>{daily_limit}/day</b> (uses your daily quota)"
+                    f"\n▸ 📺 Stream Online: Up to <b>{daily_limit}/day</b> (uses your daily quota)"
                     if daily_limit > 0
-                    else "\n• 📺 Stream Online: Unlocked (uses your daily quota)"
+                    else "\n▸ 📺 Stream Online: Unlocked (uses your daily quota)"
                 )
                 extra_note = f"🎉 Premium is now active until <b>{expiry}</b>.{stream_note}"
                 await safe_edit_caption_or_text(

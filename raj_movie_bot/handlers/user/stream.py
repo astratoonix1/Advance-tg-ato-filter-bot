@@ -144,7 +144,7 @@ async def cb_stream_online(
             )
             await callback.answer("Stream setup incomplete.", show_alert=False)
             await callback.message.answer(
-                "⚙️ <b>Stream Online Setup Incomplete (Admin Only)</b>\n\n"
+                "<b>⚙️ 𝗦𝗧𝗥𝗘𝗔𝗠 𝗦𝗘𝗧𝗨𝗣 𝗜𝗡𝗖𝗢𝗠𝗣𝗟𝗘𝗧𝗘 (𝗔𝗗𝗠𝗜𝗡)</b>\n━━━━━━━━━━━━━━━━\n"
                 f"{reason_line}"
                 f"Missing env var(s): <code>{escape_html(missing_text)}</code>\n"
                 f"{docker_tip}\n"

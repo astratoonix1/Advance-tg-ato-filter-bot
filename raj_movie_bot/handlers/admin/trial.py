@@ -73,10 +73,10 @@ async def _render_trial_screen(repos: DatabaseRepositories) -> tuple[str, object
     limit_text = f"{daily_limit} searches/day" if daily_limit > 0 else "Default Premium Daily Limit"
 
     text = (
-        "<b>🎁 Free Trial Control</b>\n\n"
-        f"• Status: <b>{status_text}</b>\n"
-        f"• Duration: <b>{duration_text}</b>\n"
-        f"• Daily Search Limit: <b>{limit_text}</b>\n\n"
+        "<b>🎁 𝗙𝗥𝗘𝗘 𝗧𝗥𝗜𝗔𝗟 𝗖𝗢𝗡𝗧𝗥𝗢𝗟</b>\n━━━━━━━━━━━━━━━━\n"
+        f"▸ Status: <b>{status_text}</b>\n"
+        f"▸ Duration: <b>{duration_text}</b>\n"
+        f"▸ Daily Search Limit: <b>{limit_text}</b>\n\n"
         "Select a duration unit below (<b>Minutes</b>, <b>Hours</b>, or <b>Days</b>), "
         "enter the duration, then choose or type the custom <b>daily search limit</b>.\n"
         "Eligible users without an active paid plan receive a one-time Free Trial automatically."
@@ -113,7 +113,7 @@ async def cb_trial_pick_unit(
     max_val = _UNIT_MAX[unit]
     example = "1" if unit == "minutes" else ("2" if unit == "hours" else "3")
     prompt = (
-        f"<b>🎁 Set Free Trial ({plural})</b>\n\n"
+        f"<b>🎁 𝗦𝗘𝗧 𝗙𝗥𝗘𝗘 𝗧𝗥𝗜𝗔𝗟 ({plural})</b>\n━━━━━━━━━━━━━━━━\n"
         f"Send a positive whole number of <b>{plural.lower()}</b> (1 to {max_val}).\n"
         f"Example: send <code>{example}</code> to activate a <b>{example} {plural[:-1] if example == '1' else plural}</b> Free Trial.\n\n"
         "Send /cancel to abort."
@@ -207,9 +207,9 @@ async def _finalize_trial_config(
     screen_text, kb = await _render_trial_screen(repos)
     confirmation = (
         "✅ <b>Free Trial updated and enabled!</b>\n"
-        f"• User ID / Scope: <b>All eligible users</b> (Admin: <code>{actor_id}</code>)\n"
-        f"• Duration: <b>{dur_label}</b>\n"
-        f"• Daily Search Limit: <b>{daily_limit} searches/day</b>\n\n"
+        f"▸ User ID / Scope: <b>All eligible users</b> (Admin: <code>{actor_id}</code>)\n"
+        f"▸ Duration: <b>{dur_label}</b>\n"
+        f"▸ Daily Search Limit: <b>{daily_limit} searches/day</b>\n\n"
         f"{screen_text}"
     )
     return True, confirmation, kb
@@ -220,7 +220,7 @@ def _build_limit_prompt(unit: str, value: int) -> str:
     unit_word = singular if value == 1 else plural
     presets_txt = ", ".join(str(n) for n in TRIAL_LIMIT_PRESETS)
     return (
-        f"<b>🎁 Step 2/2 — Daily Search Limit ({value} {unit_word})</b>\n\n"
+        f"<b>🎁 𝗦𝗧𝗘𝗣 𝟮/𝟮 — 𝗗𝗔𝗜𝗟𝗬 𝗦𝗘𝗔𝗥𝗖𝗛 𝗟𝗜𝗠𝗜𝗧 ({value} {unit_word})</b>\n━━━━━━━━━━━━━━━━\n"
         "<b>Is trial ke liye daily search limit kitna rakhna hai?</b>\n\n"
         f"Neeche quick button chuno ({presets_txt}) ya koi bhi custom positive number type karke bhejo "
         f"({_MIN_DAILY_LIMIT}–{_MAX_DAILY_LIMIT}).\n\n"

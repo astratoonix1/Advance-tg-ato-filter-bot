@@ -247,7 +247,7 @@ class TestStreamOnlineIntegration(unittest.TestCase):
         cb_free.message.answer.assert_awaited_once()
         sent_text = cb_free.message.answer.call_args.args[0]
         sent_kb = cb_free.message.answer.call_args.kwargs["reply_markup"]
-        self.assertIn("Stream Online", sent_text)
+        self.assertIn("𝗦𝗧𝗥𝗘𝗔𝗠 𝗢𝗡𝗟𝗜𝗡𝗘", sent_text)
         cbs = [btn.callback_data for row in sent_kb.inline_keyboard for btn in row]
         self.assertIn("menu:premium", cbs)
         self.assertIn("menu:topup", cbs)
@@ -704,7 +704,7 @@ class TestStreamOnlineIntegration(unittest.TestCase):
                 message=SimpleNamespace(answer=AsyncMock()),
             )
             await cb_stream_online(cb_block, repos, settings)
-            self.assertIn("Quota Exhausted", cb_block.message.answer.call_args.args[0])
+            self.assertIn("𝗤𝗨𝗢𝗧𝗔 𝗘𝗫𝗛𝗔𝗨𝗦𝗧𝗘𝗗", cb_block.message.answer.call_args.args[0])
 
             # Top-Up-only user (no Premium): strictly consumes extra_searches, NEVER Free daily quota
             extras[802] = 1
@@ -855,7 +855,7 @@ class TestStreamOnlineIntegration(unittest.TestCase):
                 message=SimpleNamespace(answer=AsyncMock()),
             )
             await cb_stream_online(cb3, repos, settings)
-            self.assertIn("Quota Exhausted", cb3.message.answer.call_args.args[0])
+            self.assertIn("𝗤𝗨𝗢𝗧𝗔 𝗘𝗫𝗛𝗔𝗨𝗦𝗧𝗘𝗗", cb3.message.answer.call_args.args[0])
             self.assertNotIn("Not available for Free users", cb3.message.answer.call_args.args[0])
 
             # Expired trial user is cleanly expired and blocked as locked

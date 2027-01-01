@@ -33,7 +33,7 @@ async def _format_channels(repos: DatabaseRepositories, settings: Settings) -> s
         lines.append("<b>DB_CHANNEL_IDS (from .env):</b>")
         for cid in env_db_ids:
             count = await repos.count_files_for_channel(cid)
-            lines.append(f"• <code>{cid}</code> · auto-index ON · {count} files")
+            lines.append(f"▸ <code>{cid}</code> · auto-index ON · {count} files")
         lines.append("")
 
     if settings.log_channel_id:
@@ -61,7 +61,7 @@ async def _format_channels(repos: DatabaseRepositories, settings: Settings) -> s
             state = "ON" if ch.get("enabled", True) else "OFF"
             file_count = await repos.count_files_for_channel(cid) if ctype == "source" else 0
             extra = f" · {file_count} files" if ctype == "source" else ""
-            lines.append(f"• <b>{title}</b> (<code>{cid}</code>)\n  Type: <code>{ctype}</code> · {state}{extra}")
+            lines.append(f"▸ <b>{title}</b> (<code>{cid}</code>)\n  Type: <code>{ctype}</code> · {state}{extra}")
     return "\n".join(lines)
 
 

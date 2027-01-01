@@ -58,7 +58,7 @@ async def cb_fonts_menu(
     prompt = tr(
         t,
         "font_prompt_text",
-        "<b>🔤 Font Style Generator</b>\n\n"
+        "<b>🔤 𝗙𝗢𝗡𝗧 𝗦𝗧𝗬𝗟𝗘 𝗚𝗘𝗡𝗘𝗥𝗔𝗧𝗢𝗥</b>\n━━━━━━━━━━━━━━━━\n"
         "Send any text (name, bio, caption, etc.) to convert it into stylish fonts.\n"
         "Send /cancel or tap Back to exit.",
     )

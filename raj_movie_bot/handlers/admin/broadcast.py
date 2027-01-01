@@ -71,10 +71,10 @@ def format_broadcast_summary(report: dict[str, Any]) -> str:
     groups_failed = int(report.get("groups_failed", 0) or 0)
     groups_blocked = int(report.get("groups_blocked", 0) or 0)
     return (
-        f"✅ <b>Broadcast Complete</b> (<code>{report['broadcast_id']}</code>)\n\n"
-        f"• Target: <b>{target_label}</b>\n"
-        f"• Users: <b>{users_sent} sent / {users_failed} failed</b> (blocked: {users_blocked})\n"
-        f"• Groups: <b>{groups_sent} sent / {groups_failed} failed</b> (kicked/blocked: {groups_blocked})"
+        f"<b>✅ 𝗕𝗥𝗢𝗔𝗗𝗖𝗔𝗦𝗧 𝗖𝗢𝗠𝗣𝗟𝗘𝗧𝗘</b> (<code>{report['broadcast_id']}</code>)\n━━━━━━━━━━━━━━━━\n"
+        f"▸ Target: <b>{target_label}</b>\n"
+        f"▸ Users: <b>{users_sent} sent / {users_failed} failed</b> (blocked: {users_blocked})\n"
+        f"▸ Groups: <b>{groups_sent} sent / {groups_failed} failed</b> (kicked/blocked: {groups_blocked})"
     )
 
 
@@ -90,7 +90,7 @@ async def _start_wizard_message(target: Message | CallbackQuery, state: FSMConte
         pending_button_title="",
     )
     prompt = (
-        "📣 <b>Broadcast Wizard — Step 1/6</b>\n\n"
+        "<b>📣 𝗕𝗥𝗢𝗔𝗗𝗖𝗔𝗦𝗧 𝗪𝗜𝗭𝗔𝗥𝗗 — 𝗦𝗧𝗘𝗣 𝟭/𝟲</b>\n━━━━━━━━━━━━━━━━\n"
         "Broadcast kisko bhejna hai?"
     )
     kb = broadcast_target_keyboard()
@@ -105,7 +105,7 @@ async def _start_wizard_message(target: Message | CallbackQuery, state: FSMConte
 async def _send_text_step(message: Message, state: FSMContext) -> None:
     await state.set_state(BroadcastWizard.waiting_text)
     await message.answer(
-        "📝 <b>Broadcast Wizard — Step 3/6</b>\n\n"
+        "<b>📝 𝗕𝗥𝗢𝗔𝗗𝗖𝗔𝗦𝗧 𝗪𝗜𝗭𝗔𝗥𝗗 — 𝗦𝗧𝗘𝗣 𝟯/𝟲</b>\n━━━━━━━━━━━━━━━━\n"
         "Ab broadcast ka message/caption likh kar bhejo (ya Skip dabao).",
         reply_markup=broadcast_skip_cancel_keyboard("text"),
     )
@@ -114,7 +114,7 @@ async def _send_text_step(message: Message, state: FSMContext) -> None:
 async def _send_button_prompt_step(message: Message, state: FSMContext) -> None:
     await state.set_state(BroadcastWizard.button_prompt)
     await message.answer(
-        "🔘 <b>Broadcast Wizard — Step 4/6</b>\n\n"
+        "<b>🔘 𝗕𝗥𝗢𝗔𝗗𝗖𝗔𝗦𝗧 𝗪𝗜𝗭𝗔𝗥𝗗 — 𝗦𝗧𝗘𝗣 𝟰/𝟲</b>\n━━━━━━━━━━━━━━━━\n"
         "Kya aap is broadcast mein koi Inline Button add karna chahte ho?",
         reply_markup=broadcast_button_prompt_keyboard(),
     )
@@ -161,7 +161,7 @@ async def _show_preview(message: Message, state: FSMContext) -> None:
     await state.set_state(BroadcastWizard.preview)
     target_label = _TARGET_LABELS.get(target, "Users Only")
     await message.answer(
-        f"👀 <b>Broadcast Preview — Step 6/6</b>\n"
+        f"<b>👀 𝗕𝗥𝗢𝗔𝗗𝗖𝗔𝗦𝗧 𝗣𝗥𝗘𝗩𝗜𝗘𝗪 — 𝗦𝗧𝗘𝗣 𝟲/𝟲</b>\n━━━━━━━━━━━━━━━━\n"
         f"Target: <b>{target_label}</b>\n"
         f"Buttons: <b>{len(buttons)}</b>\n\n"
         "Neeche exact preview hai 👇"
@@ -225,11 +225,11 @@ async def cmd_broadcast(
             forward=forward,
         )
         await status_msg.edit_text(
-            f"✅ <b>Broadcast Complete</b> (<code>{report['broadcast_id']}</code>)\n\n"
-            f"• Targets: <b>{report['total']}</b>\n"
-            f"• Delivered: <b>{report['sent']}</b>\n"
-            f"• Blocked: <b>{report['blocked']}</b>\n"
-            f"• Failed: <b>{report['failed']}</b>"
+            f"<b>✅ 𝗕𝗥𝗢𝗔𝗗𝗖𝗔𝗦𝗧 𝗖𝗢𝗠𝗣𝗟𝗘𝗧𝗘</b> (<code>{report['broadcast_id']}</code>)\n━━━━━━━━━━━━━━━━\n"
+            f"▸ Targets: <b>{report['total']}</b>\n"
+            f"▸ Delivered: <b>{report['sent']}</b>\n"
+            f"▸ Blocked: <b>{report['blocked']}</b>\n"
+            f"▸ Failed: <b>{report['failed']}</b>"
         )
         return
 
@@ -276,7 +276,7 @@ async def cb_broadcast_target(callback: CallbackQuery, state: FSMContext) -> Non
     if callback.message:
         await callback.message.answer(
             f"✅ Target selected: <b>{_TARGET_LABELS[target]}</b>\n\n"
-            "📸 <b>Broadcast Wizard — Step 2/6</b>\n"
+            "<b>📸 𝗕𝗥𝗢𝗔𝗗𝗖𝗔𝗦𝗧 𝗪𝗜𝗭𝗔𝗥𝗗 — 𝗦𝗧𝗘𝗣 𝟮/𝟲</b>\n━━━━━━━━━━━━━━━━\n"
             "Broadcast ke liye photo ya video bhejo (ya bina photo ke bhejne ke liye Skip dabao).",
             reply_markup=broadcast_skip_cancel_keyboard("media"),
         )
@@ -363,7 +363,7 @@ async def cb_broadcast_add_button(callback: CallbackQuery, state: FSMContext) ->
     await callback.answer()
     if callback.message:
         await callback.message.answer(
-            "✏️ <b>Step 5/6 — Button Title</b>\n\n"
+            "<b>✏️ 𝗦𝗧𝗘𝗣 𝟱/𝟲 — 𝗕𝗨𝗧𝗧𝗢𝗡 𝗧𝗜𝗧𝗟𝗘</b>\n━━━━━━━━━━━━━━━━\n"
             "Button ka title bhejo (e.g., <code>🚀 Start Tonny Bot</code>):",
             reply_markup=broadcast_cancel_only_keyboard(),
         )

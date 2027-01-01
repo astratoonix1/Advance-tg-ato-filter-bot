@@ -267,7 +267,7 @@ async def cmd_top(
     text = tr(
         t,
         "top_searches_text",
-        "🔥 <b>Top Searches</b>\n\n"
+        "<b>🔥 𝗧𝗢𝗣 𝗦𝗘𝗔𝗥𝗖𝗛𝗘𝗦</b>\n━━━━━━━━━━━━━━━━\n"
         "Pick a category below to explore trending, popular, latest, or top rated movies.",
     )
     await message.answer(text, reply_markup=top_searches_keyboard(t), link_preview_options=_NO_PREVIEW)
@@ -648,7 +648,7 @@ async def cb_get_file(
     header = tr(
         t,
         "getfile_selector_header",
-        "📥 <b>Select File / Quality</b>\n"
+        "<b>📥 𝗦𝗘𝗟𝗘𝗖𝗧 𝗙𝗜𝗟𝗘 / 𝗤𝗨𝗔𝗟𝗜𝗧𝗬</b>\n━━━━━━━━━━━━━━━━\n"
         "Movie: <b>{title}</b>\n"
         "Found <b>{count}</b> files · Page {page}/{total_pages}",
         title=escape_html(title or serialized[0]["title"]),
@@ -714,7 +714,7 @@ async def cb_get_file_page(
     header = tr(
         t,
         "getfile_selector_header",
-        "📥 <b>Select File / Quality</b>\n"
+        "<b>📥 𝗦𝗘𝗟𝗘𝗖𝗧 𝗙𝗜𝗟𝗘 / 𝗤𝗨𝗔𝗟𝗜𝗧𝗬</b>\n━━━━━━━━━━━━━━━━\n"
         "Movie: <b>{title}</b>\n"
         "Found <b>{count}</b> files · Page {page}/{total_pages}",
         title=escape_html(title),

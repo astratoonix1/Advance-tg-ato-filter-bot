@@ -4,7 +4,7 @@
 #                             Keep original copyright & creator credit intact.
 # ---------------------------------------------------------------------------
 
-"""Unit tests for screenshot-first payment flow, optional English UTR follow-up, and 3-stage progress tracker."""
+"""Unit tests for screenshot-first payment flow, boxed optional UTR follow-up, and 10-block gateway progress tracker."""
 
 from __future__ import annotations
 
@@ -27,8 +27,11 @@ from handlers.user.payments import (
 )
 from payments.workflow import PaymentWorkflow
 from services.payment_progress import (
-    STAGE_1_STEPS,
-    STAGE_2_MILESTONES,
+    HEADER_APPROVED,
+    HEADER_FINAL_HOLD,
+    HEADER_PROCESSING,
+    HEADER_REJECTED,
+    PROGRESS_SCHEDULE,
     cancel_payment_progress,
     finalize_payment_progress_message,
     format_block_progress_bar,
@@ -188,46 +191,68 @@ class _FakeMessage:
 
 
 class TestProgressBarAndFormatting(unittest.TestCase):
-    def test_progress_bar_exact_bounds(self) -> None:
-        bar_0 = format_block_progress_bar(0)
-        bar_1 = format_block_progress_bar(1)
-        bar_50 = format_block_progress_bar(50)
-        bar_99 = format_block_progress_bar(99)
-        bar_100 = format_block_progress_bar(100)
+    def test_exact_10_block_bars_and_schedule(self) -> None:
+        expected_bars = {
+            0: "░░░░░░░░░░",
+            10: "▓░░░░░░░░░",
+            20: "▓▓░░░░░░░░",
+            30: "▓▓▓░░░░░░░",
+            40: "▓▓▓▓░░░░░░",
+            50: "▓▓▓▓▓░░░░░",
+            60: "▓▓▓▓▓▓░░░░",
+            70: "▓▓▓▓▓▓▓░░░",
+            80: "▓▓▓▓▓▓▓▓░░",
+            90: "▓▓▓▓▓▓▓▓▓░",
+            99: "▓▓▓▓▓▓▓▓▓░",
+            100: "▓▓▓▓▓▓▓▓▓▓",
+        }
+        for pct, expected in expected_bars.items():
+            bar = format_block_progress_bar(pct)
+            self.assertEqual(len(bar), 10)
+            self.assertEqual(bar, expected, f"Mismatch at {pct}%")
 
-        self.assertEqual(len(bar_0), 20)
-        self.assertEqual(len(bar_1), 20)
-        self.assertEqual(len(bar_50), 20)
-        self.assertEqual(len(bar_99), 20)
-        self.assertEqual(len(bar_100), 20)
+        # Verify exact requested schedule timings and labels
+        self.assertEqual(
+            PROGRESS_SCHEDULE,
+            (
+                (10.0, 10, "Screenshot received"),
+                (30.0, 20, "Scanning payment proof"),
+                (60.0, 30, "Checking receiver details"),
+                (180.0, 40, "Matching transaction"),
+                (300.0, 50, "Cross-checking reference"),
+                (300.0, 60, "Syncing payment ledger"),
+                (600.0, 70, "Security audit check"),
+                (600.0, 80, "Queueing admin desk"),
+                (600.0, 90, "Almost ready for approval"),
+                (600.0, 99, "Admin final verification pending..."),
+            ),
+        )
 
-        self.assertEqual(bar_0, "░" * 20)
-        self.assertEqual(bar_1, "▓" + "░" * 19)
-        self.assertEqual(bar_50, "▓" * 10 + "░" * 10)
-        self.assertEqual(bar_99, "▓" * 19 + "░")
-        self.assertEqual(bar_100, "▓" * 20)
-
-    def test_progress_text_stages(self) -> None:
-        t_start = format_payment_progress_text(payment_id="PAY-1234", percent=1, status="pending")
-        self.assertIn("Your payment is currently processing...", t_start)
-        self.assertIn("1%", t_start)
-        self.assertIn("PAY-1234", t_start)
+    def test_gateway_headers_and_stage_text(self) -> None:
+        t_0 = format_payment_progress_text(payment_id="PAY-1234", percent=0, status="pending")
+        self.assertIn(HEADER_PROCESSING, t_0)
+        self.assertIn("░░░░░░░░░░  0%", t_0)
+        self.assertIn("Initializing request...", t_0)
+        self.assertIn("PAY-1234", t_0)
+        self.assertIn("▸", t_0)
+        self.assertIn("╔══", t_0)
 
         t_50 = format_payment_progress_text(payment_id="PAY-1234", percent=50, status="pending")
-        self.assertIn("50%", t_50)
-        self.assertIn("▓▓▓▓▓▓▓▓▓▓░░░░░░░░░░", t_50)
+        self.assertIn(HEADER_PROCESSING, t_50)
+        self.assertIn("▓▓▓▓▓░░░░░  50%", t_50)
+        self.assertIn("Cross-checking reference", t_50)
 
         t_99 = format_payment_progress_text(payment_id="PAY-1234", percent=99, status="pending")
-        self.assertIn("99%", t_99)
+        self.assertIn(HEADER_FINAL_HOLD, t_99)
+        self.assertIn("▓▓▓▓▓▓▓▓▓░  99%", t_99)
         self.assertIn("Admin final verification pending...", t_99)
 
         t_ok = format_payment_progress_text(payment_id="PAY-1234", percent=100, status="approved")
-        self.assertIn("▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓", t_ok)
-        self.assertIn("100%", t_ok)
-        self.assertIn("Approved", t_ok)
+        self.assertIn(HEADER_APPROVED, t_ok)
+        self.assertIn("▓▓▓▓▓▓▓▓▓▓  100%", t_ok)
 
         t_no = format_payment_progress_text(payment_id="PAY-1234", percent=0, status="rejected")
-        self.assertIn("Rejected", t_no)
+        self.assertIn(HEADER_REJECTED, t_no)
 
 
 class TestOptionalUTRFilter(unittest.TestCase):
@@ -307,10 +332,14 @@ class TestScreenshotFirstAndAdminReview(unittest.TestCase):
             self.assertEqual(pay["status_chat_id"], 5001)
             self.assertEqual(pay["status_message_id"], 700)
 
-            # Progress tracker sent first, then exact English optional UTR message
+            # Initial 0% gateway tracker sent first, then exact boxed English optional UTR prompt
             self.assertGreaterEqual(len(msg.replies), 2)
-            self.assertIn("Your payment is currently processing...", msg.replies[0])
+            self.assertIn(HEADER_PROCESSING, msg.replies[0])
+            self.assertIn("░░░░░░░░░░  0%", msg.replies[0])
+            self.assertIn("Initializing request...", msg.replies[0])
             self.assertEqual(msg.replies[1], OPTIONAL_UTR_FOLLOWUP_TEXT)
+            self.assertIn("┌─ Optional Step ─────────┐", msg.replies[1])
+            self.assertIn("speed up verification", msg.replies[1])
 
             # Admins received screenshot + notification immediately
             self.assertEqual(bot.send_photo.await_count, len(settings.all_admin_ids))
@@ -339,7 +368,7 @@ class TestScreenshotFirstAndAdminReview(unittest.TestCase):
 
         asyncio.run(_run())
 
-    def test_stage_animation_and_admin_approve_reject_finalize(self) -> None:
+    def test_exact_schedule_animation_and_admin_approve_reject_finalize(self) -> None:
         async def _run() -> None:
             repos = _FakeRepos()
             wf = PaymentWorkflow(repos)  # type: ignore[arg-type]
@@ -367,20 +396,19 @@ class TestScreenshotFirstAndAdminReview(unittest.TestCase):
                 payment_id=pid,
                 chat_id=6001,
                 message_id=901,
-                stage1_delay=0.0,
-                stage2_initial_pause=0.0,
-                stage2_total_seconds=0.0,
+                delay_scale=0.0,
                 repos=repos,
             )
             assert task is not None
             await task
 
-            # All Stage 1 + Stage 2 milestones edited cleanly ending at 99%
-            self.assertEqual(len(edited_texts), len(STAGE_1_STEPS) + len(STAGE_2_MILESTONES))
-            self.assertIn("12%", edited_texts[0])
-            self.assertIn("50%", edited_texts[3])
-            self.assertIn("99%", edited_texts[-1])
-            self.assertIn("Admin final verification pending...", edited_texts[-1])
+            # All 10 scheduled milestones executed cleanly ending at 99% hold header
+            self.assertEqual(len(edited_texts), len(PROGRESS_SCHEDULE))
+            for idx, (_, pct, label) in enumerate(PROGRESS_SCHEDULE):
+                self.assertIn(f"{pct}%", edited_texts[idx])
+                self.assertIn(label, edited_texts[idx])
+            self.assertIn(HEADER_FINAL_HOLD, edited_texts[-1])
+            self.assertIn("▓▓▓▓▓▓▓▓▓░  99%", edited_texts[-1])
 
             # Start another task and approve via admin callback -> cancels task & edits to 100%
             start_payment_progress_animation(
@@ -388,8 +416,7 @@ class TestScreenshotFirstAndAdminReview(unittest.TestCase):
                 payment_id=pid,
                 chat_id=6001,
                 message_id=901,
-                stage1_delay=10.0,
-                stage2_total_seconds=3600.0,
+                delay_scale=1.0,
             )
             self.assertTrue(has_active_progress(pid))
 
@@ -403,10 +430,8 @@ class TestScreenshotFirstAndAdminReview(unittest.TestCase):
                 await cb_review_payment(cb_ok, bot, wf)  # type: ignore[arg-type]
 
             self.assertFalse(has_active_progress(pid))
-            self.assertIn("100%", edited_texts[-1])
-            self.assertIn("▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓", edited_texts[-1])
-            self.assertIn("Approved", edited_texts[-1])
-            # No duplicate fallback DM needed since tracker edit succeeded
+            self.assertIn(HEADER_APPROVED, edited_texts[-1])
+            self.assertIn("▓▓▓▓▓▓▓▓▓▓  100%", edited_texts[-1])
             self.assertEqual(bot.send_message.await_count, 0)
 
             # Second payment -> admin reject cancels task & edits to Rejected
@@ -423,8 +448,7 @@ class TestScreenshotFirstAndAdminReview(unittest.TestCase):
                 payment_id=pid2,
                 chat_id=6002,
                 message_id=902,
-                stage1_delay=10.0,
-                stage2_total_seconds=3600.0,
+                delay_scale=1.0,
             )
             self.assertTrue(has_active_progress(pid2))
 
@@ -438,7 +462,7 @@ class TestScreenshotFirstAndAdminReview(unittest.TestCase):
                 await cb_review_payment(cb_no, bot, wf)  # type: ignore[arg-type]
 
             self.assertFalse(has_active_progress(pid2))
-            self.assertIn("Rejected", edited_texts[-1])
+            self.assertIn(HEADER_REJECTED, edited_texts[-1])
             self.assertEqual(bot.send_message.await_count, 0)
 
         asyncio.run(_run())
@@ -459,7 +483,6 @@ class TestScreenshotFirstAndAdminReview(unittest.TestCase):
                 return exc
 
         async def _run() -> None:
-            # Message deleted / not modified returns safely without crashing
             bot_deleted = SimpleNamespace(
                 edit_message_text=AsyncMock(side_effect=_make_bad_req("Bad Request: message to edit not found"))
             )
@@ -484,7 +507,6 @@ class TestScreenshotFirstAndAdminReview(unittest.TestCase):
             )
             self.assertTrue(ok_same)
 
-            # RetryAfter during background edit sleeps/retries cleanly without raising
             from services.payment_progress import _safe_edit_progress_message
 
             call_count = 0

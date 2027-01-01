@@ -132,9 +132,25 @@ FONT_STYLES: tuple[tuple[str, dict[int, str]], ...] = (
 )
 
 
+UI_DIVIDER = "━━━━━━━━━━━━━━━━"
+
+
 def to_bold_serif(text: str) -> str:
     """Convert ASCII letters and digits to Unicode Bold Serif, leaving all other characters intact."""
     return (text or "").translate(_BOLD_SERIF_TABLE)
+
+
+def to_bold_sans(text: str) -> str:
+    """Convert ASCII letters and digits to Unicode Bold Sans, leaving all other characters intact."""
+    return (text or "").translate(_BOLD_SANS_TABLE)
+
+
+def ui_header(emoji: str, title: str, divider: str = UI_DIVIDER) -> str:
+    """Build a uniform bold emoji + Bold Sans title header with clean divider."""
+    clean_emoji = (emoji or "").strip()
+    styled_title = to_bold_sans((title or "").strip().upper())
+    lead = f"{clean_emoji} " if clean_emoji else ""
+    return f"<b>{lead}{styled_title}</b>\n{divider}"
 
 
 def convert_all_fonts(text: str) -> list[tuple[str, str]]:
