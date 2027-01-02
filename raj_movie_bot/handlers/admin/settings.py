@@ -54,7 +54,7 @@ async def _render_settings(repos: DatabaseRepositories) -> tuple[str, object]:
         f"▸ Button Style: <b>{style_label}</b>\n"
         f"▸ Update Channel Autopost: <b>{'ON' if autopost_on else 'OFF'}</b>\n"
         f"▸ Free Daily Limit: <b>{flags.get('free_daily_search_limit', 3)}</b>\n"
-        f"▸ Premium Daily Limit: <b>{flags.get('premium_daily_search_limit', 250)}</b>\n"
+        f"▸ Premium Daily Limit: <b>{flags.get('premium_daily_search_limit', 30)}</b>\n"
         f"▸ Results Per Page: <b>{flags.get('results_per_page', 8)}</b>\n\n"
         "Commands: <code>/maintenance on|off</code>, <code>/setowner name|username</code>, "
         "<code>/setprice plan_30d 199</code>, <code>/setwelcome &lt;text&gt;</code>, "

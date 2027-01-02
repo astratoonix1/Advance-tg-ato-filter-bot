@@ -571,7 +571,7 @@ async def cmd_redeem(
     res = await repos.redeem_promo_code(
         user_id=message.from_user.id,
         code=parts[1].strip(),
-        default_premium_limit=int(getattr(settings, "premium_daily_search_limit", 250) or 250),
+        default_premium_limit=int(getattr(settings, "premium_daily_search_limit", 30) or 30),
     )
     if res.get("ok"):
         from services.cache import invalidate_user_caches
@@ -639,7 +639,7 @@ async def handle_redeem_code_input(
     res = await repos.redeem_promo_code(
         user_id=message.from_user.id,
         code=raw_code,
-        default_premium_limit=int(getattr(settings, "premium_daily_search_limit", 250) or 250),
+        default_premium_limit=int(getattr(settings, "premium_daily_search_limit", 30) or 30),
     )
     if res.get("ok"):
         from services.cache import invalidate_user_caches

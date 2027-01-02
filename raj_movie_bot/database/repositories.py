@@ -1705,7 +1705,7 @@ class DatabaseRepositories:
         *,
         user_id: int,
         code: str,
-        default_premium_limit: int = 250,
+        default_premium_limit: int = 30,
         now: datetime | None = None,
     ) -> dict[str, Any]:
         """Atomically validate and redeem a promo code once per user within max_uses & expiry."""
@@ -1749,7 +1749,7 @@ class DatabaseRepositories:
                 user_id=uid,
                 duration_days=rval,
                 plan_id=f"promo_{norm_code}",
-                daily_search_limit=max(1, int(default_premium_limit or 250)),
+                daily_search_limit=max(1, int(default_premium_limit or 30)),
                 granted_by=0,
             )
             return {

@@ -1169,13 +1169,13 @@ class TestFeaturesV5(unittest.TestCase):
             premium = PremiumService(repos, _make_settings())
 
             # Starter (plan_7d with stored 15) and Monthly (plan_30d with stored 20)
-            # ALWAYS receive at least settings.premium_daily_search_limit (250).
+            # receive at least settings.premium_daily_search_limit (default 30).
             for uid_p in (910, 920):
-                ok_p, info_p = await premium.consume_request(uid_p, handler="prem_min_250")
+                ok_p, info_p = await premium.consume_request(uid_p, handler="prem_min_30")
                 self.assertTrue(ok_p)
-                self.assertEqual(info_p["daily_limit"], 250)
+                self.assertEqual(info_p["daily_limit"], 30)
                 self.assertEqual(info_p["used_today"], 1)
-                self.assertEqual(info_p["remaining"], 249)
+                self.assertEqual(info_p["remaining"], 29)
 
             # Explicit per-env limit (e.g. 15) is enforced exactly when configured
             prem_15 = PremiumService(repos, _make_settings(premium_daily_search_limit=15))

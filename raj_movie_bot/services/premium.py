@@ -203,11 +203,11 @@ class PremiumService:
 
         raw_prem = flags.get("premium_daily_search_limit")
         if raw_prem is None:
-            raw_prem = self._settings.premium_daily_search_limit or 250
+            raw_prem = self._settings.premium_daily_search_limit or 30
         try:
             default_premium_limit = max(1, int(raw_prem))
         except (TypeError, ValueError):
-            default_premium_limit = 250
+            default_premium_limit = 30
         return free_limit, default_premium_limit
 
     async def _resolve_plan_name(self, plan_id: str) -> str:
@@ -296,7 +296,11 @@ class PremiumService:
                 raw_prem_limit = int(prem.get("daily_search_limit") or 0)
             except (TypeError, ValueError):
                 raw_prem_limit = 0
-            limit = max(default_premium_limit, raw_prem_limit)
+            # Clamp stale legacy 250 default stored on existing MongoDB docs down to the current configured limit
+            if raw_prem_limit <= 0 or (raw_prem_limit == 250 and default_premium_limit < 250):
+                limit = default_premium_limit
+            else:
+                limit = max(default_premium_limit, raw_prem_limit)
             plan_id = str(prem.get("plan_id", "premium"))
             plan_name = await self._resolve_plan_name(plan_id)
             expires_at = ensure_utc(prem.get("expires_at"))

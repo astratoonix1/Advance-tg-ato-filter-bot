@@ -1069,7 +1069,7 @@ async def cmd_add_premium(
     except ValueError:
         await message.answer("Days must be between 1 and 3650.")
         return
-    default_prem_limit = max(1, int(getattr(settings, "premium_daily_search_limit", 250) or 250))
+    default_prem_limit = max(1, int(getattr(settings, "premium_daily_search_limit", 30) or 30))
     daily_limit = (
         max(default_prem_limit, int(parts[3]))
         if len(parts) >= 4 and parts[3].isdigit()

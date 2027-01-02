@@ -236,7 +236,22 @@ async def consume_stream_quota(
             is_trial = active_trial is not None and not prem
             if not hasattr(repos, "try_consume_daily_usage"):
                 return True, {"source": "premium_legacy", "unlimited": True, "is_trial": is_trial}
-            default_prem_limit = max(1, int(getattr(settings, "premium_daily_search_limit", 250) or 250))
+            flags: dict[str, Any] = {}
+            if hasattr(repos, "get_setting") and callable(repos.get_setting):
+                try:
+                    raw_flags = await repos.get_setting("runtime_flags", {})
+                    if isinstance(raw_flags, dict):
+                        flags = raw_flags
+                except Exception:
+                    flags = {}
+            raw_flag_limit = flags.get("premium_daily_search_limit")
+            if raw_flag_limit is not None:
+                try:
+                    default_prem_limit = max(1, int(raw_flag_limit))
+                except (TypeError, ValueError):
+                    default_prem_limit = 30
+            else:
+                default_prem_limit = max(1, int(getattr(settings, "premium_daily_search_limit", 30) or 30))
             if is_trial:
                 raw_limit = (active_trial or {}).get("trial_daily_limit")
                 daily_limit = max(1, int(raw_limit or default_prem_limit))
@@ -245,7 +260,10 @@ async def consume_stream_quota(
                     raw_limit = int((prem or {}).get("daily_search_limit") or 0)
                 except (TypeError, ValueError):
                     raw_limit = 0
-                daily_limit = max(default_prem_limit, raw_limit)
+                if raw_limit <= 0 or (raw_limit == 250 and default_prem_limit < 250):
+                    daily_limit = default_prem_limit
+                else:
+                    daily_limit = max(default_prem_limit, raw_limit)
             ok, new_used = await repos.try_consume_daily_usage(uid, daily_limit, date_key=day)
             if ok:
                 return True, {
