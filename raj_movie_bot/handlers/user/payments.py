@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 import time
@@ -71,10 +72,15 @@ _NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
 _BOT_ROOT = Path(__file__).resolve().parents[2]
 _DEFAULT_UPI_ID = "rajdev9101@oksbi"
 _DEFAULT_QR_PATH = "assets/upi_qr.png"
-_PREMIUM_VOICE_PATH = _BOT_ROOT / "assets" / "raj.mp3"
-_TOPUP_VOICE_PATH = _BOT_ROOT / "assets" / "dev.mp3"
-_FREE_CREDITS_VOICE_PATH = _BOT_ROOT / "assets" / "free_credits.mp3"
+_AUDIO_DIR = _BOT_ROOT / "assets" / "audio"
+_PREMIUM_VOICE_PATH = _AUDIO_DIR / "premium_guide.mp3"
+_TOPUP_VOICE_PATH = _AUDIO_DIR / "topup_guide.mp3"
+_FREE_CREDITS_VOICE_PATH = _AUDIO_DIR / "bonus_redeem_offer.mp3"
+_VOICE_UNAVAILABLE_ALERT = "Audio guide abhi available nahi hai."
+_VOICE_DB_SETTINGS_KEY = "voice_guide_file_ids"
 _VOICE_FILE_ID_CACHE: dict[str, str] = {}
+_VOICE_FILE_ID_SIGS: dict[str, str] = {}
+_VOICE_SIG_MEMO: dict[tuple[str, int, int], str] = {}
 _VOICE_COOLDOWN_SECONDS = 600
 _VOICE_LAST_SENT_AT: dict[tuple[int, str], float] = {}
 
@@ -94,6 +100,91 @@ def _is_voice_on_cooldown(
     return (time.monotonic() - last_ts) < float(cooldown_seconds)
 
 
+def _compute_audio_sig(path: Path) -> str:
+    """Return a stable signature for an audio file so replaced files invalidate stale file_ids."""
+    resolved = str(path.resolve())
+    st = path.stat()
+    memo_key = (resolved, int(st.st_mtime_ns), int(st.st_size))
+    memo = _VOICE_SIG_MEMO.get(memo_key)
+    if memo:
+        return memo
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            digest.update(chunk)
+    sig = f"{path.name}:{int(st.st_size)}:{digest.hexdigest()[:16]}"
+    _VOICE_SIG_MEMO[memo_key] = sig
+    return sig
+
+
+async def _get_cached_voice_file_id(
+    cache_key: str,
+    file_sig: str,
+    repos: DatabaseRepositories | None = None,
+) -> str | None:
+    mem_id = _VOICE_FILE_ID_CACHE.get(cache_key)
+    if mem_id and _VOICE_FILE_ID_SIGS.get(cache_key) in (None, file_sig):
+        return mem_id
+    if mem_id and _VOICE_FILE_ID_SIGS.get(cache_key) != file_sig:
+        _VOICE_FILE_ID_CACHE.pop(cache_key, None)
+        _VOICE_FILE_ID_SIGS.pop(cache_key, None)
+
+    get_setting = getattr(repos, "get_setting", None)
+    if callable(get_setting):
+        try:
+            stored = await get_setting(_VOICE_DB_SETTINGS_KEY, {}) or {}
+            if isinstance(stored, dict):
+                entry = stored.get(Path(cache_key).name)
+                if isinstance(entry, dict) and entry.get("sig") == file_sig:
+                    fid = entry.get("file_id")
+                    if isinstance(fid, str) and fid:
+                        _VOICE_FILE_ID_CACHE[cache_key] = fid
+                        _VOICE_FILE_ID_SIGS[cache_key] = file_sig
+                        return fid
+        except Exception:
+            pass
+    return None
+
+
+async def _save_cached_voice_file_id(
+    cache_key: str,
+    file_sig: str,
+    file_id: str,
+    repos: DatabaseRepositories | None = None,
+) -> None:
+    _VOICE_FILE_ID_CACHE[cache_key] = file_id
+    _VOICE_FILE_ID_SIGS[cache_key] = file_sig
+    get_setting = getattr(repos, "get_setting", None)
+    set_setting = getattr(repos, "set_setting", None)
+    if callable(get_setting) and callable(set_setting):
+        try:
+            stored = await get_setting(_VOICE_DB_SETTINGS_KEY, {}) or {}
+            updated = dict(stored) if isinstance(stored, dict) else {}
+            updated[Path(cache_key).name] = {"file_id": file_id, "sig": file_sig}
+            await set_setting(_VOICE_DB_SETTINGS_KEY, updated)
+        except Exception:
+            pass
+
+
+async def _evict_cached_voice_file_id(
+    cache_key: str,
+    repos: DatabaseRepositories | None = None,
+) -> None:
+    _VOICE_FILE_ID_CACHE.pop(cache_key, None)
+    _VOICE_FILE_ID_SIGS.pop(cache_key, None)
+    get_setting = getattr(repos, "get_setting", None)
+    set_setting = getattr(repos, "set_setting", None)
+    if callable(get_setting) and callable(set_setting):
+        try:
+            stored = await get_setting(_VOICE_DB_SETTINGS_KEY, {}) or {}
+            if isinstance(stored, dict) and Path(cache_key).name in stored:
+                updated = dict(stored)
+                updated.pop(Path(cache_key).name, None)
+                await set_setting(_VOICE_DB_SETTINGS_KEY, updated)
+        except Exception:
+            pass
+
+
 async def _send_promo_audio(
     target: CallbackQuery | Message,
     *,
@@ -104,24 +195,29 @@ async def _send_promo_audio(
     user_id: int = 0,
     cooldown_seconds: int = _VOICE_COOLDOWN_SECONDS,
     audio_key: str = "",
-) -> None:
-    """Send a bundled MP3 voice guide with per-(user_id, audio_key) cooldown and file_id caching."""
+    repos: DatabaseRepositories | None = None,
+) -> bool:
+    """Send a bundled MP3 voice guide with per-(user_id, audio_key) cooldown and memory+DB file_id caching."""
     msg = target if isinstance(target, Message) else getattr(target, "message", target)
     if msg is None or not hasattr(msg, "answer_audio"):
-        return
+        return False
     if not path.is_file() or path.stat().st_size <= 0:
         logger.warning("Promo audio missing at %s; skipping voice send.", path)
-        return
+        return False
 
     from_user = getattr(target, "from_user", None)
     uid = int(user_id or getattr(from_user, "id", 0) or 0)
     audio_name = str(audio_key or path.name)
     if _is_voice_on_cooldown(uid, audio_name, cooldown_seconds):
         logger.debug("Skipping promo audio %s for user=%s (cooldown active).", audio_name, uid)
-        return
+        return False
 
     cache_key = str(path.resolve())
-    cached_id = _VOICE_FILE_ID_CACHE.get(cache_key)
+    try:
+        file_sig = _compute_audio_sig(path)
+    except OSError:
+        return False
+    cached_id = await _get_cached_voice_file_id(cache_key, file_sig, repos=repos)
     audio_source: str | FSInputFile = cached_id if cached_id else FSInputFile(cache_key)
     try:
         sent = await msg.answer_audio(
@@ -133,7 +229,7 @@ async def _send_promo_audio(
         sent_audio = getattr(sent, "audio", None)
         sent_file_id = getattr(sent_audio, "file_id", None)
         if not cached_id and isinstance(sent_file_id, str) and sent_file_id:
-            _VOICE_FILE_ID_CACHE[cache_key] = sent_file_id
+            await _save_cached_voice_file_id(cache_key, file_sig, sent_file_id, repos=repos)
         if uid > 0 and cooldown_seconds > 0:
             _VOICE_LAST_SENT_AT[(uid, audio_name)] = time.monotonic()
         sent_chat = getattr(sent, "chat", None) or getattr(msg, "chat", None)
@@ -147,12 +243,75 @@ async def _send_promo_audio(
                 sent_msg_id,
                 delay_seconds=AUDIO_AUTO_DELETE_SECONDS,
             )
+        return True
     except (TelegramAPIError, OSError) as exc:
         if cached_id:
-            _VOICE_FILE_ID_CACHE.pop(cache_key, None)
+            await _evict_cached_voice_file_id(cache_key, repos=repos)
         logger.warning("Failed to send promo audio %s (%s: %s)", audio_name, type(exc).__name__, exc)
+        return False
     except Exception as exc:
         logger.warning("Unexpected error sending promo audio %s (%s: %s)", audio_name, type(exc).__name__, exc)
+        return False
+
+
+def _resolve_voice_guide(guide_key: str, t: Translator | None) -> tuple[Path, str, str, str] | None:
+    key = (guide_key or "").strip().lower()
+    if key == "premium":
+        return (
+            _PREMIUM_VOICE_PATH,
+            "Premium Plans & Stream Online Guide",
+            tr(t, "voice_guide_premium_caption"),
+            "premium_guide.mp3",
+        )
+    if key == "topup":
+        return (
+            _TOPUP_VOICE_PATH,
+            "Search Top-Up Wallet Guide",
+            tr(t, "voice_guide_topup_caption"),
+            "topup_guide.mp3",
+        )
+    if key in ("bonus", "free_credits", "redeem", "offer"):
+        return (
+            _FREE_CREDITS_VOICE_PATH,
+            "Bonus Credits, Redeem & Lucky Offer Guide",
+            tr(t, "voice_guide_free_credits_caption"),
+            "bonus_redeem_offer.mp3",
+        )
+    return None
+
+
+@router.callback_query(F.data.startswith("voice:"))
+async def cb_voice_guide(
+    callback: CallbackQuery,
+    repos: DatabaseRepositories,
+    t: Translator | None = None,
+) -> None:
+    """On-demand Voice Guide button handler with memory+DB file_id cache and safe missing-file alert."""
+    parts = parse_callback_data(callback.data, "voice")
+    guide_key = parts[0] if parts else ""
+    spec = _resolve_voice_guide(guide_key, t)
+    if spec is None:
+        await callback.answer(_VOICE_UNAVAILABLE_ALERT, show_alert=True)
+        return
+    path, title, caption, audio_key = spec
+    if not path.is_file() or path.stat().st_size <= 0:
+        logger.warning("Requested voice guide missing: %s", path)
+        await callback.answer(_VOICE_UNAVAILABLE_ALERT, show_alert=True)
+        return
+    ok = await _send_promo_audio(
+        callback,
+        path=path,
+        title=title,
+        performer="Raj Dev",
+        caption=caption,
+        cooldown_seconds=0,
+        audio_key=audio_key,
+        repos=repos,
+    )
+    if ok:
+        await callback.answer("🎧 Voice Guide bhej raha hoon...")
+    else:
+        await callback.answer(_VOICE_UNAVAILABLE_ALERT, show_alert=True)
 
 
 OPTIONAL_UTR_FOLLOWUP_TEXT = (
@@ -489,6 +648,7 @@ async def cmd_myplan(
         performer="Raj Dev",
         caption=tr(t, "voice_guide_premium_caption"),
         cooldown_seconds=int(getattr(settings, "voice_guide_cooldown_seconds", _VOICE_COOLDOWN_SECONDS)),
+        repos=repos,
     )
 
 
@@ -521,6 +681,7 @@ async def cb_premium_menu(
         performer="Raj Dev",
         caption=tr(t, "voice_guide_premium_caption"),
         cooldown_seconds=int(getattr(settings, "voice_guide_cooldown_seconds", _VOICE_COOLDOWN_SECONDS)),
+        repos=repos,
     )
 
 
@@ -587,6 +748,7 @@ async def cb_topup_menu(
         performer="Raj Dev",
         caption=tr(t, "voice_guide_topup_caption"),
         cooldown_seconds=int(getattr(settings, "voice_guide_cooldown_seconds", _VOICE_COOLDOWN_SECONDS)),
+        repos=repos,
     )
 
 

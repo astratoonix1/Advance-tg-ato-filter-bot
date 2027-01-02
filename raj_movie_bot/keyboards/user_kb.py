@@ -280,6 +280,7 @@ def free_credits_keyboard(*, from_file: bool = False, t: Translator | None = Non
             ],
             [
                 InlineKeyboardButton(text=tr(t, "btn_info_rules", "ℹ️ Info & Rules"), callback_data="menu:free_credits_info", style=STYLE_BLUE),
+                InlineKeyboardButton(text=tr(t, "btn_voice_guide", "🎧 Voice Guide"), callback_data="voice:bonus", style=STYLE_BLUE),
             ],
             [footer_btn],
         ]
@@ -890,7 +891,10 @@ def plans_keyboard(plans: Sequence[dict[str, Any]], t: Translator) -> InlineKeyb
             ]
         )
     rows.append([InlineKeyboardButton(text=tr(t, "btn_topup", "⚡ Search Top-Up"), callback_data="menu:topup", style=STYLE_BLUE)])
-    rows.append([InlineKeyboardButton(text=tr(t, "btn_free_credits", "🎁 Free Credits"), callback_data="menu:free_credits", style=STYLE_GREEN)])
+    rows.append([
+        InlineKeyboardButton(text=tr(t, "btn_free_credits", "🎁 Free Credits"), callback_data="menu:free_credits", style=STYLE_GREEN),
+        InlineKeyboardButton(text=tr(t, "btn_voice_guide", "🎧 Voice Guide"), callback_data="voice:premium", style=STYLE_BLUE),
+    ])
     rows.append([InlineKeyboardButton(text=tr(t, "btn_back_to_menu", "⬅️ Back to Menu"), callback_data="menu:home", style=STYLE_BLUE)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -909,7 +913,10 @@ def topup_keyboard(packs: Sequence[dict[str, Any]], *, t: Translator | None = No
                 )
             ]
         )
-    rows.append([InlineKeyboardButton(text=tr(t, "btn_back", "⬅️ Back"), callback_data="menu:premium", style=STYLE_BLUE)])
+    rows.append([
+        InlineKeyboardButton(text=tr(t, "btn_voice_guide", "🎧 Voice Guide"), callback_data="voice:topup", style=STYLE_BLUE),
+        InlineKeyboardButton(text=tr(t, "btn_back", "⬅️ Back"), callback_data="menu:premium", style=STYLE_BLUE),
+    ])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 

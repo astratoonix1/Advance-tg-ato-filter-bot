@@ -33,52 +33,126 @@ def is_media_message(message: Any) -> bool:
 
 # --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
+_UNEDITABLE_MARKERS = (
+    "message to edit not found",
+    "message can't be edited",
+    "message_id_invalid",
+    "there is no text in the message to edit",
+    "there is no caption in the message to edit",
+    "media_caption_too_long",
+    "chat_write_forbidden",
+)
+
+
+def _is_uneditable_error(err: str) -> bool:
+    low = err.lower()
+    return any(marker in low for marker in _UNEDITABLE_MARKERS)
+
+
+async def _call_edit_method(fn: Any, **kwargs: Any) -> Any:
+    try:
+        return await fn(**kwargs)
+    except TypeError:
+        kwargs_no_pm = {k: v for k, v in kwargs.items() if k != "parse_mode"}
+        return await fn(**kwargs_no_pm)
+
+
+async def _send_fallback_answer(
+    message: Any,
+    text: str,
+    *,
+    reply_markup: Any | None,
+    parse_mode: str,
+) -> Any:
+    kwargs: dict[str, Any] = {
+        "reply_markup": reply_markup,
+        "link_preview_options": _NO_PREVIEW,
+        "parse_mode": parse_mode,
+    }
+    try:
+        return await message.answer(text, **kwargs)
+    except TypeError:
+        kwargs.pop("parse_mode", None)
+        return await message.answer(text, **kwargs)
+
+
+async def safe_edit_callback(
+    callback: CallbackQuery,
+    text: str,
+    *,
+    reply_markup: Any | None = None,
+    parse_mode: str = "HTML",
+) -> Any:
+    """Edit the tapped callback message in-place (caption for media, text for text-only).
+
+    - Photo/video/document/animation messages: tries ``edit_caption(...)`` first.
+    - Text-only messages: tries ``edit_text(...)`` first.
+    - ``"message is not modified"``: ignored cleanly without sending a new message.
+    - Falls back to ``message.answer(...)`` ONLY when the message is deleted/uneditable
+      (or when a media caption exceeds Telegram's 1024-char limit).
+    """
+    reply_markup = apply_button_style_mode(reply_markup)
+    message = getattr(callback, "message", None)
+    if not message:
+        return None
+
+    is_media = is_media_message(message)
+    if is_media and len(text) <= 1024:
+        try:
+            return await _call_edit_method(
+                message.edit_caption,
+                caption=text,
+                reply_markup=reply_markup,
+                parse_mode=parse_mode,
+            )
+        except TelegramBadRequest as exc:
+            err = str(exc).lower()
+            if "message is not modified" in err:
+                return message
+            if _is_uneditable_error(err):
+                return await _send_fallback_answer(message, text, reply_markup=reply_markup, parse_mode=parse_mode)
+            raise
+        except TelegramAPIError:
+            return await _send_fallback_answer(message, text, reply_markup=reply_markup, parse_mode=parse_mode)
+
+    if is_media and len(text) > 1024:
+        return await _send_fallback_answer(message, text, reply_markup=reply_markup, parse_mode=parse_mode)
+
+    try:
+        return await _call_edit_method(
+            message.edit_text,
+            text=text,
+            reply_markup=reply_markup,
+            parse_mode=parse_mode,
+            link_preview_options=_NO_PREVIEW,
+        )
+    except TelegramBadRequest as exc:
+        err = str(exc).lower()
+        if "message is not modified" in err:
+            return message
+        if _is_uneditable_error(err):
+            return await _send_fallback_answer(message, text, reply_markup=reply_markup, parse_mode=parse_mode)
+        raise
+    except TelegramAPIError:
+        return await _send_fallback_answer(message, text, reply_markup=reply_markup, parse_mode=parse_mode)
+
+
 async def safe_edit_or_send(
     callback: CallbackQuery,
     text: str,
     *,
     reply_markup: Any | None = None,
     delete_media: bool = True,
+    parse_mode: str = "HTML",
 ) -> Any:
-    """Safely navigate from a callback button to a text screen and return the rendered Message.
-
-    Fixes Telegram's 'there is no text in the message to edit' error when pressing
-    Main Menu / Back from photo or document messages (such as /developer or TMDB cards),
-    and silently ignores 'message is not modified' on repeated taps.
-    """
-    from utils.ui import render_screen
-
-    reply_markup = apply_button_style_mode(reply_markup)
-    message = callback.message
-    if not message:
-        return None
-
-    if delete_media:
-        return await render_screen(
-            callback,
-            text=text,
-            reply_markup=reply_markup,
-            photo=None,
-            disable_preview=True,
-            preserve_media=True,
-        )
-
-    if is_media_message(message):
-        return await message.answer(text, reply_markup=reply_markup, link_preview_options=_NO_PREVIEW)
-
-    try:
-        return await message.edit_text(text, reply_markup=reply_markup, link_preview_options=_NO_PREVIEW)
-    except TelegramBadRequest as exc:
-        err = str(exc).lower()
-        if "message is not modified" in err:
-            return message
-        if (
-            "there is no text in the message to edit" in err
-            or "message can't be edited" in err
-            or "message to edit not found" in err
-        ):
-            return await message.answer(text, reply_markup=reply_markup, link_preview_options=_NO_PREVIEW)
-        raise
+    """Safely edit a callback navigation screen in-place (never spams extra messages)."""
+    del delete_media
+    return await safe_edit_callback(
+        callback,
+        text,
+        reply_markup=reply_markup,
+        parse_mode=parse_mode,
+    )
 
 
 async def safe_edit_caption_or_text(
@@ -86,23 +160,15 @@ async def safe_edit_caption_or_text(
     text: str,
     *,
     reply_markup: Any | None = None,
+    parse_mode: str = "HTML",
 ) -> None:
     """Update either a media caption (e.g. payment proof photo) or plain text message."""
-    reply_markup = apply_button_style_mode(reply_markup)
-    message = callback.message
-    if not message:
-        return
-
-    try:
-        if is_media_message(message):
-            await message.edit_caption(caption=text, reply_markup=reply_markup)
-        else:
-            await message.edit_text(text, reply_markup=reply_markup, link_preview_options=_NO_PREVIEW)
-    except TelegramBadRequest as exc:
-        err = str(exc).lower()
-        if "message is not modified" in err:
-            return
-        await message.answer(text, reply_markup=reply_markup, link_preview_options=_NO_PREVIEW)
+    await safe_edit_callback(
+        callback,
+        text,
+        reply_markup=reply_markup,
+        parse_mode=parse_mode,
+    )
 
 
 LIKE_REACTION_EMOJIS: tuple[str, ...] = (

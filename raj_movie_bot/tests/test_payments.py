@@ -256,7 +256,8 @@ class TestPaymentsWorkflow(unittest.TestCase):
 
         tu_kb = topup_keyboard(TOPUP_PACKS)
         tu_buttons = [(b.text, b.callback_data) for row in tu_kb.inline_keyboard for b in row]
-        self.assertEqual(len(tu_buttons), 8)
+        self.assertEqual(len(tu_buttons), 9)
+        self.assertIn(("🎧 Voice Guide", "voice:topup"), tu_buttons)
         self.assertEqual(tu_buttons[-1], ("⬅️ Back", "menu:premium"))
 
         async def run() -> None:
@@ -384,45 +385,45 @@ class TestPaymentsWorkflow(unittest.TestCase):
             with patch("handlers.user.payments.safe_edit_or_send", new=AsyncMock()), patch(
                 "handlers.user.payments.render_screen", new=AsyncMock()
             ):
-                # First click sends raj.mp3 and starts 600s cooldown for (1, "raj.mp3")
+                # First click sends premium_guide.mp3 and starts 600s cooldown for (1, "premium_guide.mp3")
                 await cb_premium_menu(cb_prem, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
                 # Immediate repeat click on Premium is blocked
                 await cb_premium_menu(cb_prem, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
-                # Immediately opening Top-Up is NOT blocked and sends dev.mp3
+                # Immediately opening Top-Up is NOT blocked and sends topup_guide.mp3
                 await cb_topup_menu(cb_top, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
                 # Immediate repeat click on Top-Up is blocked
                 await cb_topup_menu(cb_top, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
                 self.assertEqual(msg_prem.answer_audio.await_count, 1)
                 self.assertEqual(msg_top.answer_audio.await_count, 1)
-                self.assertIn((1, "raj.mp3"), _VOICE_LAST_SENT_AT)
-                self.assertIn((1, "dev.mp3"), _VOICE_LAST_SENT_AT)
+                self.assertIn((1, "premium_guide.mp3"), _VOICE_LAST_SENT_AT)
+                self.assertIn((1, "topup_guide.mp3"), _VOICE_LAST_SENT_AT)
 
                 # Before 600s elapses, both remain blocked
-                _VOICE_LAST_SENT_AT[(1, "raj.mp3")] -= 590.0
-                _VOICE_LAST_SENT_AT[(1, "dev.mp3")] -= 590.0
+                _VOICE_LAST_SENT_AT[(1, "premium_guide.mp3")] -= 590.0
+                _VOICE_LAST_SENT_AT[(1, "topup_guide.mp3")] -= 590.0
                 await cb_premium_menu(cb_prem, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
                 await cb_topup_menu(cb_top, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
                 self.assertEqual(msg_prem.answer_audio.await_count, 1)
                 self.assertEqual(msg_top.answer_audio.await_count, 1)
 
-                # Once raj.mp3 600s cooldown expires, Premium reuses cached FID_RAJ while Top-Up stays blocked
-                _VOICE_LAST_SENT_AT[(1, "raj.mp3")] -= 11.0
+                # Once premium_guide.mp3 600s cooldown expires, Premium reuses cached FID_RAJ while Top-Up stays blocked
+                _VOICE_LAST_SENT_AT[(1, "premium_guide.mp3")] -= 11.0
                 await cb_premium_menu(cb_prem, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
                 await cb_topup_menu(cb_top, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
                 self.assertEqual(msg_prem.answer_audio.await_count, 2)
                 self.assertEqual(msg_top.answer_audio.await_count, 1)
                 first_audio = msg_prem.answer_audio.call_args_list[0].kwargs["audio"]
                 second_audio = msg_prem.answer_audio.call_args_list[1].kwargs["audio"]
-                self.assertTrue(hasattr(first_audio, "path") and str(first_audio.path).endswith("raj.mp3"))
+                self.assertTrue(hasattr(first_audio, "path") and str(first_audio.path).endswith("premium_guide.mp3"))
                 self.assertEqual(second_audio, "FID_RAJ")
 
-                # Once dev.mp3 600s cooldown expires, Top-Up reuses cached FID_DEV
-                _VOICE_LAST_SENT_AT[(1, "dev.mp3")] -= 11.0
+                # Once topup_guide.mp3 600s cooldown expires, Top-Up reuses cached FID_DEV
+                _VOICE_LAST_SENT_AT[(1, "topup_guide.mp3")] -= 11.0
                 await cb_topup_menu(cb_top, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
                 self.assertEqual(msg_top.answer_audio.await_count, 2)
                 first_top = msg_top.answer_audio.call_args_list[0].kwargs["audio"]
                 second_top = msg_top.answer_audio.call_args_list[1].kwargs["audio"]
-                self.assertTrue(hasattr(first_top, "path") and str(first_top.path).endswith("dev.mp3"))
+                self.assertTrue(hasattr(first_top, "path") and str(first_top.path).endswith("topup_guide.mp3"))
                 self.assertEqual(second_top, "FID_DEV")
 
                 # Different user (id=2) is unaffected by user 1's cooldowns and immediately gets cached FID_RAJ/FID_DEV

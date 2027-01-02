@@ -55,7 +55,7 @@ from services.force_sub import ForceSubscribeService
 from services.premium import format_quota_exceeded_text
 from utils.fonts import cancel_font_animation, to_bold_serif
 from utils.security import escape_html
-from utils.telegram_ui import is_media_message, safe_edit_or_send
+from utils.telegram_ui import is_media_message, safe_edit_callback, safe_edit_or_send
 from utils.time_utils import IST_TZ, ensure_utc, format_uptime, ist_now
 from utils.ui import render_screen
 
@@ -793,12 +793,10 @@ async def cb_home(
         uid = callback.from_user.id if callback.from_user else 0
         if is_media_message(callback.message):
             try:
-                await render_screen(
+                await safe_edit_callback(
                     callback,
-                    text=caption,
+                    caption,
                     reply_markup=kb,
-                    photo=None,
-                    preserve_media=True,
                 )
                 schedule_or_reset_object_delete(
                     callback.message,

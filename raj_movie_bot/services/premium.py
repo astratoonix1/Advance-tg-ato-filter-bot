@@ -54,11 +54,13 @@ def _log_quota_decision(
     date_key: str,
     handler: str,
     allowed: bool,
+    bonus_credits: int = 0,
+    top_up_credits: int = 0,
 ) -> None:
     """Emit structured server-side quota diagnostic line for hosting logs."""
     decision = "ALLOW" if allowed else "BLOCK"
     logger.info(
-        "[QUOTA] user_id=%s is_owner_or_admin=%s bot_premium=%s used=%s/%s date=%s handler=%s decision=%s",
+        "[QUOTA] user_id=%s is_owner_or_admin=%s bot_premium=%s used=%s/%s date=%s handler=%s decision=%s bonus=%s topup=%s",
         int(user_id),
         bool(is_owner_or_admin),
         bool(bot_premium),
@@ -67,6 +69,8 @@ def _log_quota_decision(
         date_key,
         handler or "unknown",
         decision,
+        max(0, int(bonus_credits)),
+        max(0, int(top_up_credits)),
     )
 
 
@@ -88,6 +92,8 @@ def _fail_closed_info(limit: int = 3) -> dict[str, Any]:
         "reset_note": QUOTA_RESET_NOTE,
         "history_limit": 0,
         "extra_searches": 0,
+        "bonus_credits": 0,
+        "top_up_credits": 0,
         "error": True,
     }
 
@@ -106,6 +112,37 @@ class PremiumService:
         self._repos = repos
         self._settings = settings
         self._cache = cache
+
+    async def _get_bonus_credits(self, user_id: int) -> int:
+        fn = getattr(self._repos, "get_bonus_credits", None)
+        if not callable(fn):
+            return 0
+        try:
+            return max(0, int((await fn(int(user_id))) or 0))
+        except (TypeError, ValueError):
+            return 0
+
+    async def _try_consume_bonus_credit(self, user_id: int) -> tuple[bool, int]:
+        fn = getattr(self._repos, "try_consume_bonus_credit", None)
+        if not callable(fn):
+            return False, 0
+        ok, new_bal = await fn(int(user_id))
+        return bool(ok), max(0, int(new_bal or 0))
+
+    async def _try_consume_overflow_credit(
+        self,
+        user_id: int,
+        info: dict[str, Any],
+    ) -> tuple[bool, int, int, str]:
+        """Consume 1 credit from bonus_credits first, then extra_searches (top-up)."""
+        bonus_left = max(0, int(info.get("bonus_credits") or 0))
+        extra_left = max(0, int(info.get("extra_searches") or 0))
+        bonus_ok, new_bonus = await self._try_consume_bonus_credit(user_id)
+        if bonus_ok:
+            return True, new_bonus, extra_left, "bonus"
+        bonus_left = new_bonus
+        extra_ok, new_extra = await self._repos.try_consume_extra_search(int(user_id))
+        return bool(extra_ok), bonus_left, max(0, int(new_extra or 0)), ("extra" if extra_ok else "")
 
     async def invalidate_user_cache(self, user_id: int) -> None:
         """Invalidate user, quota, and premium caches for a user."""
@@ -196,6 +233,7 @@ class PremiumService:
         day = today_key()
         used = await self._repos.get_daily_usage(int(user_id), day)
         extra_searches = await self._repos.get_extra_searches(int(user_id))
+        bonus_credits = await self._get_bonus_credits(int(user_id))
 
         if self._is_privileged(user_id, is_admin=is_admin):
             return {
@@ -208,6 +246,8 @@ class PremiumService:
                 "used_today": used,
                 "remaining": 999999,
                 "extra_searches": extra_searches,
+                "bonus_credits": bonus_credits,
+                "top_up_credits": extra_searches,
                 "expires_at": None,
                 "time_left_seconds": None,
                 "plan_id": "admin",
@@ -239,6 +279,8 @@ class PremiumService:
                 "used_today": used,
                 "remaining": max(0, limit - used),
                 "extra_searches": extra_searches,
+                "bonus_credits": bonus_credits,
+                "top_up_credits": extra_searches,
                 "expires_at": prem.get("expires_at"),
                 "time_left_seconds": time_left_seconds,
                 "plan_id": plan_id,
@@ -270,6 +312,8 @@ class PremiumService:
                 "used_today": used,
                 "remaining": max(0, limit - used),
                 "extra_searches": extra_searches,
+                "bonus_credits": bonus_credits,
+                "top_up_credits": extra_searches,
                 "expires_at": trial_exp,
                 "time_left_seconds": max(0, int((trial_exp - now).total_seconds())) if trial_exp else 0,
                 "plan_id": "free_trial",
@@ -288,6 +332,8 @@ class PremiumService:
             "used_today": used,
             "remaining": max(0, free_limit - used),
             "extra_searches": extra_searches,
+            "bonus_credits": bonus_credits,
+            "top_up_credits": extra_searches,
             "expires_at": None,
             "time_left_seconds": None,
             "plan_id": "free",
@@ -309,7 +355,15 @@ class PremiumService:
             info = await self.get_user_tier_info(user_id, is_admin=is_admin)
             is_priv = info["tier"] == "admin"
             is_bot_prem = info["tier"] == "premium"
-            allowed = True if info.get("is_exempt") else (info["remaining"] > 0 or info.get("extra_searches", 0) > 0)
+            allowed = (
+                True
+                if info.get("is_exempt")
+                else (
+                    info["remaining"] > 0
+                    or info.get("bonus_credits", 0) > 0
+                    or info.get("extra_searches", 0) > 0
+                )
+            )
             _log_quota_decision(
                 user_id=int(user_id),
                 is_owner_or_admin=is_priv,
@@ -319,6 +373,8 @@ class PremiumService:
                 date_key=day,
                 handler=handler,
                 allowed=allowed,
+                bonus_credits=int(info.get("bonus_credits", 0) or 0),
+                top_up_credits=int(info.get("extra_searches", 0) or 0),
             )
             return allowed, info
         except Exception:
@@ -373,12 +429,16 @@ class PremiumService:
                 updated["used_today"] = int(new_count)
                 updated["remaining"] = max(0, int(info["daily_limit"]) - int(new_count))
                 updated["used_from_extra"] = False
+                updated["credit_source"] = "daily" if allowed else ""
                 if not allowed:
-                    extra_ok, new_extra = await self._repos.try_consume_extra_search(int(user_id))
+                    overflow_ok, new_bonus, new_extra, src = await self._try_consume_overflow_credit(int(user_id), info)
+                    updated["bonus_credits"] = int(new_bonus)
                     updated["extra_searches"] = int(new_extra)
-                    if extra_ok:
+                    updated["top_up_credits"] = int(new_extra)
+                    if overflow_ok:
                         allowed = True
                         updated["used_from_extra"] = True
+                        updated["credit_source"] = src
                 _log_quota_decision(
                     user_id=int(user_id),
                     is_owner_or_admin=False,
@@ -388,6 +448,8 @@ class PremiumService:
                     date_key=day,
                     handler=handler,
                     allowed=bool(allowed),
+                    bonus_credits=int(updated.get("bonus_credits", 0) or 0),
+                    top_up_credits=int(updated.get("extra_searches", 0) or 0),
                 )
                 return bool(allowed), updated
 
@@ -400,12 +462,16 @@ class PremiumService:
             updated["used_today"] = int(new_count)
             updated["remaining"] = max(0, int(info["daily_limit"]) - int(new_count))
             updated["used_from_extra"] = False
+            updated["credit_source"] = "daily" if allowed else ""
             if not allowed:
-                extra_ok, new_extra = await self._repos.try_consume_extra_search(int(user_id))
+                overflow_ok, new_bonus, new_extra, src = await self._try_consume_overflow_credit(int(user_id), info)
+                updated["bonus_credits"] = int(new_bonus)
                 updated["extra_searches"] = int(new_extra)
-                if extra_ok:
+                updated["top_up_credits"] = int(new_extra)
+                if overflow_ok:
                     allowed = True
                     updated["used_from_extra"] = True
+                    updated["credit_source"] = src
             _log_quota_decision(
                 user_id=int(user_id),
                 is_owner_or_admin=False,
@@ -415,6 +481,8 @@ class PremiumService:
                 date_key=day,
                 handler=handler,
                 allowed=bool(allowed),
+                bonus_credits=int(updated.get("bonus_credits", 0) or 0),
+                top_up_credits=int(updated.get("extra_searches", 0) or 0),
             )
             return bool(allowed), updated
         except Exception:

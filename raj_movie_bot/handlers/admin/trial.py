@@ -25,7 +25,7 @@ from keyboards.admin_kb import (
 )
 from utils.log_channel import LogChannelService
 from utils.time_utils import format_duration
-from utils.ui import render_screen
+from utils.telegram_ui import safe_edit_callback
 
 logger = logging.getLogger(__name__)
 router = Router(name="admin_trial")
@@ -94,7 +94,7 @@ async def cb_trial_menu(
     if state is not None:
         await state.clear()
     text, kb = await _render_trial_screen(repos)
-    await render_screen(callback, text=text, reply_markup=kb, photo=None, preserve_media=True)
+    await safe_edit_callback(callback, text, reply_markup=kb)
     await callback.answer()
 
 
@@ -118,7 +118,7 @@ async def cb_trial_pick_unit(
         f"Example: send <code>{example}</code> to activate a <b>{example} {plural[:-1] if example == '1' else plural}</b> Free Trial.\n\n"
         "Send /cancel to abort."
     )
-    await render_screen(callback, text=prompt, reply_markup=admin_trial_cancel_keyboard(), photo=None, preserve_media=True)
+    await safe_edit_callback(callback, prompt, reply_markup=admin_trial_cancel_keyboard())
     await callback.answer()
 
 
@@ -330,7 +330,7 @@ async def cb_trial_pick_limit(
         cache=cache,
         log_channel=log_channel,
     )
-    await render_screen(callback, text=reply_text, reply_markup=kb, photo=None, preserve_media=True)
+    await safe_edit_callback(callback, reply_text, reply_markup=kb)
     await callback.answer(
         f"Saved: {daily_limit} searches/day" if ok else "Failed to save trial setting.",
         show_alert=not ok,
@@ -453,7 +453,7 @@ async def cb_trial_toggle(
             logger.warning("Failed publishing Free Trial toggle event to log channel: %s", exc)
 
     text, kb = await _render_trial_screen(repos)
-    await render_screen(callback, text=text, reply_markup=kb, photo=None, preserve_media=True)
+    await safe_edit_callback(callback, text, reply_markup=kb)
     await callback.answer(f"Free Trial: {state_label}")
 
 
@@ -502,7 +502,7 @@ async def cb_trial_reset(
             logger.warning("Failed publishing Free Trial reset event to log channel: %s", exc)
 
     text, kb = await _render_trial_screen(repos)
-    await render_screen(callback, text=text, reply_markup=kb, photo=None, preserve_media=True)
+    await safe_edit_callback(callback, text, reply_markup=kb)
     await callback.answer("Free Trial disabled and reset.", show_alert=True)
 
 # ---------------------------------------------------------------------------

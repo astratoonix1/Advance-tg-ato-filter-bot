@@ -210,7 +210,7 @@ class TestGrowthFeatures(unittest.TestCase):
         )
         self.assertEqual(
             [b.callback_data for b in fc_kb.inline_keyboard[1]],
-            ["menu:free_credits_info"],
+            ["menu:free_credits_info", "voice:bonus"],
         )
         self.assertEqual(fc_kb.inline_keyboard[2][0].callback_data, "menu:account")
 

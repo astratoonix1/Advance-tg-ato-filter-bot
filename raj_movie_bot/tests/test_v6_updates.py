@@ -143,7 +143,7 @@ class TestV6Updates(unittest.TestCase):
                 from_user=types.SimpleNamespace(id=1),
                 answer=AsyncMock(),
             )
-            with patch("handlers.admin.settings.render_screen", new=AsyncMock()):
+            with patch("handlers.admin.settings.safe_edit_callback", new=AsyncMock()):
                 await cb_toggle_flag(cb, MagicMock(), repos, cache=cache)  # type: ignore[arg-type]
             self.assertTrue(get_protect_content_enabled())
             self.assertTrue(repos.flags["protect_content"])

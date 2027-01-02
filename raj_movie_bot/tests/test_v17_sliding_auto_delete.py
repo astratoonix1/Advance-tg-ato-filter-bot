@@ -266,7 +266,7 @@ class TestSearchAndStartSlidingIntegration(unittest.TestCase):
             mock_reset.assert_called_once()
             self.assertEqual(mock_reset.call_args.kwargs["delay_seconds"], START_IDLE_RESET_SECONDS)
 
-            with patch("handlers.user.start.render_screen", new_callable=AsyncMock, return_value=msg), patch(
+            with patch("handlers.user.start.safe_edit_callback", new_callable=AsyncMock, return_value=msg), patch(
                 "handlers.user.start.schedule_or_reset_object_delete"
             ) as mock_reset:
                 await cb_home(

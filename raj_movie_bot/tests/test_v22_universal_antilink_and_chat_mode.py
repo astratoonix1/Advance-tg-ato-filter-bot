@@ -296,14 +296,14 @@ class TestChatModeToggleAndEnforcement(unittest.TestCase):
                 message=MagicMock(chat=types.SimpleNamespace(id=100), message_id=10, photo=None),
                 answer=AsyncMock(),
             )
-            with patch("handlers.admin.settings.render_screen", new=AsyncMock()):
+            with patch("handlers.admin.settings.safe_edit_callback", new=AsyncMock()):
                 await cb_toggle_flag(cb, bot=MagicMock(), repos=repos)
             self.assertFalse(repos.flags["private_chat_mode"])
             self.assertTrue(repos.flags["group_chat_mode"])
 
             # Toggling group OFF while private is OFF auto-re-enables private (never deadlocks)
             cb.data = "admin:toggle:group_chat_mode"
-            with patch("handlers.admin.settings.render_screen", new=AsyncMock()):
+            with patch("handlers.admin.settings.safe_edit_callback", new=AsyncMock()):
                 await cb_toggle_flag(cb, bot=MagicMock(), repos=repos)
             self.assertFalse(repos.flags["group_chat_mode"])
             self.assertTrue(repos.flags["private_chat_mode"])

@@ -49,14 +49,19 @@ LOW_CREDIT_0_TEXT = (
 
 
 def compute_total_remaining(tier_info: dict[str, Any] | None) -> int | None:
-    """Return total remaining search+stream credits (daily + extra), or None for unlimited admins."""
+    """Return total remaining search+stream credits (daily + bonus + top-up), or None for unlimited admins."""
     if not isinstance(tier_info, dict):
         return None
     if str(tier_info.get("tier") or "") == "admin" or bool(tier_info.get("is_exempt")):
         return None
     daily_left = max(0, int(tier_info.get("remaining") or 0))
-    extra_left = max(0, int(tier_info.get("extra_searches") or 0))
-    return daily_left + extra_left
+    bonus_left = max(0, int(tier_info.get("bonus_credits") or 0))
+    top_up_raw = tier_info.get("top_up_credits")
+    if top_up_raw is not None:
+        top_up_left = max(0, int(top_up_raw or 0))
+    else:
+        top_up_left = max(0, int(tier_info.get("extra_searches") or 0))
+    return daily_left + bonus_left + top_up_left
 
 
 def get_remaining_offer_minutes(offer: dict[str, Any] | None) -> int:
@@ -144,7 +149,11 @@ def lucky_offer_keyboard(
         btn = InlineKeyboardButton(text=label, callback_data="menu:topup", style=STYLE_GREEN)
     except TypeError:
         btn = InlineKeyboardButton(text=label, callback_data="menu:topup")
-    return InlineKeyboardMarkup(inline_keyboard=[[btn]])
+    try:
+        voice_btn = InlineKeyboardButton(text="🎧 Voice Guide", callback_data="voice:bonus", style=STYLE_BLUE)
+    except TypeError:
+        voice_btn = InlineKeyboardButton(text="🎧 Voice Guide", callback_data="voice:bonus")
+    return InlineKeyboardMarkup(inline_keyboard=[[btn], [voice_btn]])
 
 
 def _make_credits_cta_btn(label: str, *, callback_data: str, topic: str, is_group: bool, bot_username: str, style: str) -> InlineKeyboardButton:

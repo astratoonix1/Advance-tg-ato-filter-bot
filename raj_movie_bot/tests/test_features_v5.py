@@ -1285,7 +1285,7 @@ class TestFeaturesV5(unittest.TestCase):
             self.assertIn("100 Searches", kwargs["text"])
             kb_rows = kwargs["reply_markup"].inline_keyboard
             self.assertEqual(len(kb_rows), 8)
-            self.assertEqual(kb_rows[-1][0].callback_data, "menu:premium")
+            self.assertEqual([b.callback_data for b in kb_rows[-1]], ["voice:topup", "menu:premium"])
             cb.answer.assert_awaited_once()
             msg.answer_audio.assert_awaited_once()
 
@@ -1352,7 +1352,7 @@ class TestFeaturesV5(unittest.TestCase):
                 repos.log_activity = AsyncMock()  # type: ignore[method-assign]
 
                 bot = MagicMock()
-                with patch("handlers.admin.settings.render_screen", new=AsyncMock()):
+                with patch("handlers.admin.settings.safe_edit_callback", new=AsyncMock()):
                     # Toggle button_style_mode -> default & cache invalidated immediately
                     cb_style = MagicMock(
                         data="admin:toggle:button_style_mode",

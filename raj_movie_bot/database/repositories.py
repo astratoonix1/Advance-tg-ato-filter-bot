@@ -2018,6 +2018,33 @@ class DatabaseRepositories:
         )
         return bool(res.matched_count or res.upserted_id is not None)
 
+    async def get_bonus_credits(self, user_id: int) -> int:
+        """Read persistent bonus credits balance from users.bonus_credits (floor 0)."""
+        doc = await self.db[Collections.USERS].find_one(
+            {"user_id": int(user_id)},
+            {"bonus_credits": 1},
+        )
+        if not doc:
+            return 0
+        try:
+            return max(0, int(doc.get("bonus_credits", 0) or 0))
+        except (TypeError, ValueError):
+            return 0
+
+    async def try_consume_bonus_credit(self, user_id: int) -> tuple[bool, int]:
+        """Atomically decrement users.bonus_credits by 1 if balance >= 1."""
+        uid = int(user_id)
+        now = utc_now()
+        updated = await self.db[Collections.USERS].find_one_and_update(
+            {"user_id": uid, "bonus_credits": {"$gte": 1}},
+            {"$inc": {"bonus_credits": -1, "total_searches": 1}, "$set": {"last_active_at": now}},
+            return_document=ReturnDocument.AFTER,
+        )
+        if updated is None:
+            current = await self.get_bonus_credits(uid)
+            return False, current
+        return True, max(0, int(updated.get("bonus_credits", 0) or 0))
+
     async def adjust_user_bonus_credits(self, user_id: int, delta: int) -> int:
         """Adjust users.bonus_credits by delta (floor 0) and return the new balance."""
         uid = int(user_id)

@@ -25,7 +25,7 @@ from utils.content_protect import set_protect_content_enabled
 from utils.log_channel import LogChannelService
 from utils.pagination import parse_callback_data
 from utils.security import escape_html, sanitize_text_input
-from utils.ui import render_screen
+from utils.telegram_ui import safe_edit_callback
 
 router = Router(name="admin_settings")
 
@@ -78,7 +78,7 @@ async def _render_settings(repos: DatabaseRepositories) -> tuple[str, object]:
 @router.callback_query(F.data == "admin:settings")
 async def cb_settings(callback: CallbackQuery, repos: DatabaseRepositories) -> None:
     text, kb = await _render_settings(repos)
-    await render_screen(callback, text=text, reply_markup=kb, photo=None, preserve_media=True)
+    await safe_edit_callback(callback, text, reply_markup=kb)
     await callback.answer()
 
 
@@ -169,7 +169,7 @@ async def cb_toggle_flag(
             admin_id=callback.from_user.id,
         )
     text, kb = await _render_settings(repos)
-    await render_screen(callback, text=text, reply_markup=kb, photo=None, preserve_media=True)
+    await safe_edit_callback(callback, text, reply_markup=kb)
     await callback.answer(answer_text)
 
 
@@ -202,7 +202,7 @@ async def cb_review_movie_request(
         f"▸ <b>User ID:</b> <code>{int(updated.get('user_id') or 0)}</code>\n"
         f"▸ <b>Reviewed By:</b> <code>{callback.from_user.id}</code>"
     )
-    await render_screen(callback, text=text, reply_markup=None, photo=None, preserve_media=True)
+    await safe_edit_callback(callback, text, reply_markup=None)
     await callback.answer(badge)
 
 

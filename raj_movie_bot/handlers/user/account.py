@@ -104,6 +104,8 @@ async def _build_account_text(
     limit = max(0, int(tier.get("daily_limit") or 0))
     remaining = max(0, int(tier.get("remaining") or 0))
     extra = max(0, int(tier.get("extra_searches") or 0))
+    bonus = max(0, int(tier.get("bonus_credits") or 0))
+    total_extra = extra + bonus
     reset_note = str(tier.get("reset_note") or QUOTA_RESET_NOTE)
     plan_label = _localized_plan_name(tier, t)
     lang_label = SUPPORTED_LANGUAGES.get(lang, "English")
@@ -126,8 +128,8 @@ async def _build_account_text(
         bar = _build_progress_bar(used, limit)
         lines.append(tr(t, "profile_credits_bar", "<code>{bar}</code> <b>{used}/{limit}</b>", bar=bar, used=used, limit=limit))
         lines.append(tr(t, "profile_credits_summary", "⚡ Remaining: <b>{remaining}</b> | Spent: <b>{spent}</b>", remaining=remaining, spent=used))
-        if extra > 0:
-            lines.append(tr(t, "profile_credits_extra", "🎁 Bonus / Top-Up Credits: <b>{extra}</b>", extra=extra))
+        if total_extra > 0:
+            lines.append(tr(t, "profile_credits_extra", "🎁 Bonus / Top-Up Credits: <b>{extra}</b>", extra=total_extra))
 
     lines.extend(["", tr(t, "profile_section_plan", "<b>💎 Plan Status</b>")])
 

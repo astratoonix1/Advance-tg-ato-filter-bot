@@ -362,8 +362,8 @@ class TestNavigationAndSettings(unittest.TestCase):
                 self.assertEqual(msg_top.answer_audio.await_count, 1)
                 self.assertEqual(msg_fc.answer_audio.await_count, 1)
                 self.assertIn((77, "free_credits"), _VOICE_LAST_SENT_AT)
-                self.assertIn((77, "raj.mp3"), _VOICE_LAST_SENT_AT)
-                self.assertIn((77, "dev.mp3"), _VOICE_LAST_SENT_AT)
+                self.assertIn((77, "premium_guide.mp3"), _VOICE_LAST_SENT_AT)
+                self.assertIn((77, "topup_guide.mp3"), _VOICE_LAST_SENT_AT)
 
                 # After 590s still blocked
                 _VOICE_LAST_SENT_AT[(77, "free_credits")] -= 590.0

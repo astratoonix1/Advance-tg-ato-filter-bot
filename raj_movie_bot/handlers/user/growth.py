@@ -62,6 +62,9 @@ def _streak_keyboard(t=None) -> InlineKeyboardMarkup:
                 InlineKeyboardButton(text=tr(t, "btn_redeem", "🎟 Redeem"), callback_data="menu:redeem", style=STYLE_BLUE),
             ],
             [
+                InlineKeyboardButton(text=tr(t, "btn_voice_guide", "🎧 Voice Guide"), callback_data="voice:bonus", style=STYLE_BLUE),
+            ],
+            [
                 InlineKeyboardButton(text=tr(t, "btn_back_to_free_credits", "⬅️ Back to Free Credits"), callback_data="menu:free_credits", style=STYLE_BLUE),
             ],
         ]
@@ -71,7 +74,8 @@ def _streak_keyboard(t=None) -> InlineKeyboardMarkup:
 def _redeem_back_keyboard(t=None) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text=tr(t, "btn_back_to_free_credits", "⬅️ Back to Free Credits"), callback_data="menu:free_credits", style=STYLE_BLUE)]
+            [InlineKeyboardButton(text=tr(t, "btn_voice_guide", "🎧 Voice Guide"), callback_data="voice:bonus", style=STYLE_BLUE)],
+            [InlineKeyboardButton(text=tr(t, "btn_back_to_free_credits", "⬅️ Back to Free Credits"), callback_data="menu:free_credits", style=STYLE_BLUE)],
         ]
     )
 
@@ -80,6 +84,7 @@ def _redeem_prompt_keyboard(t=None) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [make_cancel_button()],
+            [InlineKeyboardButton(text=tr(t, "btn_voice_guide", "🎧 Voice Guide"), callback_data="voice:bonus", style=STYLE_BLUE)],
             [InlineKeyboardButton(text=tr(t, "btn_back_to_free_credits", "⬅️ Back to Free Credits"), callback_data="menu:free_credits", style=STYLE_BLUE)],
         ]
     )
@@ -92,6 +97,9 @@ def _free_credits_info_keyboard(t=None) -> InlineKeyboardMarkup:
                 InlineKeyboardButton(text=tr(t, "btn_invite", "🎁 Invite"), callback_data="menu:referral", style=STYLE_GREEN),
                 InlineKeyboardButton(text=tr(t, "btn_bonus", "📅 Bonus"), callback_data="menu:claim", style=STYLE_GREEN),
                 InlineKeyboardButton(text=tr(t, "btn_redeem", "🎟 Redeem"), callback_data="menu:redeem", style=STYLE_BLUE),
+            ],
+            [
+                InlineKeyboardButton(text=tr(t, "btn_voice_guide", "🎧 Voice Guide"), callback_data="voice:bonus", style=STYLE_BLUE),
             ],
             [
                 InlineKeyboardButton(text=tr(t, "btn_back_to_free_credits", "⬅️ Back to Free Credits"), callback_data="menu:free_credits", style=STYLE_BLUE),
@@ -354,7 +362,7 @@ def _format_redeem_result(result: dict, t=None) -> str:
 # --- [ATTRIBUTION NOTICE] Original Creator & Author : Raj Dev (@raj_dev_01) ---
 
 async def _send_free_credits_voice(target: CallbackQuery | Message, settings: Settings, t=None) -> None:
-    """Safely send free_credits.mp3 with an independent 10-min (user_id, 'free_credits') cooldown."""
+    """Safely send bonus_redeem_offer.mp3 with an independent 10-min (user_id, 'free_credits') cooldown."""
     try:
         cooldown = int(getattr(settings, "voice_guide_cooldown_seconds", _VOICE_COOLDOWN_SECONDS))
         await _send_promo_audio(
