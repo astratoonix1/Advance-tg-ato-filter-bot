@@ -201,7 +201,7 @@ class TestLowCreditAndLuckyOffer(unittest.TestCase):
                 self.assertIn("𝗟𝗨𝗖𝗞𝗬 𝗢𝗙𝗙𝗘𝗥 𝗨𝗡𝗟𝗢𝗖𝗞𝗘𝗗", sent_1["text"])
                 self.assertIn("+9 FREE Searches", sent_1["text"])
                 self.assertIn("15% OFF", sent_1["text"])
-                self.assertIn("Buy 5 → Get 14 Total!", sent_1["text"])
+                self.assertIn("Buy 10 → Get 20 Total!", sent_1["text"])
                 self.assertEqual(sent_1["reply_markup"].inline_keyboard[0][0].text, "🎲 Buy with Lucky Offer")
                 self.assertEqual(mock_del.call_count, 2)
 
@@ -225,23 +225,51 @@ class TestLowCreditAndLuckyOffer(unittest.TestCase):
             self.assertEqual(first["expires_at"], second["expires_at"])
 
             # Card & pack math
+            from payments.plans import format_topup_showcase_line
+
             card = format_lucky_offer_card(first)
-            self.assertIn(f"Buy 5 → Get {5 + first['lucky_bonus']} Total!", card)
+            self.assertIn(f"Buy 10 → Get {11 + first['lucky_bonus']} Total!", card)
+            sample_card = format_lucky_offer_card({"lucky_bonus": 3, "discount_percent": 10, "expiry_minutes": 60})
+            self.assertIn("Buy 10 → Get 14 Total!", sample_card)
+
+            # 5 Searches (lowest tier): strictly NO Lucky Offer, display <s>₹6</s> <b>₹5</b>, locked ₹5 & 5 searches
             pack5 = get_topup_pack("topup_5")
             assert pack5 is not None
-            priced = apply_lucky_offer_to_pack(pack5, first)
-            self.assertTrue(priced["applied"])
-            self.assertEqual(priced["total_searches"], 5 + first["lucky_bonus"])
-            self.assertLessEqual(priced["final_price"], 5)
+            priced5 = apply_lucky_offer_to_pack(pack5, first)
+            self.assertFalse(priced5["applied"])
+            self.assertEqual(priced5["original_price"], 6)
+            self.assertEqual(priced5["final_price"], 5)
+            self.assertEqual(priced5["lucky_bonus"], 0)
+            self.assertEqual(priced5["total_searches"], 5)
+            self.assertIn("<s>₹6</s> <b>₹5</b>", format_topup_showcase_line(pack5))
 
-            # PaymentWorkflow applies lucky offer on submit & credits full bonus total on approve
+            # 10 Searches: display <s>₹12</s> <b>₹10</b>, never drops below ₹10 even with Lucky discount
+            pack10 = get_topup_pack("topup_10")
+            assert pack10 is not None
+            priced10 = apply_lucky_offer_to_pack(pack10, first)
+            self.assertTrue(priced10["applied"])
+            self.assertEqual(priced10["original_price"], 12)
+            self.assertEqual(priced10["final_price"], 10)
+            self.assertEqual(priced10["total_searches"], 11 + first["lucky_bonus"])
+            self.assertIn("<s>₹12</s> <b>₹10</b>", format_topup_showcase_line(pack10))
+
+            # 20 Searches: keeps normal discount + Lucky Free
+            pack20 = get_topup_pack("topup_20")
+            assert pack20 is not None
+            priced = apply_lucky_offer_to_pack(pack20, first)
+            self.assertTrue(priced["applied"])
+            self.assertEqual(priced["total_searches"], 22 + first["lucky_bonus"])
+            self.assertLess(priced["final_price"], 20)
+
+            # PaymentWorkflow keeps topup_5 at ₹5 / 5 total without claiming offer
             wf_repos = MagicMock()
             wf_repos.get_active_lucky_offer = AsyncMock(return_value=first)
             created_docs: dict[str, dict] = {}
 
             async def _create_pay(**kw):
-                doc = {"payment_id": "PAY-LUCKY1", "status": "pending", **kw}
-                created_docs[doc["payment_id"]] = doc
+                pid = f"PAY-LUCKY{len(created_docs) + 1}"
+                doc = {"payment_id": pid, "status": "pending", **kw}
+                created_docs[pid] = doc
                 return doc
 
             wf_repos.create_payment_request = AsyncMock(side_effect=_create_pay)
@@ -249,23 +277,36 @@ class TestLowCreditAndLuckyOffer(unittest.TestCase):
             wf_repos.is_admin = AsyncMock(return_value=True)
             wf_repos.get_payment = AsyncMock(side_effect=lambda pid: created_docs.get(pid))
             wf_repos.update_payment_status = AsyncMock(side_effect=lambda payment_id, new_status, **kw: {**created_docs[payment_id], "status": new_status})
-            wf_repos.add_extra_searches = AsyncMock(return_value=5 + first["lucky_bonus"])
+            wf_repos.add_extra_searches = AsyncMock(side_effect=lambda _u, amt: amt)
             wf_repos.mark_lucky_offer_claimed = AsyncMock()
 
             wf = PaymentWorkflow(wf_repos)
-            submitted = await wf.submit_request(
+            submitted5 = await wf.submit_request(
                 user_id=777,
                 plan_id="topup_5",
+                proof_file_id="photo_5",
+                payment_type="topup",
+            )
+            self.assertEqual(submitted5["amount"], 5)
+            self.assertEqual(submitted5["topup_searches"], 5)
+            _, res5 = await wf.approve_payment(payment_id=submitted5["payment_id"], admin_id=1001)
+            self.assertEqual(res5["added_searches"], 5)
+            wf_repos.mark_lucky_offer_claimed.assert_not_awaited()
+
+            # PaymentWorkflow applies lucky offer on topup_20 submit & credits full bonus total on approve
+            submitted = await wf.submit_request(
+                user_id=777,
+                plan_id="topup_20",
                 proof_file_id="photo_123",
                 payment_type="topup",
             )
             self.assertEqual(submitted["amount"], priced["final_price"])
-            self.assertEqual(submitted["topup_searches"], 5 + first["lucky_bonus"])
+            self.assertEqual(submitted["topup_searches"], 22 + first["lucky_bonus"])
             self.assertEqual(submitted["lucky_bonus"], first["lucky_bonus"])
 
-            _, res = await wf.approve_payment(payment_id="PAY-LUCKY1", admin_id=1001)
-            self.assertEqual(res["added_searches"], 5 + first["lucky_bonus"])
-            wf_repos.add_extra_searches.assert_awaited_once_with(777, 5 + first["lucky_bonus"])
+            _, res = await wf.approve_payment(payment_id=submitted["payment_id"], admin_id=1001)
+            self.assertEqual(res["added_searches"], 22 + first["lucky_bonus"])
+            wf_repos.add_extra_searches.assert_awaited_with(777, 22 + first["lucky_bonus"])
             wf_repos.mark_lucky_offer_claimed.assert_awaited_once_with(777)
 
             # Claimed offer expires from get_active_lucky_offer

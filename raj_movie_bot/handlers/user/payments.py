@@ -699,7 +699,7 @@ async def cb_topup_menu(
             orig_amt = escape_html(format_amount(int(priced["original_price"]), str(pack.get("currency", "INR"))))
             new_amt = escape_html(format_amount(int(priced["final_price"]), str(pack.get("currency", "INR"))))
             lines.append(
-                f"▸ ⚡ <b>{int(pack['base_searches'])} Searches</b> — <s>{orig_amt}</s> <code>{new_amt}</code>"
+                f"▸ ⚡ <b>{int(pack['base_searches'])} Searches</b> — <s>{orig_amt}</s> <b>{new_amt}</b>"
                 f" 🎲 <i>(+{int(priced['lucky_bonus'])} Lucky Free)</i> · <b>{int(priced['total_searches'])} total</b>"
             )
         else:

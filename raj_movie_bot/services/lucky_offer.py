@@ -88,7 +88,7 @@ def format_lucky_offer_card(offer: dict[str, Any]) -> str:
         "╚══════════════════════╝\n"
         f"▸ Lucky Roll   : +{lucky_bonus} FREE Searches\n"
         f"▸ Discount     : {discount_pct}% OFF\n"
-        f"▸ Example      : Buy 5 → Get {5 + lucky_bonus} Total!\n"
+        f"▸ Example      : Buy 10 → Get {11 + lucky_bonus} Total!\n"
         f"▸ Valid For    : {valid_min} min\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
         "📲 Tap below to claim before it expires."
@@ -99,16 +99,29 @@ def apply_lucky_offer_to_pack(
     pack: dict[str, Any],
     offer: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    """Compute discounted price & total searches (including lucky_bonus) for a top-up pack."""
+    """Compute discounted price & total searches (including lucky_bonus) for a top-up pack.
+
+    - Lowest tier ``topup_5`` (5 Searches) is strictly excluded from Lucky Offers (always ₹5, 5 total).
+    - ``topup_10`` (10 Searches) keeps original display price ₹12 and never drops below ₹10 payable.
+    - Packs 20+ keep standard percentage discount + Lucky Free bonus searches.
+    """
     base_price = max(0, int(pack.get("price") or 0))
+    display_orig_price = max(base_price, int(pack.get("original_price") or base_price))
     base_searches = max(0, int(pack.get("base_searches") or 0))
     pack_bonus = max(0, int(pack.get("bonus_searches") or 0))
     base_total = max(0, int(pack.get("total_searches") or (base_searches + pack_bonus)))
+    pack_id = str(pack.get("pack_id") or "").strip().lower()
+    eligible = bool(pack.get("lucky_offer_eligible", pack_id != "topup_5" and base_searches > 5))
 
-    if not isinstance(offer, dict) or offer.get("claimed") or get_remaining_offer_minutes(offer) <= 0:
+    if (
+        not eligible
+        or not isinstance(offer, dict)
+        or offer.get("claimed")
+        or get_remaining_offer_minutes(offer) <= 0
+    ):
         return {
             "applied": False,
-            "original_price": base_price,
+            "original_price": display_orig_price,
             "final_price": base_price,
             "discount_percent": 0,
             "lucky_bonus": 0,
@@ -118,10 +131,12 @@ def apply_lucky_offer_to_pack(
 
     discount_pct = max(0, min(90, int(offer.get("discount_percent") or 0)))
     lucky_bonus = max(0, int(offer.get("lucky_bonus") or 0))
-    final_price = max(1, int(round(base_price * (100 - discount_pct) / 100))) if base_price > 0 else 0
+    discounted = max(1, int(round(base_price * (100 - discount_pct) / 100))) if base_price > 0 else 0
+    min_final = max(0, int(pack.get("min_final_price") or (10 if pack_id == "topup_10" else 0)))
+    final_price = max(min_final, discounted) if base_price > 0 else 0
     return {
         "applied": True,
-        "original_price": base_price,
+        "original_price": display_orig_price,
         "final_price": final_price,
         "discount_percent": discount_pct,
         "lucky_bonus": lucky_bonus,

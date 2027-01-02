@@ -34,6 +34,8 @@ TOPUP_PACKS: list[dict[str, Any]] = [
         "bonus_searches": 0,
         "total_searches": 5,
         "price": 5,
+        "original_price": 6,
+        "lucky_offer_eligible": False,
         "currency": "INR",
         "label": "5 Searches — ₹5",
     },
@@ -43,6 +45,8 @@ TOPUP_PACKS: list[dict[str, Any]] = [
         "bonus_searches": 1,
         "total_searches": 11,
         "price": 10,
+        "original_price": 12,
+        "min_final_price": 10,
         "currency": "INR",
         "label": "10 Searches — ₹10 (+1 Free)",
     },
@@ -237,13 +241,21 @@ def format_topup_showcase_line(pack: dict[str, Any]) -> str:
     base = int(pack.get("base_searches", 0))
     bonus = int(pack.get("bonus_searches", 0))
     total = int(pack.get("total_searches", base + bonus))
-    amount_text = escape_html(format_amount(int(pack.get("price", 0)), str(pack.get("currency", "INR"))))
+    price = int(pack.get("price", 0))
+    orig_price = int(pack.get("original_price", 0) or 0)
+    currency = str(pack.get("currency", "INR"))
+    amount_text = escape_html(format_amount(price, currency))
+    if orig_price > price:
+        orig_text = escape_html(format_amount(orig_price, currency))
+        price_display = f"<s>{orig_text}</s> <b>{amount_text}</b>"
+    else:
+        price_display = f"<code>{amount_text}</code>"
     if bonus > 0:
         return (
-            f"▸ ⚡ <b>{base} Searches</b> — <code>{amount_text}</code>"
+            f"▸ ⚡ <b>{base} Searches</b> — {price_display}"
             f" 🎁 <i>(+{bonus} Free)</i> · <b>{total} total</b>"
         )
-    return f"▸ ⚡ <b>{base} Searches</b> — <code>{amount_text}</code> · <i>{total} total</i>"
+    return f"▸ ⚡ <b>{base} Searches</b> — {price_display} · <i>{total} total</i>"
 
 
 _BENEFIT_EMOJI_MAP: dict[str, tuple[str, str]] = {

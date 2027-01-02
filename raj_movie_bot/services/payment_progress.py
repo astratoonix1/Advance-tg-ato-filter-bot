@@ -19,8 +19,9 @@ from aiogram.exceptions import (
     TelegramForbiddenError,
     TelegramRetryAfter,
 )
-from aiogram.types import LinkPreviewOptions
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions
 
+from keyboards.styles import STYLE_BLUE, STYLE_GREEN
 from utils.security import escape_html
 
 logger = logging.getLogger(__name__)
@@ -355,6 +356,108 @@ def start_payment_progress_animation(
     return task
 
 
+def resolve_approval_tier(duration_days: int) -> str:
+    """Classify an approved premium subscription by duration in days."""
+    days = int(duration_days or 0)
+    if days >= 32:
+        return "ROYAL_ELITE"
+    if days >= 28:
+        return "DIAMOND_VIP"
+    return "SILVER_PREMIUM"
+
+
+def payment_approved_keyboard() -> InlineKeyboardMarkup:
+    """Inline buttons attached below every payment approval notification."""
+    try:
+        search_btn = InlineKeyboardButton(text="🔍 Search Now", callback_data="menu:search", style=STYLE_BLUE)
+    except TypeError:
+        search_btn = InlineKeyboardButton(text="🔍 Search Now", callback_data="menu:search")
+    try:
+        profile_btn = InlineKeyboardButton(text="👤 My Profile", callback_data="menu:account", style=STYLE_GREEN)
+    except TypeError:
+        profile_btn = InlineKeyboardButton(text="👤 My Profile", callback_data="menu:account")
+    return InlineKeyboardMarkup(inline_keyboard=[[search_btn, profile_btn]])
+
+
+def format_tiered_approval_notification(
+    *,
+    duration_days: int,
+    plan_label: str,
+    expiry_date: str,
+) -> tuple[str, str]:
+    """Build the HTML-safe tiered approval notification matching plan duration."""
+    tier = resolve_approval_tier(duration_days)
+    safe_label = escape_html(str(plan_label or f"{int(duration_days or 0)} Days").strip())
+    safe_expiry = escape_html(str(expiry_date or "").strip())
+
+    if tier == "ROYAL_ELITE":
+        return tier, (
+            "╔══════════════════════╗\n"
+            "   👑 𝗥𝗢𝗬𝗔𝗟 𝗘𝗟𝗜𝗧𝗘 𝗨𝗡𝗟𝗢𝗖𝗞𝗘𝗗\n"
+            "╚══════════════════════╝\n"
+            f"▸ Tier     : 👑 ROYAL ELITE ({safe_label})\n"
+            f"▸ Expires  : {safe_expiry}\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            "👑 Daily Limit  : 30 Searches\n"
+            "👑 File Safety  : 220 Min (3+ hrs)\n"
+            "👑 Streaming    : 4GB+ Priority Stream\n"
+            "👑 Delivery     : Top Priority Speed\n"
+            "👑 Top-Up Ready : Eligible\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            "🎉 Congrats! You unlocked the highest VIP tier!"
+        )
+    if tier == "DIAMOND_VIP":
+        return tier, (
+            "╔══════════════════════╗\n"
+            "   💎 𝗗𝗜𝗔𝗠𝗢𝗡𝗗 𝗩𝗜𝗣 𝗨𝗡𝗟𝗢𝗖𝗞𝗘𝗗\n"
+            "╚══════════════════════╝\n"
+            f"▸ Tier     : 💎 DIAMOND VIP ({safe_label})\n"
+            f"▸ Expires  : {safe_expiry}\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            "🔥 Daily Limit  : 30 Searches\n"
+            "🔥 File Safety  : 220 Min (3+ hrs)\n"
+            "🔥 Streaming    : 4GB+ Fast Stream\n"
+            "🔥 Priority     : Fastest Delivery\n"
+            "🔥 Top-Up Ready : Eligible\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            "🎉 Welcome to the VIP club!"
+        )
+    return tier, (
+        "╔══════════════════════╗\n"
+        "   🥇 𝗦𝗜𝗟𝗩𝗘𝗥 𝗣𝗥𝗘𝗠𝗜𝗨𝗠 𝗢𝗡\n"
+        "╚══════════════════════╝\n"
+        f"▸ Tier     : ⭐ STAR PASS ({safe_label})\n"
+        f"▸ Expires  : {safe_expiry}\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        "✅ Daily Limit  : 30 Searches\n"
+        "✅ File Safety  : 220 Min (3+ hrs)\n"
+        "✅ Streaming    : Watch Online ON\n"
+        "✅ Top-Up Ready : Eligible\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        "🎉 Enjoy uninterrupted movies!"
+    )
+
+
+def format_topup_approval_notification(
+    *,
+    credits: int,
+    new_balance: int,
+) -> str:
+    """Build the HTML-safe Search Top-Up approval notification."""
+    safe_credits = int(credits or 0)
+    safe_balance = int(new_balance or 0)
+    return (
+        "╔══════════════════════╗\n"
+        "   ⚡ 𝗧𝗢𝗣-𝗨𝗣 𝗦𝗨𝗖𝗖𝗘𝗦𝗦𝗙𝗨𝗟\n"
+        "╚══════════════════════╝\n"
+        f"▸ Credited : +{safe_credits} Searches\n"
+        f"▸ Balance  : {safe_balance} Total Extra\n"
+        "▸ Validity : Never Resets at Midnight\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        "✅ Ready to use after daily quota &amp; for Watch Online!"
+    )
+
+
 async def finalize_payment_progress_message(
     bot: Bot,
     *,
@@ -365,6 +468,7 @@ async def finalize_payment_progress_message(
     plan_label: str = "",
     amount_text: str = "",
     extra_note: str = "",
+    reply_markup: Any | None = None,
 ) -> bool:
     """Cancel active progress task and edit the tracker message to Approved (100%) or Rejected."""
     cancel_payment_progress(payment_id)
@@ -378,13 +482,16 @@ async def finalize_payment_progress_message(
         amount_text=amount_text,
         extra_note=extra_note,
     )
+    edit_kwargs: dict[str, Any] = {
+        "chat_id": int(chat_id),
+        "message_id": int(message_id),
+        "text": text,
+        "link_preview_options": _NO_PREVIEW,
+    }
+    if reply_markup is not None:
+        edit_kwargs["reply_markup"] = reply_markup
     try:
-        await bot.edit_message_text(
-            chat_id=int(chat_id),
-            message_id=int(message_id),
-            text=text,
-            link_preview_options=_NO_PREVIEW,
-        )
+        await bot.edit_message_text(**edit_kwargs)
         return True
     except TelegramBadRequest as exc:
         if "message is not modified" in str(exc).lower():

@@ -16,7 +16,12 @@ from database.repositories import DatabaseRepositories
 from keyboards.admin_kb import admin_back_keyboard, admin_payment_review_keyboard
 from payments.plans import format_amount
 from payments.workflow import PaymentWorkflow
-from services.payment_progress import finalize_payment_progress_message
+from services.payment_progress import (
+    finalize_payment_progress_message,
+    format_tiered_approval_notification,
+    format_topup_approval_notification,
+    payment_approved_keyboard,
+)
 from utils.pagination import parse_callback_data
 from utils.security import escape_html
 from utils.telegram_ui import safe_edit_caption_or_text, safe_edit_or_send
@@ -89,14 +94,15 @@ async def cb_review_payment(
             status_msg_id = int(updated.get("status_message_id") or 0)
             amount_text = format_amount(int(updated.get("amount", 0)), str(updated.get("currency", "INR")))
 
+            approval_kb = payment_approved_keyboard()
+
             if result.get("payment_type") == "topup":
                 added = int(result.get("added_searches", 0))
                 new_balance = int(result.get("extra_searches", 0))
                 plan_label = f"Search Top-Up (+{added} searches)"
-                extra_note = (
-                    f"🎉 Added <b>+{added}</b> searches to your wallet.\n"
-                    f"▸ Extra Top-Up Balance: <b>{new_balance}</b> searches\n"
-                    "▸ 📺 Stream Online: Unlocked (uses 1 balance per stream)"
+                extra_note = format_topup_approval_notification(
+                    credits=added,
+                    new_balance=new_balance,
                 )
                 await safe_edit_caption_or_text(
                     callback,
@@ -113,28 +119,27 @@ async def cb_review_payment(
                     plan_label=plan_label,
                     amount_text=amount_text,
                     extra_note=extra_note,
+                    reply_markup=approval_kb,
                 )
                 if not edited_tracker:
                     try:
                         await bot.send_message(
                             int(updated["user_id"]),
-                            f"🎉 Your payment <b>{payment_id}</b> has been verified and approved!\n"
-                            f"Added <b>+{added}</b> searches to your wallet.\n"
-                            f"▸ Extra Top-Up Balance: <b>{new_balance}</b> searches\n"
-                            "▸ 📺 Stream Online: Unlocked (uses 1 balance per stream)",
+                            extra_note,
+                            reply_markup=approval_kb,
                         )
                     except TelegramAPIError:
                         pass
             else:
+                duration_days = int(updated.get("duration_days", 0) or 0)
                 expiry = format_datetime(result.get("expires_at"))
-                daily_limit = int(result.get("daily_search_limit", 0) or 0)
-                plan_label = f"{updated.get('plan_id', 'Premium')} ({updated.get('duration_days', 0)} days)"
-                stream_note = (
-                    f"\n▸ 📺 Stream Online: Up to <b>{daily_limit}/day</b> (uses your daily quota)"
-                    if daily_limit > 0
-                    else "\n▸ 📺 Stream Online: Unlocked (uses your daily quota)"
+                tier_plan_label = f"{duration_days} Days" if duration_days > 0 else str(updated.get("plan_id", "Premium"))
+                plan_label = f"{updated.get('plan_id', 'Premium')} ({duration_days} days)"
+                _, extra_note = format_tiered_approval_notification(
+                    duration_days=duration_days,
+                    plan_label=tier_plan_label,
+                    expiry_date=expiry,
                 )
-                extra_note = f"🎉 Premium is now active until <b>{expiry}</b>.{stream_note}"
                 await safe_edit_caption_or_text(
                     callback,
                     f"✅ Approved <code>{payment_id}</code> for user <code>{updated['user_id']}</code>.\n"
@@ -150,13 +155,14 @@ async def cb_review_payment(
                     plan_label=plan_label,
                     amount_text=amount_text,
                     extra_note=extra_note,
+                    reply_markup=approval_kb,
                 )
                 if not edited_tracker:
                     try:
                         await bot.send_message(
                             int(updated["user_id"]),
-                            f"🎉 Your payment <b>{payment_id}</b> has been verified and approved!\n"
-                            f"Premium is now active until <b>{expiry}</b>.{stream_note}",
+                            extra_note,
+                            reply_markup=approval_kb,
                         )
                     except TelegramAPIError:
                         pass
