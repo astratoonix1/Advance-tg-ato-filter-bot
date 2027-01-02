@@ -166,6 +166,54 @@ class TestVoiceGuides(unittest.IsolatedAsyncioTestCase):
         msg.answer_audio.assert_not_awaited()
         cb.answer.assert_awaited_once_with(_VOICE_UNAVAILABLE_ALERT, show_alert=True)
 
+    async def test_button_only_and_180s_auto_delete_scheduled(self) -> None:
+        from services.auto_delete import AUDIO_AUTO_DELETE_SECONDS
+
+        self.assertEqual(AUDIO_AUTO_DELETE_SECONDS, 180)
+        repos = _FakeRepos()
+        fake_bot = SimpleNamespace(delete_message=AsyncMock())
+        sent_obj = SimpleNamespace(
+            chat=SimpleNamespace(id=555),
+            message_id=777,
+            audio=SimpleNamespace(file_id="FID_AUTO_DEL"),
+        )
+        msg = SimpleNamespace(
+            chat=SimpleNamespace(id=555),
+            bot=fake_bot,
+            answer_audio=AsyncMock(return_value=sent_obj),
+        )
+        cb = SimpleNamespace(
+            data="voice:bonus",
+            from_user=SimpleNamespace(id=555),
+            bot=fake_bot,
+            message=msg,
+            answer=AsyncMock(),
+        )
+        with patch("handlers.user.payments.schedule_ephemeral_delete") as mock_del:
+            await cb_voice_guide(cb, repos, t=_dummy_t)  # type: ignore[arg-type]
+        mock_del.assert_called_once_with(fake_bot, 555, 777, delay_seconds=180)
+
+        # Fallback to schedule_object_delete when bot ref is absent but sent.delete exists
+        sent_no_bot = SimpleNamespace(
+            chat=SimpleNamespace(id=556),
+            message_id=778,
+            audio=SimpleNamespace(file_id="FID_AUTO_DEL_2"),
+            delete=AsyncMock(),
+        )
+        msg_no_bot = SimpleNamespace(
+            chat=SimpleNamespace(id=556),
+            answer_audio=AsyncMock(return_value=sent_no_bot),
+        )
+        cb_no_bot = SimpleNamespace(
+            data="voice:premium",
+            from_user=SimpleNamespace(id=556),
+            message=msg_no_bot,
+            answer=AsyncMock(),
+        )
+        with patch("handlers.user.payments.schedule_object_delete") as mock_obj_del:
+            await cb_voice_guide(cb_no_bot, repos, t=_dummy_t)  # type: ignore[arg-type]
+        mock_obj_del.assert_called_once_with(sent_no_bot, delay_seconds=180, bot=None)
+
 
 if __name__ == "__main__":
     unittest.main()

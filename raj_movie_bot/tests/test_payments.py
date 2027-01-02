@@ -385,14 +385,17 @@ class TestPaymentsWorkflow(unittest.TestCase):
             with patch("handlers.user.payments.safe_edit_or_send", new=AsyncMock()), patch(
                 "handlers.user.payments.render_screen", new=AsyncMock()
             ):
-                # First click sends premium_guide.mp3 and starts 600s cooldown for (1, "premium_guide.mp3")
+                # Opening Premium and Top-Up screens must NEVER auto-send audio
                 await cb_premium_menu(cb_prem, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
-                # Immediate repeat click on Premium is blocked
-                await cb_premium_menu(cb_prem, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
-                # Immediately opening Top-Up is NOT blocked and sends topup_guide.mp3
                 await cb_topup_menu(cb_top, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
-                # Immediate repeat click on Top-Up is blocked
-                await cb_topup_menu(cb_top, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
+                msg_prem.answer_audio.assert_not_awaited()
+                msg_top.answer_audio.assert_not_awaited()
+
+                # Direct _send_promo_audio calls still enforce independent 600s cooldowns and file_id cache
+                await _send_promo_audio(cb_prem, path=_PREMIUM_VOICE_PATH, title="P", performer="Raj Dev", caption="c")
+                await _send_promo_audio(cb_prem, path=_PREMIUM_VOICE_PATH, title="P", performer="Raj Dev", caption="c")
+                await _send_promo_audio(cb_top, path=_TOPUP_VOICE_PATH, title="T", performer="Raj Dev", caption="c")
+                await _send_promo_audio(cb_top, path=_TOPUP_VOICE_PATH, title="T", performer="Raj Dev", caption="c")
                 self.assertEqual(msg_prem.answer_audio.await_count, 1)
                 self.assertEqual(msg_top.answer_audio.await_count, 1)
                 self.assertIn((1, "premium_guide.mp3"), _VOICE_LAST_SENT_AT)
@@ -401,15 +404,15 @@ class TestPaymentsWorkflow(unittest.TestCase):
                 # Before 600s elapses, both remain blocked
                 _VOICE_LAST_SENT_AT[(1, "premium_guide.mp3")] -= 590.0
                 _VOICE_LAST_SENT_AT[(1, "topup_guide.mp3")] -= 590.0
-                await cb_premium_menu(cb_prem, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
-                await cb_topup_menu(cb_top, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
+                await _send_promo_audio(cb_prem, path=_PREMIUM_VOICE_PATH, title="P", performer="Raj Dev", caption="c")
+                await _send_promo_audio(cb_top, path=_TOPUP_VOICE_PATH, title="T", performer="Raj Dev", caption="c")
                 self.assertEqual(msg_prem.answer_audio.await_count, 1)
                 self.assertEqual(msg_top.answer_audio.await_count, 1)
 
                 # Once premium_guide.mp3 600s cooldown expires, Premium reuses cached FID_RAJ while Top-Up stays blocked
                 _VOICE_LAST_SENT_AT[(1, "premium_guide.mp3")] -= 11.0
-                await cb_premium_menu(cb_prem, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
-                await cb_topup_menu(cb_top, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
+                await _send_promo_audio(cb_prem, path=_PREMIUM_VOICE_PATH, title="P", performer="Raj Dev", caption="c")
+                await _send_promo_audio(cb_top, path=_TOPUP_VOICE_PATH, title="T", performer="Raj Dev", caption="c")
                 self.assertEqual(msg_prem.answer_audio.await_count, 2)
                 self.assertEqual(msg_top.answer_audio.await_count, 1)
                 first_audio = msg_prem.answer_audio.call_args_list[0].kwargs["audio"]
@@ -419,7 +422,7 @@ class TestPaymentsWorkflow(unittest.TestCase):
 
                 # Once topup_guide.mp3 600s cooldown expires, Top-Up reuses cached FID_DEV
                 _VOICE_LAST_SENT_AT[(1, "topup_guide.mp3")] -= 11.0
-                await cb_topup_menu(cb_top, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
+                await _send_promo_audio(cb_top, path=_TOPUP_VOICE_PATH, title="T", performer="Raj Dev", caption="c")
                 self.assertEqual(msg_top.answer_audio.await_count, 2)
                 first_top = msg_top.answer_audio.call_args_list[0].kwargs["audio"]
                 second_top = msg_top.answer_audio.call_args_list[1].kwargs["audio"]
@@ -429,8 +432,8 @@ class TestPaymentsWorkflow(unittest.TestCase):
                 # Different user (id=2) is unaffected by user 1's cooldowns and immediately gets cached FID_RAJ/FID_DEV
                 cb_prem_u2 = MagicMock(from_user=types.SimpleNamespace(id=2), message=msg_prem, answer=AsyncMock())
                 cb_top_u2 = MagicMock(from_user=types.SimpleNamespace(id=2), message=msg_top, answer=AsyncMock())
-                await cb_premium_menu(cb_prem_u2, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
-                await cb_topup_menu(cb_top_u2, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
+                await _send_promo_audio(cb_prem_u2, path=_PREMIUM_VOICE_PATH, title="P", performer="Raj Dev", caption="c")
+                await _send_promo_audio(cb_top_u2, path=_TOPUP_VOICE_PATH, title="T", performer="Raj Dev", caption="c")
                 self.assertEqual(msg_prem.answer_audio.await_count, 3)
                 self.assertEqual(msg_top.answer_audio.await_count, 3)
                 self.assertEqual(msg_prem.answer_audio.call_args_list[2].kwargs["audio"], "FID_RAJ")

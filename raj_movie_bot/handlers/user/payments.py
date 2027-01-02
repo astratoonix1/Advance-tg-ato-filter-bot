@@ -47,6 +47,7 @@ from services.auto_delete import (
     START_IDLE_RESET_SECONDS,
     reset_if_sliding_active,
     schedule_ephemeral_delete,
+    schedule_object_delete,
 )
 from services.payment_progress import (
     format_payment_progress_text,
@@ -235,7 +236,7 @@ async def _send_promo_audio(
         sent_chat = getattr(sent, "chat", None) or getattr(msg, "chat", None)
         sent_chat_id = int(getattr(sent_chat, "id", 0) or uid or 0)
         sent_msg_id = int(getattr(sent, "message_id", 0) or 0)
-        bot_ref = getattr(target, "bot", None) or getattr(msg, "bot", None)
+        bot_ref = getattr(sent, "bot", None) or getattr(target, "bot", None) or getattr(msg, "bot", None)
         if sent_chat_id != 0 and sent_msg_id > 0 and bot_ref is not None:
             schedule_ephemeral_delete(
                 bot_ref,
@@ -243,6 +244,8 @@ async def _send_promo_audio(
                 sent_msg_id,
                 delay_seconds=AUDIO_AUTO_DELETE_SECONDS,
             )
+        elif sent is not None and callable(getattr(sent, "delete", None)):
+            schedule_object_delete(sent, delay_seconds=AUDIO_AUTO_DELETE_SECONDS, bot=bot_ref)
         return True
     except (TelegramAPIError, OSError) as exc:
         if cached_id:
@@ -641,15 +644,6 @@ async def cmd_myplan(
         header_only=True,
         target_line_contains=plans_header_line or None,
     )
-    await _send_promo_audio(
-        message,
-        path=_PREMIUM_VOICE_PATH,
-        title="Premium Plans & Stream Online Guide",
-        performer="Raj Dev",
-        caption=tr(t, "voice_guide_premium_caption"),
-        cooldown_seconds=int(getattr(settings, "voice_guide_cooldown_seconds", _VOICE_COOLDOWN_SECONDS)),
-        repos=repos,
-    )
 
 
 @router.callback_query(F.data == "menu:premium")
@@ -674,15 +668,6 @@ async def cb_premium_menu(
         header_only=True,
     )
     await callback.answer()
-    await _send_promo_audio(
-        callback,
-        path=_PREMIUM_VOICE_PATH,
-        title="Premium Plans & Stream Online Guide",
-        performer="Raj Dev",
-        caption=tr(t, "voice_guide_premium_caption"),
-        cooldown_seconds=int(getattr(settings, "voice_guide_cooldown_seconds", _VOICE_COOLDOWN_SECONDS)),
-        repos=repos,
-    )
 
 
 @router.callback_query(F.data == "menu:topup")
@@ -741,15 +726,6 @@ async def cb_topup_menu(
         header_only=True,
     )
     await callback.answer()
-    await _send_promo_audio(
-        callback,
-        path=_TOPUP_VOICE_PATH,
-        title="Search Top-Up Wallet Guide",
-        performer="Raj Dev",
-        caption=tr(t, "voice_guide_topup_caption"),
-        cooldown_seconds=int(getattr(settings, "voice_guide_cooldown_seconds", _VOICE_COOLDOWN_SECONDS)),
-        repos=repos,
-    )
 
 
 @router.callback_query(F.data.startswith("topup:"))

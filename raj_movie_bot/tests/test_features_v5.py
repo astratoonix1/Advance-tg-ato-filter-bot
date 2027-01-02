@@ -1287,7 +1287,7 @@ class TestFeaturesV5(unittest.TestCase):
             self.assertEqual(len(kb_rows), 8)
             self.assertEqual([b.callback_data for b in kb_rows[-1]], ["voice:topup", "menu:premium"])
             cb.answer.assert_awaited_once()
-            msg.answer_audio.assert_awaited_once()
+            msg.answer_audio.assert_not_awaited()
 
         asyncio.run(_run())
 

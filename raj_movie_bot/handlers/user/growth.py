@@ -395,7 +395,6 @@ async def cmd_free_credits(message: Message, settings: Settings, t=None) -> None
         link_preview_options=_NO_PREVIEW,
     )
     _maybe_start_hub_font_animation(message, sent_msg, text, kb)
-    await _send_free_credits_voice(message, settings, t=t)
 
 
 @router.callback_query(F.data == "menu:free_credits")
@@ -424,7 +423,6 @@ async def cb_free_credits_menu(callback: CallbackQuery, settings: Settings, t=No
         )
         _maybe_start_hub_font_animation(callback, sent_msg, text, kb)
     await callback.answer()
-    await _send_free_credits_voice(callback, settings, t=t)
 
 
 @router.callback_query(F.data == "menu:free_credits_info")

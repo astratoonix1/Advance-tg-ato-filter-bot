@@ -346,17 +346,28 @@ class TestNavigationAndSettings(unittest.TestCase):
             msg_top = types.SimpleNamespace(answer_audio=AsyncMock(return_value=sent_top))
             cb_top = types.SimpleNamespace(from_user=types.SimpleNamespace(id=77), message=msg_top, answer=AsyncMock())
 
+            from handlers.user.growth import _send_free_credits_voice
+            from handlers.user.payments import _PREMIUM_VOICE_PATH, _TOPUP_VOICE_PATH, _send_promo_audio
+
             with patch("handlers.user.growth.safe_edit_or_send", new=AsyncMock()), patch(
                 "handlers.user.growth.is_media_message", return_value=False
             ), patch("handlers.user.payments.safe_edit_or_send", new=AsyncMock()), patch(
                 "handlers.user.payments.render_screen", new=AsyncMock()
             ):
-                # Trigger all three immediately for the same user — none may block the others!
+                # Opening screens must NEVER auto-send audio
                 await cb_premium_menu(cb_prem, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
                 await cb_topup_menu(cb_top, cfg, _PayRepos(), lambda k, **kw: k)  # type: ignore[arg-type]
                 await cb_free_credits_menu(cb_fc, cfg, lambda k, **kw: k)
-                # Repeat /freecredits immediately — blocked by (77, "free_credits")
                 await cmd_free_credits(msg_fc, cfg, lambda k, **kw: k)
+                msg_prem.answer_audio.assert_not_awaited()
+                msg_top.answer_audio.assert_not_awaited()
+                msg_fc.answer_audio.assert_not_awaited()
+
+                # Trigger all three helpers directly for the same user — none may block the others!
+                await _send_promo_audio(cb_prem, path=_PREMIUM_VOICE_PATH, title="P", performer="Raj Dev", caption="c")
+                await _send_promo_audio(cb_top, path=_TOPUP_VOICE_PATH, title="T", performer="Raj Dev", caption="c")
+                await _send_free_credits_voice(cb_fc, cfg, lambda k, **kw: k)
+                await _send_free_credits_voice(msg_fc, cfg, lambda k, **kw: k)
 
                 self.assertEqual(msg_prem.answer_audio.await_count, 1)
                 self.assertEqual(msg_top.answer_audio.await_count, 1)
@@ -367,22 +378,23 @@ class TestNavigationAndSettings(unittest.TestCase):
 
                 # After 590s still blocked
                 _VOICE_LAST_SENT_AT[(77, "free_credits")] -= 590.0
-                await cmd_free_credits(msg_fc, cfg, lambda k, **kw: k)
+                await _send_free_credits_voice(msg_fc, cfg, lambda k, **kw: k)
                 self.assertEqual(msg_fc.answer_audio.await_count, 1)
 
-                # After 601s reuses cached FID_FREE_CREDITS without affecting raj.mp3/dev.mp3
+                # After 601s reuses cached FID_FREE_CREDITS without affecting premium_guide/topup_guide
                 _VOICE_LAST_SENT_AT[(77, "free_credits")] -= 11.0
-                await cmd_free_credits(msg_fc, cfg, lambda k, **kw: k)
+                await _send_free_credits_voice(msg_fc, cfg, lambda k, **kw: k)
                 self.assertEqual(msg_fc.answer_audio.await_count, 2)
                 self.assertEqual(msg_fc.answer_audio.call_args_list[1].kwargs["audio"], "FID_FREE_CREDITS")
 
-                # Audio send error must never crash /freecredits
+                # Audio send error must never crash helper or /freecredits
                 msg_err = types.SimpleNamespace(
                     answer=AsyncMock(),
                     answer_audio=AsyncMock(side_effect=RuntimeError("boom")),
                     from_user=types.SimpleNamespace(id=88),
                 )
                 await cmd_free_credits(msg_err, cfg, lambda k, **kw: k)
+                await _send_free_credits_voice(msg_err, cfg, lambda k, **kw: k)
                 self.assertEqual(msg_err.answer.await_count, 1)
 
             _VOICE_FILE_ID_CACHE.clear()
