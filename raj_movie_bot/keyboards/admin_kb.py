@@ -448,10 +448,86 @@ def user_detail_keyboard(
         )
     rows.append(
         [
+            InlineKeyboardButton(
+                text="⚙️ More Options »",
+                callback_data=build_callback_data("users", "more", user_id),
+                style=STYLE_BLUE,
+            )
+        ]
+    )
+    rows.append(
+        [
             InlineKeyboardButton(text="⬅️ Back to Users", callback_data="users:list:1", style=STYLE_BLUE),
             InlineKeyboardButton(text="🏠 Main Menu", callback_data="menu:home", style=STYLE_BLUE),
         ]
     )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def user_more_options_keyboard(
+    user_id: int,
+    *,
+    stream_online_enabled: bool = True,
+    is_muted: bool = False,
+    warnings: int = 0,
+    has_premium: bool = False,
+    has_note: bool = False,
+) -> InlineKeyboardMarkup:
+    """Clean sub-menu keyboard for advanced per-user admin controls."""
+    del is_muted, has_premium
+    rows: list[list[InlineKeyboardButton]] = [
+        [
+            InlineKeyboardButton(text="➕ +5", callback_data=build_callback_data("users", "bcred", user_id, 5), style=STYLE_GREEN),
+            InlineKeyboardButton(text="➕ +10", callback_data=build_callback_data("users", "bcred", user_id, 10), style=STYLE_GREEN),
+            InlineKeyboardButton(text="➖ -5", callback_data=build_callback_data("users", "bcred", user_id, -5), style=STYLE_RED),
+            InlineKeyboardButton(text="✏️ Credits", callback_data=build_callback_data("users", "bcredcustom", user_id), style=STYLE_BLUE),
+        ],
+        [
+            InlineKeyboardButton(text="⏳ +1d", callback_data=build_callback_data("users", "pday", user_id, 1), style=STYLE_GREEN),
+            InlineKeyboardButton(text="⏳ +7d", callback_data=build_callback_data("users", "pday", user_id, 7), style=STYLE_GREEN),
+            InlineKeyboardButton(text="⏳ -1d", callback_data=build_callback_data("users", "pday", user_id, -1), style=STYLE_RED),
+            InlineKeyboardButton(text="✏️ Days", callback_data=build_callback_data("users", "pdaycustom", user_id), style=STYLE_BLUE),
+        ],
+        [
+            InlineKeyboardButton(text="📩 Direct Message (DM)", callback_data=build_callback_data("users", "dm", user_id), style=STYLE_BLUE),
+            InlineKeyboardButton(
+                text="📺 Stream: ON" if stream_online_enabled else "🔒 Stream: OFF",
+                callback_data=build_callback_data("users", "stream", user_id),
+                style=STYLE_GREEN if stream_online_enabled else STYLE_RED,
+            ),
+        ],
+        [
+            InlineKeyboardButton(text="🔇 Mute 1h", callback_data=build_callback_data("users", "mute", user_id, 1), style=STYLE_RED),
+            InlineKeyboardButton(text="🔇 Mute 24h", callback_data=build_callback_data("users", "mute", user_id, 24), style=STYLE_RED),
+            InlineKeyboardButton(text="🔊 Unmute", callback_data=build_callback_data("users", "mute", user_id, 0), style=STYLE_GREEN),
+        ],
+        [
+            InlineKeyboardButton(
+                text=f"⚠️ Warn (+1) [{max(0, int(warnings))}/3]",
+                callback_data=build_callback_data("users", "warn", user_id),
+                style=STYLE_RED,
+            ),
+            InlineKeyboardButton(
+                text="🔄 Reset Warns",
+                callback_data=build_callback_data("users", "unwarn", user_id),
+                style=STYLE_GREEN,
+            ),
+        ],
+        (
+            [
+                InlineKeyboardButton(text="📝 Edit Note", callback_data=build_callback_data("users", "note", user_id), style=STYLE_BLUE),
+                InlineKeyboardButton(text="🗑 Clear Note", callback_data=build_callback_data("users", "noteclear", user_id), style=STYLE_RED),
+            ]
+            if has_note
+            else [
+                InlineKeyboardButton(text="📝 Admin Note", callback_data=build_callback_data("users", "note", user_id), style=STYLE_BLUE),
+            ]
+        ),
+        [
+            InlineKeyboardButton(text="« Back to User", callback_data=build_callback_data("users", "view", user_id), style=STYLE_BLUE),
+            InlineKeyboardButton(text="🏠 Main Menu", callback_data="menu:home", style=STYLE_BLUE),
+        ],
+    ]
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 

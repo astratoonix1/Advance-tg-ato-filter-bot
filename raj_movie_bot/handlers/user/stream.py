@@ -95,6 +95,21 @@ async def cb_stream_online(
     user_id = int(callback.from_user.id)
     fp = (callback.data or "").split(":", 1)[1].strip()
 
+    stream_enabled = True
+    try:
+        u_doc = await repos.get_user(user_id) if hasattr(repos, "get_user") and callable(repos.get_user) else None
+        if isinstance(u_doc, dict) and "stream_online_enabled" in u_doc:
+            stream_enabled = bool(u_doc.get("stream_online_enabled", True))
+        elif hasattr(repos, "is_user_stream_online_enabled") and callable(repos.is_user_stream_online_enabled):
+            s_val = await repos.is_user_stream_online_enabled(user_id)
+            if isinstance(s_val, bool):
+                stream_enabled = s_val
+    except Exception:
+        stream_enabled = True
+    if not stream_enabled:
+        await callback.answer("🔒 Online streaming is disabled for your account.", show_alert=True)
+        return
+
     eligible = await is_stream_eligible(repos, settings, user_id, is_admin=is_admin)
     if not eligible:
         await callback.answer(
@@ -234,6 +249,16 @@ async def cb_file_more_toggle(
     from utils.vip import is_user_vip
 
     uid = int(getattr(getattr(callback, "from_user", None), "id", 0) or 0)
+    stream_enabled = True
+    try:
+        u_doc = await repos.get_user(uid) if uid > 0 and hasattr(repos, "get_user") and callable(repos.get_user) else None
+        if isinstance(u_doc, dict) and "stream_online_enabled" in u_doc:
+            stream_enabled = bool(u_doc.get("stream_online_enabled", True))
+    except Exception:
+        stream_enabled = True
+    if not stream_enabled:
+        stream_url = ""
+        stream_callback = ""
     vip = await is_user_vip(repos, uid)
     new_kb = file_delivery_keyboard(
         movie_group=ident["movie_group"],

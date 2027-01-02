@@ -256,6 +256,22 @@ async def send_file_to_pm(
     if not stream_url and fp:
         stream_callback = build_callback_data("stream", fp)
 
+    stream_enabled = True
+    try:
+        u_doc = await repos.get_user(target_uid) if hasattr(repos, "get_user") and callable(repos.get_user) else None
+        if isinstance(u_doc, dict) and "stream_online_enabled" in u_doc:
+            stream_enabled = bool(u_doc.get("stream_online_enabled", True))
+        elif hasattr(repos, "is_user_stream_online_enabled") and callable(repos.is_user_stream_online_enabled):
+            s_val = await repos.is_user_stream_online_enabled(target_uid)
+            if isinstance(s_val, bool):
+                stream_enabled = s_val
+    except Exception:
+        stream_enabled = True
+
+    if not stream_enabled:
+        stream_url = ""
+        stream_callback = ""
+
     vip = await is_user_vip(repos, target_uid)
     delivery_kb = file_delivery_keyboard(
         movie_group=ident["movie_group"],
@@ -320,6 +336,11 @@ async def send_file_to_pm(
             return {"ok": False, "reason": "failed", "message_id": 0, "warning_msg_id": 0, "auto_delete_minutes": auto_delete_minutes}
 
     await repos.increment_file_access(str(doc["fingerprint"]))
+    if hasattr(repos, "increment_user_files_received") and callable(repos.increment_user_files_received):
+        try:
+            await repos.increment_user_files_received(target_uid)
+        except Exception:
+            pass
 
     msg_id = int(getattr(sent_msg, "message_id", 0) or 0)
     if msg_id > 0:

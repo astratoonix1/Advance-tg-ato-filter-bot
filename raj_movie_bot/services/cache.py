@@ -132,6 +132,8 @@ class CacheService:
             f"premium:{uid}",
             f"tier:{uid}",
             f"usrprot:{uid}",
+            f"usrstream:{uid}",
+            f"usrmute:{uid}",
         )
         for key in keys:
             await self.delete(key)
@@ -199,6 +201,8 @@ async def invalidate_user_caches(cache: Any | None, user_id: int) -> None:
             f"premium:{uid}",
             f"tier:{uid}",
             f"usrprot:{uid}",
+            f"usrstream:{uid}",
+            f"usrmute:{uid}",
         ):
             try:
                 await delete_fn(key)

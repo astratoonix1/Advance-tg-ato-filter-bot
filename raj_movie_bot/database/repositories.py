@@ -61,6 +61,12 @@ class DatabaseRepositories:
                     "extra_searches": 0,
                     "is_vip": False,
                     "protect_content": False,
+                    "stream_online_enabled": True,
+                    "search_mute_until": None,
+                    "admin_note": "",
+                    "warnings": 0,
+                    "last_searches": [],
+                    "total_files_received": 0,
                     "joined_at": now,
                 },
             },
@@ -2011,6 +2017,132 @@ class DatabaseRepositories:
             upsert=True,
         )
         return bool(res.matched_count or res.upserted_id is not None)
+
+    async def adjust_user_bonus_credits(self, user_id: int, delta: int) -> int:
+        """Adjust users.bonus_credits by delta (floor 0) and return the new balance."""
+        uid = int(user_id)
+        now = utc_now()
+        doc = await self.db[Collections.USERS].find_one({"user_id": uid}, {"bonus_credits": 1})
+        current = max(0, int((doc or {}).get("bonus_credits", 0) or 0))
+        new_val = max(0, current + int(delta))
+        await self.db[Collections.USERS].update_one(
+            {"user_id": uid},
+            {"$set": {"bonus_credits": new_val, "updated_at": now}},
+            upsert=True,
+        )
+        return new_val
+
+    async def adjust_premium_days(self, user_id: int, days_delta: int) -> dict[str, Any] | None:
+        """Shift an active premium user's expiry date by days_delta. Returns None if no active premium."""
+        uid = int(user_id)
+        existing = await self.get_premium(uid)
+        if not existing:
+            return None
+        current_exp = ensure_utc(existing.get("expires_at"))
+        if current_exp is None:
+            return None
+        now = utc_now()
+        new_exp = current_exp + timedelta(days=int(days_delta))
+        still_active = new_exp > now
+        doc = await self.db[Collections.PREMIUM_USERS].find_one_and_update(
+            {"user_id": uid},
+            {
+                "$set": {
+                    "expires_at": new_exp if still_active else now,
+                    "active": still_active,
+                    "updated_at": now,
+                }
+            },
+            return_document=ReturnDocument.AFTER,
+        )
+        return doc or None
+
+    async def set_user_stream_online(self, user_id: int, enabled: bool) -> bool:
+        """Enable or disable online streaming for a single user."""
+        uid = int(user_id)
+        res = await self.db[Collections.USERS].update_one(
+            {"user_id": uid},
+            {"$set": {"stream_online_enabled": bool(enabled), "updated_at": utc_now()}},
+            upsert=True,
+        )
+        return bool(res.matched_count or res.upserted_id is not None)
+
+    async def is_user_stream_online_enabled(self, user_id: int) -> bool:
+        """Return whether Watch Online is enabled for a user (defaults True)."""
+        doc = await self.db[Collections.USERS].find_one(
+            {"user_id": int(user_id)},
+            {"stream_online_enabled": 1},
+        )
+        if not isinstance(doc, dict) or "stream_online_enabled" not in doc:
+            return True
+        return bool(doc.get("stream_online_enabled", True))
+
+    async def set_user_search_mute(self, user_id: int, mute_until: datetime | None) -> bool:
+        """Set or clear temporary search mute timestamp for a user."""
+        uid = int(user_id)
+        res = await self.db[Collections.USERS].update_one(
+            {"user_id": uid},
+            {"$set": {"search_mute_until": ensure_utc(mute_until) if mute_until else None, "updated_at": utc_now()}},
+            upsert=True,
+        )
+        return bool(res.matched_count or res.upserted_id is not None)
+
+    async def increment_user_warnings(self, user_id: int, max_warnings: int = 3) -> int:
+        """Increment user's warning counter (capped at max_warnings) and return new count."""
+        uid = int(user_id)
+        doc = await self.db[Collections.USERS].find_one({"user_id": uid}, {"warnings": 1})
+        current = max(0, int((doc or {}).get("warnings", 0) or 0))
+        new_val = min(max_warnings, current + 1)
+        await self.db[Collections.USERS].update_one(
+            {"user_id": uid},
+            {"$set": {"warnings": new_val, "updated_at": utc_now()}},
+            upsert=True,
+        )
+        return new_val
+
+    async def reset_user_warnings(self, user_id: int) -> bool:
+        """Reset user's warning counter back to 0."""
+        res = await self.db[Collections.USERS].update_one(
+            {"user_id": int(user_id)},
+            {"$set": {"warnings": 0, "updated_at": utc_now()}},
+        )
+        return bool(res.matched_count > 0)
+
+    async def set_user_admin_note(self, user_id: int, note: str) -> bool:
+        """Set or clear a private admin note (max 300 chars) on a user record."""
+        clean = str(note or "").strip()[:300]
+        res = await self.db[Collections.USERS].update_one(
+            {"user_id": int(user_id)},
+            {"$set": {"admin_note": clean, "updated_at": utc_now()}},
+            upsert=True,
+        )
+        return bool(res.matched_count or res.upserted_id is not None)
+
+    async def record_user_last_search(self, user_id: int, query: str) -> None:
+        """Prepend query to users.last_searches (capped to latest 5 entries)."""
+        clean = str(query or "").strip()[:80]
+        if not clean:
+            return
+        await self.db[Collections.USERS].update_one(
+            {"user_id": int(user_id)},
+            {
+                "$push": {
+                    "last_searches": {
+                        "$each": [clean],
+                        "$position": 0,
+                        "$slice": 5,
+                    }
+                },
+                "$set": {"last_active_at": utc_now()},
+            },
+        )
+
+    async def increment_user_files_received(self, user_id: int) -> None:
+        """Increment users.total_files_received counter by 1."""
+        await self.db[Collections.USERS].update_one(
+            {"user_id": int(user_id)},
+            {"$inc": {"total_files_received": 1}, "$set": {"last_active_at": utc_now()}},
+        )
 
 # ---------------------------------------------------------------------------
 # End of file — Original Creator & Author : Raj Dev (@raj_dev_01)

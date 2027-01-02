@@ -470,6 +470,25 @@ async def execute_search_screen(
     if len(query) < 2:
         return t("search_prompt"), None, None
 
+    if not is_admin and hasattr(repos, "get_user") and callable(repos.get_user):
+        try:
+            u_doc = await repos.get_user(int(user_id))
+            if isinstance(u_doc, dict) and u_doc.get("search_mute_until"):
+                from utils.time_utils import ensure_utc, format_duration, utc_now
+
+                mute_dt = ensure_utc(u_doc.get("search_mute_until"))
+                now_dt = utc_now()
+                if mute_dt is not None and mute_dt > now_dt:
+                    left = format_duration(max(1, int((mute_dt - now_dt).total_seconds())))
+                    return (
+                        f"🔇 <b>Search Temporarily Muted</b>\n"
+                        f"Your search access is paused for <b>{left}</b>. Please try again later.",
+                        None,
+                        None,
+                    )
+        except Exception:
+            pass
+
     # Atomic IST daily quota check & consume (blocks immediately at limit, default 3/day)
     pending_low_credit_tier: dict[str, Any] | None = None
     if count_quota:
@@ -636,6 +655,11 @@ async def _execute_search_results(
 
     if count_quota:
         await repos.record_search(user_id, query, len(items))
+        if hasattr(repos, "record_user_last_search") and callable(repos.record_user_last_search):
+            try:
+                await repos.record_user_last_search(user_id, query)
+            except Exception:
+                pass
         await _maybe_reward_referrer(repos=repos, settings=settings, user_id=user_id, bot=bot, t=t)
 
     per_page = int(flags.get("results_per_page", settings.results_per_page))
