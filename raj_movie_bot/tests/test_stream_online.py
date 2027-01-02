@@ -150,8 +150,8 @@ class TestStreamOnlineIntegration(unittest.TestCase):
         self.assertFalse(asyncio.run(is_stream_eligible(_make_repos(), settings, 500)))
         # Active Premium plan -> allowed
         self.assertTrue(asyncio.run(is_stream_eligible(_make_repos(premium={"plan_id": "monthly"}), settings, 500)))
-        # Search Top-Up wallet > 0 -> allowed
-        self.assertTrue(asyncio.run(is_stream_eligible(_make_repos(extra_searches=5), settings, 500)))
+        # Search Top-Up wallet > 0 WITHOUT active Premium -> denied
+        self.assertFalse(asyncio.run(is_stream_eligible(_make_repos(extra_searches=5), settings, 500)))
         # Owner & Admin -> allowed
         self.assertTrue(asyncio.run(is_stream_eligible(_make_repos(), settings, 100)))
         self.assertTrue(asyncio.run(is_stream_eligible(_make_repos(), settings, 101)))
@@ -248,7 +248,7 @@ class TestStreamOnlineIntegration(unittest.TestCase):
         cb_free.message.answer.assert_awaited_once()
         sent_text = cb_free.message.answer.call_args.args[0]
         sent_kb = cb_free.message.answer.call_args.kwargs["reply_markup"]
-        self.assertIn("𝗦𝗧𝗥𝗘𝗔𝗠 𝗢𝗡𝗟𝗜𝗡𝗘", sent_text)
+        self.assertIn("active Premium Plan", sent_text)
         cbs = [btn.callback_data for row in sent_kb.inline_keyboard for btn in row]
         self.assertIn("menu:premium", cbs)
         self.assertIn("menu:topup", cbs)
@@ -657,7 +657,7 @@ class TestStreamOnlineIntegration(unittest.TestCase):
                 message=SimpleNamespace(answer=AsyncMock()),
             )
             await cb_stream_online(cb_free, repos, settings)
-            self.assertIn("Not available for Free users", cb_free.message.answer.call_args.args[0])
+            self.assertIn("active Premium Plan", cb_free.message.answer.call_args.args[0])
             self.assertEqual(daily.get(800, 0), 0)
 
             # Premium user with daily_search_limit=2 & extra_searches=1
@@ -707,7 +707,7 @@ class TestStreamOnlineIntegration(unittest.TestCase):
             await cb_stream_online(cb_block, repos, settings)
             self.assertIn("𝗤𝗨𝗢𝗧𝗔 𝗘𝗫𝗛𝗔𝗨𝗦𝗧𝗘𝗗", cb_block.message.answer.call_args.args[0])
 
-            # Top-Up-only user (no Premium): strictly consumes extra_searches, NEVER Free daily quota
+            # Top-Up-only user (no Premium): strictly blocked; wallet credits remain locked & untouched
             extras[802] = 1
             cb_topup = SimpleNamespace(
                 from_user=SimpleNamespace(id=802),
@@ -717,10 +717,11 @@ class TestStreamOnlineIntegration(unittest.TestCase):
             )
             await cb_stream_online(cb_topup, repos, settings)
             self.assertEqual(daily.get(802, 0), 0)
-            self.assertEqual(extras[802], 0)
-            self.assertIn("Extra Top-Up Balance: <b>0</b> searches left", cb_topup.message.answer.call_args.args[0])
+            self.assertEqual(extras[802], 1)
+            self.assertIn("active Premium Plan", cb_topup.message.answer.call_args.args[0])
+            self.assertTrue(cb_topup.answer.call_args.kwargs.get("show_alert"))
 
-            # Next tap blocked (Free user has no stream access)
+            # Next tap still blocked (wallet credits stay locked without Premium)
             cb_topup2 = SimpleNamespace(
                 from_user=SimpleNamespace(id=802),
                 data="stream:fp_abc123def456",
@@ -728,7 +729,7 @@ class TestStreamOnlineIntegration(unittest.TestCase):
                 message=SimpleNamespace(answer=AsyncMock()),
             )
             await cb_stream_online(cb_topup2, repos, settings)
-            self.assertIn("Not available for Free users", cb_topup2.message.answer.call_args.args[0])
+            self.assertIn("active Premium Plan", cb_topup2.message.answer.call_args.args[0])
 
             # Owner/Admin is exempt & unlimited
             cb_admin = SimpleNamespace(
@@ -872,7 +873,7 @@ class TestStreamOnlineIntegration(unittest.TestCase):
                 message=SimpleNamespace(answer=AsyncMock()),
             )
             await cb_stream_online(cb_exp, repos, settings)
-            self.assertIn("Not available for Free users", cb_exp.message.answer.call_args.args[0])
+            self.assertIn("active Premium Plan", cb_exp.message.answer.call_args.args[0])
 
         asyncio.run(run())
 

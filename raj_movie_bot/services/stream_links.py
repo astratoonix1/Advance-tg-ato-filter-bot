@@ -136,14 +136,6 @@ def resolve_stream_access_from_tier(tier: dict[str, Any]) -> dict[str, Any]:
             "remaining": remaining,
             "extra_searches": extra,
         }
-    if extra > 0:
-        return {
-            "allowed": True,
-            "mode": "topup",
-            "daily_limit": daily_limit,
-            "remaining": remaining,
-            "extra_searches": extra,
-        }
     return {
         "allowed": False,
         "mode": "locked",
@@ -185,14 +177,13 @@ async def get_stream_access_status(
     if trial is not None:
         return resolve_stream_access_from_tier({"tier": "premium", "is_trial": True})
 
+    extra = 0
     try:
-        extra = int(await repos.get_extra_searches(uid) or 0)
-        if extra > 0:
-            return resolve_stream_access_from_tier({"tier": "free", "extra_searches": extra})
+        extra = max(0, int(await repos.get_extra_searches(uid) or 0))
     except Exception as exc:
-        logger.debug("Stream eligibility top-up check failed for user=%s: %s", uid, type(exc).__name__)
+        logger.debug("Stream eligibility top-up read failed for user=%s: %s", uid, type(exc).__name__)
 
-    return resolve_stream_access_from_tier({"tier": "free", "extra_searches": 0})
+    return resolve_stream_access_from_tier({"tier": "free", "extra_searches": extra})
 
 
 async def is_stream_eligible(
@@ -202,7 +193,7 @@ async def is_stream_eligible(
     *,
     is_admin: bool = False,
 ) -> bool:
-    """Allow Stream Online for Owner/Admin, active Premium Plan, active Free Trial, or Top-Up wallet > 0."""
+    """Allow Stream Online strictly for Owner/Admin, active Premium Plan, or active Free Trial."""
     status = await get_stream_access_status(repos, settings, user_id, is_admin=is_admin)
     return bool(status["allowed"])
 
@@ -220,9 +211,7 @@ async def consume_stream_quota(
     - Owner / Admin: exempt (unlimited).
     - Active Premium or Active Free Trial user: consume 1 from today's IST daily quota;
       if full, fall back to ``extra_searches`` wallet. Streaming never expires an active trial.
-    - Top-Up-only user (no Premium/Trial): consume 1 strictly from ``extra_searches``
-      (never touches Free 3/day quota).
-    - Free user (no Premium, no Trial, no Top-Up): blocked.
+    - Free / Expired user (even with ``extra_searches > 0``): strictly blocked; wallet credits stay locked.
     """
     from utils.time_utils import today_key
 
@@ -286,20 +275,13 @@ async def consume_stream_quota(
                 "is_trial": is_trial,
             }
 
-        # Non-premium / non-trial user: strictly use paid Top-Up wallet (Free users cannot stream)
-        if hasattr(repos, "try_consume_extra_search"):
-            extra_ok, new_extra = await repos.try_consume_extra_search(uid)
-            if extra_ok:
-                return True, {
-                    "source": "extra_searches",
-                    "extra_searches": int(new_extra),
-                }
-            return False, {"source": "exhausted", "extra_searches": int(new_extra)}
-
-        extra = int(await repos.get_extra_searches(uid) or 0)
-        if extra > 0:
-            return True, {"source": "extra_searches_legacy", "extra_searches": extra}
-        return False, {"source": "locked"}
+        # Non-premium / expired user: strictly locked even if wallet has top-up credits
+        extra = 0
+        try:
+            extra = max(0, int(await repos.get_extra_searches(uid) or 0))
+        except Exception:
+            extra = 0
+        return False, {"source": "locked", "extra_searches": extra}
     except Exception as exc:
         logger.warning("Stream quota consumption failed closed for user=%s: %s", uid, type(exc).__name__)
         return False, {"source": "error"}

@@ -372,16 +372,30 @@ async def cmd_start(
             )
             return
         if payload_low in ("wallet", "topup"):
-            from handlers.user.payments import _DEFAULT_UPI_ID, _maybe_start_font_animation
+            from handlers.user.payments import (
+                TOPUP_PREMIUM_LOCK_NOTICE,
+                _DEFAULT_UPI_ID,
+                _is_active_premium_for_topup,
+                _maybe_start_font_animation,
+            )
             from keyboards.user_kb import topup_keyboard
             from payments.plans import TOPUP_PACKS, format_amount, format_topup_showcase_line
             from services.lucky_offer import apply_lucky_offer_to_pack, format_lucky_offer_card, get_or_roll_lucky_offer
 
             balance = await repos.get_extra_searches(uid)
+            has_active_premium = await _is_active_premium_for_topup(
+                repos,
+                settings,
+                uid,
+                is_admin=is_admin,
+            )
             pay_cfg = await repos.get_setting("payment_config", {}) or {}
             upi_display = str(getattr(settings, "upi_id", "") or pay_cfg.get("upi_id") or _DEFAULT_UPI_ID).strip()
             active_offer = await get_or_roll_lucky_offer(repos, settings, uid)
             lines: list[str] = []
+            if not has_active_premium:
+                lines.append(TOPUP_PREMIUM_LOCK_NOTICE)
+                lines.append("")
             if active_offer:
                 lines.append(format_lucky_offer_card(active_offer))
                 lines.append("")

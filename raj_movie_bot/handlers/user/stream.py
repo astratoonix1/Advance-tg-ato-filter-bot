@@ -31,6 +31,12 @@ router = Router(name="user_stream")
 Translator = Callable[..., str]
 
 
+STREAM_PREMIUM_REQUIRED_ALERT = (
+    "📺 Watch Online aur Top-Up Credits sirf active Premium Plan ke saath hi kaam karte hain. "
+    "Pehle /plans se Premium active ya renew karein."
+)
+
+
 def _build_locked_stream_text(*, exhausted: bool = False, t: Translator | None = None) -> str:
     if exhausted:
         return tr(t, "stream_locked_exhausted")
@@ -112,12 +118,9 @@ async def cb_stream_online(
 
     eligible = await is_stream_eligible(repos, settings, user_id, is_admin=is_admin)
     if not eligible:
-        await callback.answer(
-            tr(t, "stream_required_toast", "Premium Plan or Search Top-Up required for Stream Online."),
-            show_alert=False,
-        )
+        await callback.answer(STREAM_PREMIUM_REQUIRED_ALERT, show_alert=True)
         await callback.message.answer(
-            _build_locked_stream_text(t=t),
+            STREAM_PREMIUM_REQUIRED_ALERT,
             reply_markup=stream_access_keyboard(t=t),
         )
         return
@@ -186,6 +189,13 @@ async def cb_stream_online(
             await callback.answer(
                 tr(t, "stream_quota_error", "Unable to verify your quota right now. Please try again."),
                 show_alert=True,
+            )
+            return
+        if quota_info.get("source") == "locked":
+            await callback.answer(STREAM_PREMIUM_REQUIRED_ALERT, show_alert=True)
+            await callback.message.answer(
+                STREAM_PREMIUM_REQUIRED_ALERT,
+                reply_markup=stream_access_keyboard(t=t),
             )
             return
         await callback.answer(

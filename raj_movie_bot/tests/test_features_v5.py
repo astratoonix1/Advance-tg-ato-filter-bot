@@ -1225,36 +1225,29 @@ class TestFeaturesV5(unittest.TestCase):
                 self.assertFalse(info.get("used_from_extra"))
             self.assertEqual(await repos.get_extra_searches(940), 2)
 
-            # Exhausted daily quota -> allowed check stays True due to wallet
+            # Exhausted daily quota -> free user CANNOT use top-up wallet; credits stay safe/locked
             allowed, info_chk = await premium.check_search_allowed(940, handler="wallet_chk")
-            self.assertTrue(allowed)
+            self.assertFalse(allowed)
             self.assertEqual(info_chk["extra_searches"], 2)
 
-            # Concurrent requests when 2 wallet searches left -> strictly 2 allowed, 0 negative
             results = await asyncio.gather(*[premium.consume_request(940, handler="wallet_conc") for _ in range(4)])
-            self.assertEqual(sum(1 for ok, _ in results if ok), 2)
-            self.assertEqual(sum(1 for ok, info in results if ok and info.get("used_from_extra")), 2)
-            self.assertEqual(await repos.get_extra_searches(940), 0)
+            self.assertEqual(sum(1 for ok, _ in results if ok), 0)
+            self.assertEqual(await repos.get_extra_searches(940), 2)
 
-            # Blocked once both daily quota AND extra_searches are exhausted
-            ok_blk, info_blk = await premium.consume_request(940, handler="wallet_blk")
-            self.assertFalse(ok_blk)
-            self.assertEqual(info_blk["extra_searches"], 0)
-            allowed_blk, _ = await premium.check_search_allowed(940, handler="wallet_chk_blk")
-            self.assertFalse(allowed_blk)
-
-            # Extra balance persists across IST midnight rollover
+            # Extra balance remains locked while free and persists across IST midnight rollover
             await repos.add_extra_searches(941, 5)
             with patch("services.premium.today_key", return_value="2026-12-29"):
-                for _ in range(4):
+                for _ in range(3):
                     ok, _ = await premium.consume_request(941, handler="day1")
                     self.assertTrue(ok)
-            self.assertEqual(await repos.get_extra_searches(941), 4)
+                ok_blk, _ = await premium.consume_request(941, handler="day1_blk")
+                self.assertFalse(ok_blk)
+            self.assertEqual(await repos.get_extra_searches(941), 5)
             with patch("services.premium.today_key", return_value="2026-12-30"):
                 ok_d2, info_d2 = await premium.consume_request(941, handler="day2")
                 self.assertTrue(ok_d2)
                 self.assertFalse(info_d2.get("used_from_extra"))
-                self.assertEqual(info_d2["extra_searches"], 4)
+                self.assertEqual(info_d2["extra_searches"], 5)
 
             # Premium user 950: with premium_daily_search_limit=15, 15 daily + 1 extra top-up search
             prem_wallet = PremiumService(repos, _make_settings(premium_daily_search_limit=15))
@@ -1269,9 +1262,9 @@ class TestFeaturesV5(unittest.TestCase):
             ok17, _ = await prem_wallet.consume_request(950, handler="prem_blk")
             self.assertFalse(ok17)
 
-            # My Profile shows Bonus / Top-Up Credits
+            # My Profile shows Bonus / Top-Up Credits (safely preserved at 5 while free)
             acc_text = await _build_account_text(941, "Raj", "raj_user", "en", premium, is_admin=False)
-            self.assertIn("Bonus / Top-Up Credits: <b>4</b>", acc_text)
+            self.assertIn("Bonus / Top-Up Credits: <b>5</b>", acc_text)
 
             # cb_topup_menu renders single-page in place with render_screen and sends dev.mp3 voice guide
             msg = MagicMock(answer_audio=AsyncMock())
@@ -1280,7 +1273,7 @@ class TestFeaturesV5(unittest.TestCase):
                 await cb_topup_menu(cb, settings, repos, _fake_t)
             mock_render.assert_awaited_once()
             kwargs = mock_render.call_args.kwargs
-            self.assertIn("<b>Extra Top-Up Balance:</b> <code>4 searches</code>", kwargs["text"])
+            self.assertIn("<b>Extra Top-Up Balance:</b> <code>5 searches</code>", kwargs["text"])
             self.assertIn("5 Searches", kwargs["text"])
             self.assertIn("100 Searches", kwargs["text"])
             kb_rows = kwargs["reply_markup"].inline_keyboard

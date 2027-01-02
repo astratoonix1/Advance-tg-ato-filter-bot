@@ -168,16 +168,15 @@ class TestBonusCreditsQuota(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(col.doc["extra_searches"], 2)
         self.assertEqual(compute_total_remaining(info), 12)
 
-        # Drain remaining bonus_credits, then verify fallback consumes extra_searches (top-up)
+        # Drain remaining bonus_credits -> free user CANNOT fall back to extra_searches (stays locked at 2)
         col.doc["bonus_credits"] = 0
-        allowed2, info2 = await svc.consume_request(uid, handler="test_search_topup")
-        self.assertTrue(allowed2)
-        self.assertEqual(info2["credit_source"], "extra")
+        allowed2, info2 = await svc.consume_request(uid, handler="test_search_topup_locked")
+        self.assertFalse(allowed2)
         self.assertEqual(info2["bonus_credits"], 0)
-        self.assertEqual(info2["extra_searches"], 1)
-        self.assertEqual(col.doc["extra_searches"], 1)
+        self.assertEqual(info2["extra_searches"], 2)
+        self.assertEqual(col.doc["extra_searches"], 2)
 
-        # Drain last top-up -> now BLOCK
+        # Drain top-up -> remains blocked with 0 total remaining
         col.doc["extra_searches"] = 0
         allowed3, info3 = await svc.consume_request(uid, handler="test_search_empty")
         self.assertFalse(allowed3)

@@ -79,6 +79,7 @@ def _fail_closed_info(limit: int = 3) -> dict[str, Any]:
     return {
         "tier": "free",
         "is_premium": False,
+        "is_premium_active": False,
         "is_exempt": False,
         "badge": "FREE",
         "daily_limit": safe_limit,
@@ -133,14 +134,18 @@ class PremiumService:
         self,
         user_id: int,
         info: dict[str, Any],
+        *,
+        allow_topup: bool = True,
     ) -> tuple[bool, int, int, str]:
-        """Consume 1 credit from bonus_credits first, then extra_searches (top-up)."""
+        """Consume 1 credit from bonus_credits first, then extra_searches (top-up) only if allow_topup is True."""
         bonus_left = max(0, int(info.get("bonus_credits") or 0))
         extra_left = max(0, int(info.get("extra_searches") or 0))
         bonus_ok, new_bonus = await self._try_consume_bonus_credit(user_id)
         if bonus_ok:
             return True, new_bonus, extra_left, "bonus"
         bonus_left = new_bonus
+        if not allow_topup:
+            return False, bonus_left, extra_left, ""
         extra_ok, new_extra = await self._repos.try_consume_extra_search(int(user_id))
         return bool(extra_ok), bonus_left, max(0, int(new_extra or 0)), ("extra" if extra_ok else "")
 
@@ -239,6 +244,7 @@ class PremiumService:
             return {
                 "tier": "admin",
                 "is_premium": True,
+                "is_premium_active": True,
                 "is_exempt": True,
                 "is_trial": False,
                 "badge": "ADMIN",
@@ -272,6 +278,7 @@ class PremiumService:
             return {
                 "tier": "premium",
                 "is_premium": True,
+                "is_premium_active": True,
                 "is_exempt": False,
                 "is_trial": False,
                 "badge": "PREMIUM",
@@ -305,6 +312,7 @@ class PremiumService:
             return {
                 "tier": "premium",
                 "is_premium": True,
+                "is_premium_active": True,
                 "is_exempt": False,
                 "is_trial": True,
                 "badge": "TRIAL",
@@ -325,6 +333,7 @@ class PremiumService:
         return {
             "tier": "free",
             "is_premium": False,
+            "is_premium_active": False,
             "is_exempt": False,
             "is_trial": False,
             "badge": "FREE",
@@ -355,13 +364,15 @@ class PremiumService:
             info = await self.get_user_tier_info(user_id, is_admin=is_admin)
             is_priv = info["tier"] == "admin"
             is_bot_prem = info["tier"] == "premium"
+            is_prem_active = bool(info.get("is_premium_active", is_bot_prem or is_priv))
+            has_usable_topup = is_prem_active and int(info.get("extra_searches", 0) or 0) > 0
             allowed = (
                 True
                 if info.get("is_exempt")
                 else (
                     info["remaining"] > 0
                     or info.get("bonus_credits", 0) > 0
-                    or info.get("extra_searches", 0) > 0
+                    or has_usable_topup
                 )
             )
             _log_quota_decision(
@@ -431,7 +442,11 @@ class PremiumService:
                 updated["used_from_extra"] = False
                 updated["credit_source"] = "daily" if allowed else ""
                 if not allowed:
-                    overflow_ok, new_bonus, new_extra, src = await self._try_consume_overflow_credit(int(user_id), info)
+                    overflow_ok, new_bonus, new_extra, src = await self._try_consume_overflow_credit(
+                        int(user_id),
+                        info,
+                        allow_topup=True,
+                    )
                     updated["bonus_credits"] = int(new_bonus)
                     updated["extra_searches"] = int(new_extra)
                     updated["top_up_credits"] = int(new_extra)
@@ -464,7 +479,12 @@ class PremiumService:
             updated["used_from_extra"] = False
             updated["credit_source"] = "daily" if allowed else ""
             if not allowed:
-                overflow_ok, new_bonus, new_extra, src = await self._try_consume_overflow_credit(int(user_id), info)
+                # Non-premium / expired users keep top_up_credits locked in wallet; bonus_credits remain unchanged.
+                overflow_ok, new_bonus, new_extra, src = await self._try_consume_overflow_credit(
+                    int(user_id),
+                    info,
+                    allow_topup=False,
+                )
                 updated["bonus_credits"] = int(new_bonus)
                 updated["extra_searches"] = int(new_extra)
                 updated["top_up_credits"] = int(new_extra)

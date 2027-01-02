@@ -78,6 +78,55 @@ _PREMIUM_VOICE_PATH = _AUDIO_DIR / "premium_guide.mp3"
 _TOPUP_VOICE_PATH = _AUDIO_DIR / "topup_guide.mp3"
 _FREE_CREDITS_VOICE_PATH = _AUDIO_DIR / "bonus_redeem_offer.mp3"
 _VOICE_UNAVAILABLE_ALERT = "Audio guide abhi available nahi hai."
+TOPUP_PREMIUM_LOCK_NOTICE = (
+    "🔒 <b>Top-Up Locked — Active Premium Required</b>\n"
+    "Top-Up Credits aur Watch Online sirf active Premium Plan ke saath hi kaam karte hain.\n"
+    "Aapke maujooda credits wallet mein safe hain — use karne ya naya Top-Up lene ke liye pehle <b>/plans</b> se Premium active ya renew karein."
+)
+TOPUP_PREMIUM_LOCK_ALERT = (
+    "📺 Watch Online aur Top-Up Credits sirf active Premium Plan ke saath hi kaam karte hain. "
+    "Pehle /plans se Premium active ya renew karein."
+)
+
+
+async def _is_active_premium_for_topup(
+    repos: DatabaseRepositories | None,
+    settings: Settings | None,
+    user_id: int,
+    *,
+    is_admin: bool = False,
+) -> bool:
+    """Return True only for Owner/Admin, active paid Premium, or active Free Trial."""
+    if is_admin:
+        return True
+    uid = int(user_id or 0)
+    if settings is not None and uid > 0:
+        try:
+            owner_id = int(getattr(settings, "owner_id", 0) or 0)
+            if owner_id > 0 and uid == owner_id:
+                return True
+            all_admins = getattr(settings, "all_admin_ids", ()) or ()
+            if uid in {int(aid) for aid in all_admins}:
+                return True
+        except (TypeError, ValueError):
+            pass
+    if repos is None or uid <= 0:
+        return False
+    get_prem = getattr(repos, "get_premium", None)
+    if callable(get_prem):
+        try:
+            if await get_prem(uid):
+                return True
+        except Exception:
+            pass
+    try:
+        from services.stream_links import get_active_trial_record
+
+        if await get_active_trial_record(repos, uid) is not None:
+            return True
+    except Exception:
+        pass
+    return False
 _VOICE_DB_SETTINGS_KEY = "voice_guide_file_ids"
 _VOICE_FILE_ID_CACHE: dict[str, str] = {}
 _VOICE_FILE_ID_SIGS: dict[str, str] = {}
@@ -676,12 +725,19 @@ async def cb_topup_menu(
     settings: Settings,
     repos: DatabaseRepositories,
     t: Translator,
+    is_admin: bool = False,
 ) -> None:
     _cancel_msg_font_animation(callback)
     if is_group_event(callback):
         await send_group_private_redirect(callback, topic="wallet", bot=getattr(callback, "bot", None), t=t)
         return
     balance = await repos.get_extra_searches(callback.from_user.id)
+    has_active_premium = await _is_active_premium_for_topup(
+        repos,
+        settings,
+        callback.from_user.id,
+        is_admin=is_admin,
+    )
     pay_cfg = await repos.get_setting("payment_config", {}) or {}
     upi_display = str(settings.upi_id or pay_cfg.get("upi_id") or _DEFAULT_UPI_ID).strip()
 
@@ -689,6 +745,9 @@ async def cb_topup_menu(
 
     active_offer = await get_or_roll_lucky_offer(repos, settings, callback.from_user.id)
     lines: list[str] = []
+    if not has_active_premium:
+        lines.append(TOPUP_PREMIUM_LOCK_NOTICE)
+        lines.append("")
     if active_offer:
         lines.append(format_lucky_offer_card(active_offer))
         lines.append("")
@@ -735,10 +794,28 @@ async def cb_select_topup(
     settings: Settings,
     repos: DatabaseRepositories,
     t: Translator | None = None,
+    is_admin: bool = False,
 ) -> None:
     _cancel_msg_font_animation(callback)
     if is_group_event(callback):
         await send_group_private_redirect(callback, topic="wallet", bot=getattr(callback, "bot", None), t=t)
+        return
+    has_active_premium = await _is_active_premium_for_topup(
+        repos,
+        settings,
+        callback.from_user.id,
+        is_admin=is_admin,
+    )
+    if not has_active_premium:
+        from keyboards.user_kb import stream_access_keyboard
+
+        await callback.answer(TOPUP_PREMIUM_LOCK_ALERT, show_alert=True)
+        if callback.message:
+            await callback.message.answer(
+                TOPUP_PREMIUM_LOCK_NOTICE,
+                reply_markup=stream_access_keyboard(t=t),
+                link_preview_options=_NO_PREVIEW,
+            )
         return
     parts = parse_callback_data(callback.data, "topup")
     if not parts:
@@ -787,10 +864,32 @@ async def cb_submit_topup_proof(
     callback: CallbackQuery,
     state: FSMContext,
     t: Translator | None = None,
+    repos: DatabaseRepositories | None = None,
+    settings: Settings | None = None,
+    is_admin: bool = False,
 ) -> None:
     if is_group_event(callback):
         await send_group_private_redirect(callback, topic="wallet", bot=getattr(callback, "bot", None), t=t)
         return
+    if repos is not None:
+        uid = int(getattr(getattr(callback, "from_user", None), "id", 0) or 0)
+        has_active_premium = await _is_active_premium_for_topup(
+            repos,
+            settings,
+            uid,
+            is_admin=is_admin,
+        )
+        if not has_active_premium:
+            from keyboards.user_kb import stream_access_keyboard
+
+            await callback.answer(TOPUP_PREMIUM_LOCK_ALERT, show_alert=True)
+            if callback.message:
+                await callback.message.answer(
+                    TOPUP_PREMIUM_LOCK_NOTICE,
+                    reply_markup=stream_access_keyboard(t=t),
+                    link_preview_options=_NO_PREVIEW,
+                )
+            return
     parts = parse_callback_data(callback.data, "topupproof")
     if not parts:
         await callback.answer()
