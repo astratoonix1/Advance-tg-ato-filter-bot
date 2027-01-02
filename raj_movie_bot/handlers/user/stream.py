@@ -121,7 +121,7 @@ async def cb_stream_online(
         await callback.answer(STREAM_PREMIUM_REQUIRED_ALERT, show_alert=True)
         await callback.message.answer(
             STREAM_PREMIUM_REQUIRED_ALERT,
-            reply_markup=stream_access_keyboard(t=t),
+            reply_markup=stream_access_keyboard(is_premium_active=False, t=t),
         )
         return
 
@@ -195,16 +195,20 @@ async def cb_stream_online(
             await callback.answer(STREAM_PREMIUM_REQUIRED_ALERT, show_alert=True)
             await callback.message.answer(
                 STREAM_PREMIUM_REQUIRED_ALERT,
-                reply_markup=stream_access_keyboard(t=t),
+                reply_markup=stream_access_keyboard(is_premium_active=False, t=t),
             )
             return
         await callback.answer(
             tr(t, "stream_quota_exhausted_toast", "Quota exhausted for Stream Online."),
             show_alert=False,
         )
+        exhausted_text = (
+            f"{_build_locked_stream_text(exhausted=True, t=t)}\n\n"
+            "⚡ Grab <b>Top-Up Credits</b> — never resets at midnight, works after daily quota &amp; for Watch Online!"
+        )
         await callback.message.answer(
-            _build_locked_stream_text(exhausted=True, t=t),
-            reply_markup=stream_access_keyboard(t=t),
+            exhausted_text,
+            reply_markup=stream_access_keyboard(is_premium_active=True, t=t),
         )
         return
 

@@ -61,7 +61,7 @@ from services.cache import CacheService
 from services.file_delivery import send_file_to_pm
 from services.force_sub import ForceSubscribeService
 from services.movie_requests import submit_movie_request
-from services.premium import PremiumService, format_quota_exceeded_text
+from services.premium import PremiumService, format_quota_exceeded_text, is_tier_premium_active
 from services.lucky_offer import (
     LOW_CREDIT_DELAY_SECONDS,
     format_lucky_offer_card,
@@ -500,14 +500,19 @@ async def execute_search_screen(
         if not allowed:
             if tier_info.get("error"):
                 return tr(t, "quota_error_text"), None, None
-            exceeded_text = format_quota_exceeded_text(tier_info["daily_limit"], t=t)
-            if not is_group and bot is not None:
+            is_prem_active = is_tier_premium_active(tier_info)
+            exceeded_text = format_quota_exceeded_text(
+                tier_info["daily_limit"],
+                is_premium_active=is_prem_active,
+                t=t,
+            )
+            if is_prem_active and not is_group and bot is not None:
                 offer = await get_or_roll_lucky_offer(repos, settings, user_id)
                 if offer:
                     exceeded_text = f"{exceeded_text}\n\n{format_lucky_offer_card(offer)}"
             return (
                 exceeded_text,
-                quota_exceeded_keyboard(is_group=is_group, t=t),
+                quota_exceeded_keyboard(is_group=is_group, is_premium_active=is_prem_active, t=t),
                 None,
             )
         if bot is not None:
@@ -911,10 +916,15 @@ async def cb_search_prompt(
             await safe_edit_or_send(callback, tr(t, "quota_error_text"))
             await callback.answer(tr(t, "try_again_shortly_toast", "Please try again shortly."), show_alert=True)
             return
+        is_prem_active = is_tier_premium_active(tier_info)
         await safe_edit_or_send(
             callback,
-            format_quota_exceeded_text(tier_info["daily_limit"], t=t),
-            reply_markup=quota_exceeded_keyboard(is_group=_is_group_chat(getattr(callback.message, "chat", None)), t=t),
+            format_quota_exceeded_text(tier_info["daily_limit"], is_premium_active=is_prem_active, t=t),
+            reply_markup=quota_exceeded_keyboard(
+                is_group=_is_group_chat(getattr(callback.message, "chat", None)),
+                is_premium_active=is_prem_active,
+                t=t,
+            ),
         )
         await callback.answer(tr(t, "quota_expired_toast", "Free quota expired."), show_alert=True)
         return
@@ -966,8 +976,17 @@ async def cmd_search(
             handler="cmd_search_prompt",
         )
         if not allowed:
-            reply_text = tr(t, "quota_error_text") if tier_info.get("error") else format_quota_exceeded_text(tier_info["daily_limit"], t=t)
-            reply_kb = None if tier_info.get("error") else quota_exceeded_keyboard(is_group=is_group, t=t)
+            is_prem_active = is_tier_premium_active(tier_info)
+            reply_text = (
+                tr(t, "quota_error_text")
+                if tier_info.get("error")
+                else format_quota_exceeded_text(tier_info["daily_limit"], is_premium_active=is_prem_active, t=t)
+            )
+            reply_kb = (
+                None
+                if tier_info.get("error")
+                else quota_exceeded_keyboard(is_group=is_group, is_premium_active=is_prem_active, t=t)
+            )
             try:
                 await message.answer(reply_text, reply_markup=reply_kb, link_preview_options=_NO_PREVIEW)
             except (TelegramForbiddenError, TelegramBadRequest):
@@ -1056,10 +1075,11 @@ async def cb_search_paginate(
             )
             return
         await callback.answer(tr(t, "quota_expired_toast", "Free quota expired."), show_alert=True)
+        is_prem_active = is_tier_premium_active(tier_info)
         await _send_search_output(
             callback,
-            text=format_quota_exceeded_text(tier_info["daily_limit"], t=t),
-            reply_markup=quota_exceeded_keyboard(is_group=is_group, t=t),
+            text=format_quota_exceeded_text(tier_info["daily_limit"], is_premium_active=is_prem_active, t=t),
+            reply_markup=quota_exceeded_keyboard(is_group=is_group, is_premium_active=is_prem_active, t=t),
             poster=None,
             cache=cache,
             session_token=q_token,
@@ -1635,14 +1655,19 @@ async def handle_file_delivery_callback(
             await callback.answer(tr(t, "quota_expired_toast", "Free quota expired."), show_alert=True)
             if callback.message:
                 try:
-                    exceeded_text = format_quota_exceeded_text(tier_info["daily_limit"], t=t)
-                    if not is_group:
+                    is_prem_active = is_tier_premium_active(tier_info)
+                    exceeded_text = format_quota_exceeded_text(
+                        tier_info["daily_limit"],
+                        is_premium_active=is_prem_active,
+                        t=t,
+                    )
+                    if is_prem_active and not is_group:
                         offer = await get_or_roll_lucky_offer(repos, settings, uid)
                         if offer:
                             exceeded_text = f"{exceeded_text}\n\n{format_lucky_offer_card(offer)}"
                     await callback.message.answer(
                         exceeded_text,
-                        reply_markup=quota_exceeded_keyboard(is_group=is_group, t=t),
+                        reply_markup=quota_exceeded_keyboard(is_group=is_group, is_premium_active=is_prem_active, t=t),
                         link_preview_options=_NO_PREVIEW,
                     )
                 except (TelegramForbiddenError, TelegramBadRequest):

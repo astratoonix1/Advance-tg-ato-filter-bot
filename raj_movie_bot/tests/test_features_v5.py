@@ -640,7 +640,7 @@ class TestFeaturesV5(unittest.TestCase):
             self.assertEqual(text4, format_quota_exceeded_text(3))
             self.assertIn("Your free quota has expired.", text4)
             self.assertIn("3/3", text4)
-            self.assertEqual(kb4.inline_keyboard[0][0].text, "💎 View Premium Plans")
+            self.assertEqual(kb4.inline_keyboard[0][0].text, "💎 Upgrade to Premium")
             self.assertEqual(kb4.inline_keyboard[0][0].callback_data, "menu:premium")
 
             # Direct /start file_{fp} also blocked after 3/3

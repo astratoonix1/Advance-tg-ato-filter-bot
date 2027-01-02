@@ -251,7 +251,7 @@ class TestStreamOnlineIntegration(unittest.TestCase):
         self.assertIn("active Premium Plan", sent_text)
         cbs = [btn.callback_data for row in sent_kb.inline_keyboard for btn in row]
         self.assertIn("menu:premium", cbs)
-        self.assertIn("menu:topup", cbs)
+        self.assertNotIn("menu:topup", cbs)
 
         # Upgraded Premium user receives direct player URL
         cb_prem = SimpleNamespace(

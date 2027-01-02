@@ -175,7 +175,7 @@ class TestLowCreditAndLuckyOffer(unittest.TestCase):
                 )
                 bot.send_message.assert_not_awaited()
 
-                # 2 credits -> exact Low Credit Alert
+                # 2 credits (Free) -> Low Credit Alert + Premium upsell (no Lucky Offer rolled)
                 await maybe_send_low_credit_reminder(
                     bot,
                     chat_id=55,
@@ -184,20 +184,26 @@ class TestLowCreditAndLuckyOffer(unittest.TestCase):
                     repos=repos,
                     settings=settings,
                 )
-                self.assertEqual(bot.send_message.call_args.kwargs["text"], LOW_CREDIT_2_TEXT)
+                self.assertIn(LOW_CREDIT_2_TEXT, bot.send_message.call_args.kwargs["text"])
+                self.assertIn("Premium", bot.send_message.call_args.kwargs["text"])
+                self.assertEqual(
+                    bot.send_message.call_args.kwargs["reply_markup"].inline_keyboard[0][0].text,
+                    "💎 Upgrade to Premium",
+                )
                 repos.get_or_create_lucky_offer.assert_not_awaited()
 
-                # 1 credit -> Final Credit Alert + Lucky Offer Card
+                # 1 credit (Active Premium) -> Final Credit Alert + Top-Up Upsell + Lucky Offer Card
                 await maybe_send_low_credit_reminder(
                     bot,
                     chat_id=55,
                     user_id=55,
-                    tier_info={"tier": "free", "remaining": 0, "extra_searches": 1},
+                    tier_info={"tier": "premium", "is_premium_active": True, "remaining": 0, "extra_searches": 1},
                     repos=repos,
                     settings=settings,
                 )
                 sent_1 = bot.send_message.call_args.kwargs
                 self.assertIn(LOW_CREDIT_1_TEXT, sent_1["text"])
+                self.assertIn("Top-Up Credits", sent_1["text"])
                 self.assertIn("𝗟𝗨𝗖𝗞𝗬 𝗢𝗙𝗙𝗘𝗥 𝗨𝗡𝗟𝗢𝗖𝗞𝗘𝗗", sent_1["text"])
                 self.assertIn("+9 FREE Searches", sent_1["text"])
                 self.assertIn("15% OFF", sent_1["text"])

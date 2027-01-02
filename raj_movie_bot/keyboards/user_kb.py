@@ -82,14 +82,29 @@ def more_menu_keyboard(t: Translator | None = None) -> InlineKeyboardMarkup:
     )
 
 
-def quota_exceeded_keyboard(*, is_group: bool = False, t: Translator | None = None) -> InlineKeyboardMarkup:
-    """Inline keyboard attached to free quota expired messages."""
-    rows: list[list[InlineKeyboardButton]] = [
-        [
+def quota_exceeded_keyboard(
+    *,
+    is_group: bool = False,
+    is_premium_active: bool | None = None,
+    t: Translator | None = None,
+) -> InlineKeyboardMarkup:
+    """Inline keyboard attached to quota exceeded messages with smart tier-aware primary CTA."""
+    if is_premium_active is True:
+        cta_row = [
+            InlineKeyboardButton(text=tr(t, "btn_topup_searches", "⚡ Top-Up Searches"), callback_data="menu:topup", style=STYLE_GREEN),
+            InlineKeyboardButton(text=tr(t, "btn_view_plans", "💎 View Plans"), callback_data="menu:premium", style=STYLE_BLUE),
+        ]
+    elif is_premium_active is False:
+        cta_row = [
+            InlineKeyboardButton(text=tr(t, "btn_upgrade_premium", "💎 Upgrade to Premium"), callback_data="menu:premium", style=STYLE_GREEN),
+            InlineKeyboardButton(text=tr(t, "btn_free_credits", "🎁 Free Credits"), callback_data="menu:free_credits", style=STYLE_BLUE),
+        ]
+    else:
+        cta_row = [
             InlineKeyboardButton(text=tr(t, "btn_view_premium", "💎 View Premium Plans"), callback_data="menu:premium", style=STYLE_GREEN),
             InlineKeyboardButton(text=tr(t, "btn_topup", "⚡ Search Top-Up"), callback_data="menu:topup", style=STYLE_BLUE),
         ]
-    ]
+    rows: list[list[InlineKeyboardButton]] = [cta_row]
     if is_group:
         rows.append([InlineKeyboardButton(text=tr(t, "btn_close", "✖️ Close"), callback_data="msg:close", style=STYLE_RED)])
     else:
@@ -180,11 +195,29 @@ def file_delivery_keyboard(
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def stream_access_keyboard(*, watch_url: str = "", t: Translator | None = None) -> InlineKeyboardMarkup:
-    """Inline keyboard for Stream Online unlock prompt or direct player launch."""
+def stream_access_keyboard(
+    *,
+    watch_url: str = "",
+    is_premium_active: bool | None = None,
+    t: Translator | None = None,
+) -> InlineKeyboardMarkup:
+    """Inline keyboard for Stream Online unlock prompt, exhausted quota upsell, or direct player launch."""
     rows: list[list[InlineKeyboardButton]] = []
     if watch_url:
         rows.append([InlineKeyboardButton(text=tr(t, "btn_open_stream_player", "📺 Open Stream Player"), url=watch_url, style=STYLE_GREEN)])
+    elif is_premium_active is True:
+        rows.append(
+            [
+                InlineKeyboardButton(text=tr(t, "btn_topup_searches", "⚡ Top-Up Searches"), callback_data="menu:topup", style=STYLE_GREEN),
+                InlineKeyboardButton(text=tr(t, "btn_view_premium", "💎 View Premium Plans"), callback_data="menu:premium", style=STYLE_BLUE),
+            ]
+        )
+    elif is_premium_active is False:
+        rows.append(
+            [
+                InlineKeyboardButton(text=tr(t, "btn_upgrade_premium", "💎 Upgrade to Premium"), callback_data="menu:premium", style=STYLE_GREEN),
+            ]
+        )
     else:
         rows.append(
             [
@@ -248,12 +281,21 @@ def top_searches_keyboard(t: Translator) -> InlineKeyboardMarkup:
     )
 
 
-def account_menu_keyboard(t: Translator) -> InlineKeyboardMarkup:
-    """Streamlined My Profile quick-action keyboard with Buy Credits, Free Credits, Language, and Back."""
+def account_menu_keyboard(
+    t: Translator,
+    *,
+    is_premium_active: bool = False,
+) -> InlineKeyboardMarkup:
+    """Streamlined My Profile quick-action keyboard showing Buy Premium for Free or Top-Up Searches for Active Premium."""
+    primary_btn = (
+        InlineKeyboardButton(text=tr(t, "btn_topup_searches", "⚡ Top-Up Searches"), callback_data="menu:topup", style=STYLE_GREEN)
+        if is_premium_active
+        else InlineKeyboardButton(text=tr(t, "btn_buy_premium", "💎 Buy Premium"), callback_data="menu:premium", style=STYLE_GREEN)
+    )
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text=tr(t, "btn_buy_credits", "💎 Buy Credits / Plans"), callback_data="menu:premium", style=STYLE_GREEN),
+                primary_btn,
                 InlineKeyboardButton(text=tr(t, "btn_free_credits", "🎁 Free Credits"), callback_data="menu:free_credits", style=STYLE_GREEN),
             ],
             [

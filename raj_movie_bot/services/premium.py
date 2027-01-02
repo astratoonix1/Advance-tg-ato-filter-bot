@@ -29,16 +29,44 @@ PLAN_DISPLAY_NAMES: dict[str, str] = {
 }
 
 
-def format_quota_exceeded_text(limit: int, *, t: Any | None = None) -> str:
-    """Return the localized free quota expired message."""
+def is_tier_premium_active(tier_info: dict[str, Any] | None) -> bool:
+    """Return True when tier_info represents an active Premium, Trial, or Admin user."""
+    if not isinstance(tier_info, dict):
+        return False
+    if "is_premium_active" in tier_info:
+        return bool(tier_info.get("is_premium_active"))
+    if bool(tier_info.get("is_premium")) or bool(tier_info.get("is_exempt")):
+        return True
+    return str(tier_info.get("tier") or "") in ("premium", "admin")
+
+
+def format_quota_exceeded_text(
+    limit: int,
+    *,
+    is_premium_active: bool = False,
+    t: Any | None = None,
+) -> str:
+    """Return smart quota-exceeded copy: Premium upsell for Free/Expired, Top-Up upsell for Active Premium."""
     safe_limit = max(1, int(limit))
+    if is_premium_active:
+        return tr(
+            t,
+            "quota_exceeded_premium_text",
+            "<b>⛔ 𝗗𝗔𝗜𝗟𝗬 𝗤𝗨𝗢𝗧𝗔 𝗥𝗘𝗔𝗖𝗛𝗘𝗗</b>\n━━━━━━━━━━━━━━━━\n"
+            "You have used all <b>{limit}/{limit}</b> daily searches for today "
+            "(resets at {reset_note}).\n"
+            "⚡ Grab <b>Top-Up Credits</b> — never resets at midnight, works after daily quota &amp; for Watch Online!",
+            limit=safe_limit,
+            reset_note=QUOTA_RESET_NOTE,
+        )
     return tr(
         t,
         "quota_exceeded_text",
         "<b>⛔ 𝗤𝗨𝗢𝗧𝗔 𝗘𝗫𝗖𝗘𝗘𝗗𝗘𝗗</b>\n━━━━━━━━━━━━━━━━\n⛔ <b>Your free quota has expired.</b>\n"
         "You have used all <b>{limit}/{limit}</b> free requests for today. "
         "Please try again tomorrow (resets at {reset_note}), "
-        "or upgrade to a Premium Plan for more daily searches.",
+        "or upgrade to a <b>Premium Plan</b> for <b>220 min file save</b>, <b>Watch Online streaming</b>, "
+        "&amp; a higher daily search limit!",
         limit=safe_limit,
         reset_note=QUOTA_RESET_NOTE,
     )

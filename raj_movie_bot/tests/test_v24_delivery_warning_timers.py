@@ -261,10 +261,10 @@ class TestV24DeliveryWarningAndTimers(unittest.TestCase):
                     repos=repos,
                     settings=settings,
                 )
-                self.assertEqual(rem_bot.send_message.call_args.kwargs["text"], LOW_CREDIT_2_TEXT)
+                self.assertIn(LOW_CREDIT_2_TEXT, rem_bot.send_message.call_args.kwargs["text"])
                 kb_2 = rem_bot.send_message.call_args.kwargs["reply_markup"]
                 cbs_2 = [b.callback_data for row in kb_2.inline_keyboard for b in row]
-                self.assertIn("menu:topup", cbs_2)
+                self.assertIn("menu:premium", cbs_2)
                 self.assertIn("menu:free_credits", cbs_2)
 
                 await maybe_send_low_credit_reminder(

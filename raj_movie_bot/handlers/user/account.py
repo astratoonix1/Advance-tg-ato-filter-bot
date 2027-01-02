@@ -23,7 +23,13 @@ from keyboards.user_kb import (
 )
 from localization.manager import SUPPORTED_LANGUAGES, LocalizationManager, tr
 from services.auto_delete import START_IDLE_RESET_SECONDS, reset_if_sliding_active
-from services.premium import QUOTA_ERROR_TEXT, QUOTA_RESET_NOTE, PremiumService, format_quota_exceeded_text
+from services.premium import (
+    QUOTA_ERROR_TEXT,
+    QUOTA_RESET_NOTE,
+    PremiumService,
+    format_quota_exceeded_text,
+    is_tier_premium_active,
+)
 from services.stream_links import resolve_stream_access_from_tier
 from utils.fonts import cancel_font_animation
 from utils.security import escape_html
@@ -214,7 +220,12 @@ async def cmd_account(
         is_admin=is_admin,
         t=t,
     )
-    await message.answer(text, reply_markup=account_menu_keyboard(t), link_preview_options=_NO_PREVIEW)
+    tier_info = await premium.get_user_tier_info(user.id, is_admin=is_admin)
+    await message.answer(
+        text,
+        reply_markup=account_menu_keyboard(t, is_premium_active=is_tier_premium_active(tier_info)),
+        link_preview_options=_NO_PREVIEW,
+    )
 
 
 @router.callback_query(F.data == "menu:account")
@@ -241,8 +252,13 @@ async def cb_account(
         is_admin=is_admin,
         t=t,
     )
+    tier_info = await premium.get_user_tier_info(user.id, is_admin=is_admin)
     reset_if_sliding_active(callback, delay_seconds=START_IDLE_RESET_SECONDS)
-    await safe_edit_or_send(callback, text, reply_markup=account_menu_keyboard(t))
+    await safe_edit_or_send(
+        callback,
+        text,
+        reply_markup=account_menu_keyboard(t, is_premium_active=is_tier_premium_active(tier_info)),
+    )
     await callback.answer()
 
 

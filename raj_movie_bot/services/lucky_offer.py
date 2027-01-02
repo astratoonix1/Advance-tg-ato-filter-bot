@@ -185,14 +185,24 @@ def _make_credits_cta_btn(label: str, *, callback_data: str, topic: str, is_grou
         return InlineKeyboardButton(text=label, callback_data=callback_data)
 
 
-def _topup_cta_keyboard(*, is_group: bool = False, bot_username: str = "") -> InlineKeyboardMarkup:
-    topup_btn = _make_credits_cta_btn(
-        "⚡ Search Top-Up",
-        callback_data="menu:topup",
-        topic="wallet",
+PREMIUM_UPSELL_LINE = (
+    "\n\n💎 Upgrade to <b>Premium</b> for <b>220 min file save</b>, "
+    "<b>Watch Online streaming</b>, &amp; higher daily limit!"
+)
+TOPUP_UPSELL_LINE = (
+    "\n\n⚡ Add <b>Top-Up Credits</b> — never resets at midnight, "
+    "works after daily quota &amp; for Watch Online!"
+)
+
+
+def _premium_upsell_cta_keyboard(*, is_group: bool = False, bot_username: str = "") -> InlineKeyboardMarkup:
+    prem_btn = _make_credits_cta_btn(
+        "💎 Upgrade to Premium",
+        callback_data="menu:premium",
+        topic="premium",
         is_group=is_group,
         bot_username=bot_username,
-        style=STYLE_BLUE,
+        style=STYLE_GREEN,
     )
     free_btn = _make_credits_cta_btn(
         "🎁 Free Credits",
@@ -200,7 +210,27 @@ def _topup_cta_keyboard(*, is_group: bool = False, bot_username: str = "") -> In
         topic="credits",
         is_group=is_group,
         bot_username=bot_username,
+        style=STYLE_BLUE,
+    )
+    return InlineKeyboardMarkup(inline_keyboard=[[prem_btn, free_btn]])
+
+
+def _topup_cta_keyboard(*, is_group: bool = False, bot_username: str = "") -> InlineKeyboardMarkup:
+    topup_btn = _make_credits_cta_btn(
+        "⚡ Top-Up Searches",
+        callback_data="menu:topup",
+        topic="wallet",
+        is_group=is_group,
+        bot_username=bot_username,
         style=STYLE_GREEN,
+    )
+    free_btn = _make_credits_cta_btn(
+        "🎁 Free Credits",
+        callback_data="menu:free_credits",
+        topic="credits",
+        is_group=is_group,
+        bot_username=bot_username,
+        style=STYLE_BLUE,
     )
     return InlineKeyboardMarkup(inline_keyboard=[[topup_btn, free_btn]])
 
@@ -235,6 +265,14 @@ async def get_existing_lucky_offer(repos: Any, user_id: int) -> dict[str, Any] |
         return None
 
 
+def _is_active_premium_tier(tier_info: dict[str, Any] | None) -> bool:
+    if not isinstance(tier_info, dict):
+        return False
+    if "is_premium_active" in tier_info:
+        return bool(tier_info.get("is_premium_active"))
+    return bool(tier_info.get("is_premium")) or str(tier_info.get("tier") or "") == "premium"
+
+
 async def maybe_send_low_credit_reminder(
     bot: Any,
     *,
@@ -246,7 +284,7 @@ async def maybe_send_low_credit_reminder(
     is_group: bool = False,
     auto_delete_seconds: float = float(LOW_CREDIT_AUTO_DELETE_SECONDS),
 ) -> Any:
-    """Send sleek 2-left, 1-left (+ Lucky Offer card), or 0-left reminder after quota consumption."""
+    """Send smart 2-left, 1-left, or 0-left reminder: Premium for Free/Expired, Top-Up for Active Premium."""
     if bot is None or not chat_id or not user_id:
         return None
     total_left = compute_total_remaining(tier_info)
@@ -254,24 +292,22 @@ async def maybe_send_low_credit_reminder(
         return None
 
     bot_uname = await resolve_bot_username(bot) if is_group else ""
-    if total_left == 2:
-        text = LOW_CREDIT_2_TEXT
+    is_prem_active = _is_active_premium_tier(tier_info)
+    base_text = LOW_CREDIT_2_TEXT if total_left == 2 else (LOW_CREDIT_1_TEXT if total_left == 1 else LOW_CREDIT_0_TEXT)
+
+    if not is_prem_active:
+        text = f"{base_text}{PREMIUM_UPSELL_LINE}"
+        kb = _premium_upsell_cta_keyboard(is_group=is_group, bot_username=bot_uname)
+    elif total_left == 2:
+        text = f"{base_text}{TOPUP_UPSELL_LINE}"
         kb = _topup_cta_keyboard(is_group=is_group, bot_username=bot_uname)
-    elif total_left == 1:
-        offer = await get_or_roll_lucky_offer(repos, settings, user_id)
-        if offer:
-            text = f"{LOW_CREDIT_1_TEXT}\n\n{format_lucky_offer_card(offer)}"
-            kb = lucky_offer_keyboard(is_group=is_group, bot_username=bot_uname)
-        else:
-            text = LOW_CREDIT_1_TEXT
-            kb = _topup_cta_keyboard(is_group=is_group, bot_username=bot_uname)
     else:
         offer = await get_or_roll_lucky_offer(repos, settings, user_id)
         if offer:
-            text = f"{LOW_CREDIT_0_TEXT}\n\n{format_lucky_offer_card(offer)}"
+            text = f"{base_text}{TOPUP_UPSELL_LINE}\n\n{format_lucky_offer_card(offer)}"
             kb = lucky_offer_keyboard(is_group=is_group, bot_username=bot_uname)
         else:
-            text = LOW_CREDIT_0_TEXT
+            text = f"{base_text}{TOPUP_UPSELL_LINE}"
             kb = _topup_cta_keyboard(is_group=is_group, bot_username=bot_uname)
 
     try:
