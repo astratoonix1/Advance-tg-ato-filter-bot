@@ -384,11 +384,18 @@ def format_tiered_approval_notification(
     duration_days: int,
     plan_label: str,
     expiry_date: str,
+    daily_limit: int | None = None,
 ) -> tuple[str, str]:
     """Build the HTML-safe tiered approval notification matching plan duration."""
     tier = resolve_approval_tier(duration_days)
     safe_label = escape_html(str(plan_label or f"{int(duration_days or 0)} Days").strip())
     safe_expiry = escape_html(str(expiry_date or "").strip())
+    if daily_limit is not None and int(daily_limit) > 0:
+        resolved_limit = int(daily_limit)
+    else:
+        from payments.plans import resolve_plan_daily_limit
+
+        resolved_limit = resolve_plan_daily_limit(None, duration_days=duration_days)
 
     if tier == "ROYAL_ELITE":
         return tier, (
@@ -398,7 +405,7 @@ def format_tiered_approval_notification(
             f"▸ Tier     : 👑 ROYAL ELITE ({safe_label})\n"
             f"▸ Expires  : {safe_expiry}\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
-            "👑 Daily Limit  : 30 Searches\n"
+            f"👑 Daily Limit  : {resolved_limit} Searches\n"
             "👑 File Safety  : 220 Min (3+ hrs)\n"
             "👑 Streaming    : 4GB+ Priority Stream\n"
             "👑 Delivery     : Top Priority Speed\n"
@@ -414,7 +421,7 @@ def format_tiered_approval_notification(
             f"▸ Tier     : 💎 DIAMOND VIP ({safe_label})\n"
             f"▸ Expires  : {safe_expiry}\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
-            "🔥 Daily Limit  : 30 Searches\n"
+            f"🔥 Daily Limit  : {resolved_limit} Searches\n"
             "🔥 File Safety  : 220 Min (3+ hrs)\n"
             "🔥 Streaming    : 4GB+ Fast Stream\n"
             "🔥 Priority     : Fastest Delivery\n"
@@ -429,7 +436,7 @@ def format_tiered_approval_notification(
         f"▸ Tier     : ⭐ STAR PASS ({safe_label})\n"
         f"▸ Expires  : {safe_expiry}\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
-        "✅ Daily Limit  : 30 Searches\n"
+        f"✅ Daily Limit  : {resolved_limit} Searches\n"
         "✅ File Safety  : 220 Min (3+ hrs)\n"
         "✅ Streaming    : Watch Online ON\n"
         "✅ Top-Up Ready : Eligible\n"

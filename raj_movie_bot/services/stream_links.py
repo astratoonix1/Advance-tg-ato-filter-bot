@@ -256,14 +256,9 @@ async def consume_stream_quota(
                 raw_limit = (active_trial or {}).get("trial_daily_limit")
                 daily_limit = max(1, int(raw_limit or default_prem_limit))
             else:
-                try:
-                    raw_limit = int((prem or {}).get("daily_search_limit") or 0)
-                except (TypeError, ValueError):
-                    raw_limit = 0
-                if raw_limit <= 0 or (raw_limit == 250 and default_prem_limit < 250):
-                    daily_limit = default_prem_limit
-                else:
-                    daily_limit = max(default_prem_limit, raw_limit)
+                from payments.plans import resolve_effective_premium_limit
+
+                daily_limit = resolve_effective_premium_limit(prem, fallback=default_prem_limit)
             ok, new_used = await repos.try_consume_daily_usage(uid, daily_limit, date_key=day)
             if ok:
                 return True, {

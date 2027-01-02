@@ -444,23 +444,23 @@ class TestV24DeliveryWarningAndTimers(unittest.TestCase):
             self.assertFalse(allowed_before)
             self.assertFalse(info_before["is_premium"])
 
-            # Submit & approve 7-day Premium plan
+            # Submit & approve 7-day Premium plan (plan_7d -> 15/day, not legacy 250)
             pay = await wf.submit_request(user_id=uid, plan_id="plan_7d", reference_id="UPI99012345")
             _, prem_doc = await wf.approve_payment(payment_id=pay["payment_id"], admin_id=admin_id)
-            self.assertEqual(prem_doc["daily_search_limit"], 250)
+            self.assertEqual(prem_doc["daily_search_limit"], 15)
 
             # Caches cleared immediately
             self.assertIsNone(await cache.get_json(f"user_cache:{uid}"))
             self.assertIsNone(await cache.get_json(f"quota_cache:{uid}"))
             self.assertIsNone(await cache.get_json(f"premium_status_cache:{uid}"))
 
-            # Usage reset to 0, bot_premium=True, daily_limit=250, search ALLOWED
+            # Usage reset to 0, bot_premium=True, daily_limit=15, search ALLOWED
             allowed_after, info_after = await premium.consume_request(uid, handler="after_buy")
             self.assertTrue(allowed_after)
             self.assertTrue(info_after["is_premium"])
-            self.assertEqual(info_after["daily_limit"], 250)
+            self.assertEqual(info_after["daily_limit"], 15)
             self.assertEqual(info_after["used_today"], 1)
-            self.assertEqual(info_after["remaining"], 249)
+            self.assertEqual(info_after["remaining"], 14)
 
         asyncio.run(_run())
 

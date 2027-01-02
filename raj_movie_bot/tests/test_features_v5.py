@@ -1168,16 +1168,21 @@ class TestFeaturesV5(unittest.TestCase):
             repos.get_premium = _get_prem  # type: ignore[method-assign]
             premium = PremiumService(repos, _make_settings())
 
-            # Starter (plan_7d with stored 15) and Monthly (plan_30d with stored 20)
-            # receive at least settings.premium_daily_search_limit (default 30).
-            for uid_p in (910, 920):
-                ok_p, info_p = await premium.consume_request(uid_p, handler="prem_min_30")
-                self.assertTrue(ok_p)
-                self.assertEqual(info_p["daily_limit"], 30)
-                self.assertEqual(info_p["used_today"], 1)
-                self.assertEqual(info_p["remaining"], 29)
+            # Starter (plan_7d -> 15/day) and Monthly (plan_30d -> 20/day)
+            # enforce their exact per-plan daily limits (not flat 30 or 250).
+            ok_7, info_7 = await premium.consume_request(910, handler="prem_7d")
+            self.assertTrue(ok_7)
+            self.assertEqual(info_7["daily_limit"], 15)
+            self.assertEqual(info_7["used_today"], 1)
+            self.assertEqual(info_7["remaining"], 14)
 
-            # Explicit per-env limit (e.g. 15) is enforced exactly when configured
+            ok_30, info_30 = await premium.consume_request(920, handler="prem_30d")
+            self.assertTrue(ok_30)
+            self.assertEqual(info_30["daily_limit"], 20)
+            self.assertEqual(info_30["used_today"], 1)
+            self.assertEqual(info_30["remaining"], 19)
+
+            # Remaining 14 searches on Starter succeed, 16th is blocked
             prem_15 = PremiumService(repos, _make_settings(premium_daily_search_limit=15))
             for i in range(14):
                 ok, info = await prem_15.consume_request(910, handler="starter_test")

@@ -292,15 +292,9 @@ class PremiumService:
 
         prem = await self._repos.get_premium(int(user_id))
         if prem:
-            try:
-                raw_prem_limit = int(prem.get("daily_search_limit") or 0)
-            except (TypeError, ValueError):
-                raw_prem_limit = 0
-            # Clamp stale legacy 250 default stored on existing MongoDB docs down to the current configured limit
-            if raw_prem_limit <= 0 or (raw_prem_limit == 250 and default_premium_limit < 250):
-                limit = default_premium_limit
-            else:
-                limit = max(default_premium_limit, raw_prem_limit)
+            from payments.plans import resolve_effective_premium_limit
+
+            limit = resolve_effective_premium_limit(prem, fallback=default_premium_limit)
             plan_id = str(prem.get("plan_id", "premium"))
             plan_name = await self._resolve_plan_name(plan_id)
             expires_at = ensure_utc(prem.get("expires_at"))

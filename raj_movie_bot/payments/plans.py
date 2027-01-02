@@ -142,13 +142,51 @@ def get_default_plan(plan_id: str = "", duration_days: int | None = None) -> dic
     return None
 
 
+def _tier_limit_for_days(duration_days: int | None) -> int | None:
+    if duration_days is None:
+        return None
+    try:
+        days = int(duration_days)
+    except (TypeError, ValueError):
+        return None
+    if days <= 0:
+        return None
+    if days >= 365:
+        return 100
+    if days >= 180:
+        return 50
+    if days >= 90:
+        return 35
+    if days >= 28:
+        return 20
+    return 15
+
+
+def _extract_days_from_plan_id(plan_id: str) -> int | None:
+    pid = str(plan_id or "").strip().lower()
+    if pid.endswith("d"):
+        for part in pid.split("_"):
+            if part.endswith("d") and part[:-1].isdigit():
+                return int(part[:-1])
+    return None
+
+
 def resolve_plan_daily_limit(
     plan: dict[str, Any] | None,
     *,
     plan_id: str = "",
+    duration_days: int | None = None,
     fallback: int = 15,
 ) -> int:
     """Return authoritative per-plan daily search quota (15/20/35/50/100)."""
+    resolved_pid = plan_id or str((plan or {}).get("plan_id") or "")
+    resolved_days = (
+        duration_days
+        if duration_days is not None
+        else (plan or {}).get("duration_days")
+    )
+    if resolved_days is None and resolved_pid:
+        resolved_days = _extract_days_from_plan_id(resolved_pid)
     if isinstance(plan, dict) and plan.get("daily_search_limit") is not None:
         try:
             val = int(plan["daily_search_limit"])
@@ -156,13 +194,41 @@ def resolve_plan_daily_limit(
                 return val
         except (TypeError, ValueError):
             pass
-    default = get_default_plan(
-        plan_id or str((plan or {}).get("plan_id") or ""),
-        (plan or {}).get("duration_days"),
-    )
+    default = get_default_plan(resolved_pid, resolved_days)
     if default and default.get("daily_search_limit"):
         return int(default["daily_search_limit"])
+    bucket_limit = _tier_limit_for_days(resolved_days)
+    if bucket_limit is not None:
+        return bucket_limit
     return max(1, int(fallback))
+
+
+def resolve_effective_premium_limit(
+    prem_doc: dict[str, Any] | None,
+    *,
+    fallback: int = 15,
+) -> int:
+    """Resolve effective daily limit for a premium_users record, clamping legacy 250 to plan tier."""
+    doc = prem_doc or {}
+    plan_id = str(doc.get("plan_id") or "premium")
+    raw_days = doc.get("duration_days")
+    try:
+        duration_days = int(raw_days) if raw_days is not None else None
+    except (TypeError, ValueError):
+        duration_days = None
+    canonical = resolve_plan_daily_limit(
+        None,
+        plan_id=plan_id,
+        duration_days=duration_days,
+        fallback=fallback,
+    )
+    try:
+        raw_limit = int(doc.get("daily_search_limit") or 0)
+    except (TypeError, ValueError):
+        raw_limit = 0
+    if raw_limit <= 0 or (raw_limit == 250 and canonical != 250):
+        return canonical
+    return raw_limit
 
 
 def resolve_plan_benefits(plan: dict[str, Any] | None) -> list[str]:

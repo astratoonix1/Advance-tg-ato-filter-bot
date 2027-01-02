@@ -66,26 +66,26 @@ class TestPremiumDailyLimit30(unittest.IsolatedAsyncioTestCase):
         )
         premium = PremiumService(repos, settings)  # type: ignore[arg-type]
 
-        # 0/30 initially
+        # 0/15 initially (plan_7d legacy 250 clamped to canonical 15)
         profile_0 = await _build_account_text(501, "Raj", "", "en", premium)
-        self.assertIn("0/30", profile_0)
-        self.assertIn("Remaining: <b>30</b>", profile_0)
+        self.assertIn("0/15", profile_0)
+        self.assertIn("Remaining: <b>15</b>", profile_0)
         self.assertNotIn("250", profile_0)
 
-        # 2/30 after 2 searches (Remaining: 28)
+        # 2/15 after 2 searches (Remaining: 13)
         used_map[501] = 2
         profile_2 = await _build_account_text(501, "Raj", "", "en", premium)
-        self.assertIn("2/30", profile_2)
-        self.assertIn("Remaining: <b>28</b>", profile_2)
+        self.assertIn("2/15", profile_2)
+        self.assertIn("Remaining: <b>13</b>", profile_2)
         self.assertNotIn("250", profile_2)
         self.assertNotIn("248", profile_2)
 
-        # Stream Online quota check also clamps legacy 250 -> 30
+        # Stream Online quota check also clamps legacy 250 -> 15 for plan_7d
         ok, info = await consume_stream_quota(repos, settings, 501)  # type: ignore[arg-type]
         self.assertTrue(ok)
-        self.assertEqual(info["daily_limit"], 30)
+        self.assertEqual(info["daily_limit"], 15)
 
-    async def test_runtime_flag_30_overrides_env_250_on_read_and_payment_approval(self) -> None:
+    async def test_plan_7d_ignores_env_250_on_read_and_payment_approval(self) -> None:
         exp = datetime.now(timezone.utc) + timedelta(days=7)
         settings_env_250 = SimpleNamespace(
             owner_id=1001,
@@ -119,7 +119,7 @@ class TestPremiumDailyLimit30(unittest.IsolatedAsyncioTestCase):
             ),
             get_plan=AsyncMock(return_value={"plan_id": "plan_7d", "name": "Starter — 7 Days", "daily_search_limit": 15}),
             get_setting=AsyncMock(return_value={"premium_daily_search_limit": 30}),
-            grant_premium=AsyncMock(return_value={"user_id": 777, "plan_id": "plan_7d", "daily_search_limit": 30, "expires_at": exp}),
+            grant_premium=AsyncMock(return_value={"user_id": 777, "plan_id": "plan_7d", "daily_search_limit": 15, "expires_at": exp}),
             log_activity=AsyncMock(),
             get_daily_usage=AsyncMock(return_value=2),
             get_extra_searches=AsyncMock(return_value=0),
@@ -129,13 +129,13 @@ class TestPremiumDailyLimit30(unittest.IsolatedAsyncioTestCase):
         )
         wf = PaymentWorkflow(repos, settings=settings_env_250)  # type: ignore[arg-type]
         await wf.approve_payment(payment_id="PAY_30", admin_id=1001)
-        self.assertEqual(repos.grant_premium.call_args.kwargs["daily_search_limit"], 30)
+        self.assertEqual(repos.grant_premium.call_args.kwargs["daily_search_limit"], 15)
 
         premium = PremiumService(repos, settings_env_250)  # type: ignore[arg-type]
         tier = await premium.get_user_tier_info(777)
-        self.assertEqual(tier["daily_limit"], 30)
+        self.assertEqual(tier["daily_limit"], 15)
         self.assertEqual(tier["used_today"], 2)
-        self.assertEqual(tier["remaining"], 28)
+        self.assertEqual(tier["remaining"], 13)
 
 
 if __name__ == "__main__":

@@ -214,27 +214,11 @@ class PaymentWorkflow:
             }
 
         plan = await self._repos.get_plan(str(updated["plan_id"]))
-        plan_limit = resolve_plan_daily_limit(plan, plan_id=str(updated["plan_id"]))
-        flags: dict[str, Any] = {}
-        if hasattr(self._repos, "get_setting") and callable(self._repos.get_setting):
-            try:
-                raw_flags = await self._repos.get_setting("runtime_flags", {})
-                if isinstance(raw_flags, dict):
-                    flags = raw_flags
-            except Exception:
-                flags = {}
-        raw_flag_limit = flags.get("premium_daily_search_limit")
-        if raw_flag_limit is not None:
-            try:
-                env_prem_limit = max(1, int(raw_flag_limit))
-            except (TypeError, ValueError):
-                env_prem_limit = 30
-            daily_limit = max(plan_limit, env_prem_limit)
-        elif self._settings is not None:
-            env_prem_limit = max(1, int(getattr(self._settings, "premium_daily_search_limit", 30) or 30))
-            daily_limit = max(plan_limit, env_prem_limit)
-        else:
-            daily_limit = plan_limit
+        daily_limit = resolve_plan_daily_limit(
+            plan,
+            plan_id=str(updated["plan_id"]),
+            duration_days=int(updated.get("duration_days") or 0) or None,
+        )
 
         premium = await self._repos.grant_premium(
             user_id=int(updated["user_id"]),

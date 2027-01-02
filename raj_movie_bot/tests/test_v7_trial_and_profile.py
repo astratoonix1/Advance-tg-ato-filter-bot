@@ -507,7 +507,7 @@ class TestMenuRearrangementAndProfileUI(unittest.TestCase):
                 self.assertIn("1001", admin_txt)
 
                 weekly_txt = await _build_account_text(4001, "Raj", "raj", lang, prem_svc, t=t_fn)
-                self.assertIn("4/20", weekly_txt)
+                self.assertIn("4/15", weekly_txt)
                 self.assertIn("▓", weekly_txt)
                 if lang == "en":
                     self.assertIn("Weekly Premium", weekly_txt)

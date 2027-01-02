@@ -139,6 +139,7 @@ async def cb_review_payment(
                     duration_days=duration_days,
                     plan_label=tier_plan_label,
                     expiry_date=expiry,
+                    daily_limit=int(result.get("daily_search_limit") or 0) or None,
                 )
                 await safe_edit_caption_or_text(
                     callback,
