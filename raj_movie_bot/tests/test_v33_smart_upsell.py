@@ -145,7 +145,7 @@ class TestSmartUpsellLogic(unittest.IsolatedAsyncioTestCase):
             message=SimpleNamespace(answer=AsyncMock()),
         )
         await cb_stream_online(cb_free, free_repos, settings)  # type: ignore[arg-type]
-        cb_free.answer.assert_awaited_once_with(STREAM_PREMIUM_REQUIRED_ALERT, show_alert=True)
+        cb_free.answer.assert_awaited_once_with()
         self.assertEqual(
             _first_btn(cb_free.message.answer.call_args.kwargs["reply_markup"]),
             ("💎 Upgrade to Premium", "menu:premium"),

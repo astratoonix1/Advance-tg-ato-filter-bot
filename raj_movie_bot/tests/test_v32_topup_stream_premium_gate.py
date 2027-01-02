@@ -168,7 +168,7 @@ class TestTopupAndStreamPremiumGate(unittest.IsolatedAsyncioTestCase):
             message=SimpleNamespace(answer=AsyncMock()),
         )
         await cb_stream_online(cb, repos, settings)  # type: ignore[arg-type]
-        cb.answer.assert_awaited_once_with(STREAM_PREMIUM_REQUIRED_ALERT, show_alert=True)
+        cb.answer.assert_awaited_once_with()
         self.assertEqual(cb.message.answer.call_args.args[0], STREAM_PREMIUM_REQUIRED_ALERT)
         self.assertEqual(repos.state["extra"], 15)
 
@@ -192,26 +192,44 @@ class TestTopupAndStreamPremiumGate(unittest.IsolatedAsyncioTestCase):
         self.assertIn("/plans", rendered)
 
         state = SimpleNamespace(set_state=AsyncMock(), update_data=AsyncMock())
+        repos.list_plans = AsyncMock(
+            return_value=[{"plan_id": "plan_30d", "name": "Monthly", "price": 99, "duration_days": 30, "active": True}]
+        )
         cb_buy = SimpleNamespace(
             data="topup:topup_10",
             from_user=SimpleNamespace(id=500),
-            message=SimpleNamespace(chat=SimpleNamespace(id=500, type="private"), message_id=11, answer=AsyncMock()),
+            message=SimpleNamespace(
+                chat=SimpleNamespace(id=500, type="private"),
+                message_id=11,
+                edit_text=AsyncMock(),
+                answer=AsyncMock(),
+            ),
             answer=AsyncMock(),
         )
-        await cb_select_topup(cb_buy, state, settings, repos, t=_dummy_t)  # type: ignore[arg-type]
-        cb_buy.answer.assert_awaited_once_with(TOPUP_PREMIUM_LOCK_ALERT, show_alert=True)
+        with patch("handlers.user.payments.safe_edit_callback", new=AsyncMock()) as mock_edit:
+            await cb_select_topup(cb_buy, state, settings, repos, t=_dummy_t)  # type: ignore[arg-type]
+        cb_buy.answer.assert_awaited_once_with()
         state.set_state.assert_not_awaited()
-        self.assertIn("/plans", cb_buy.message.answer.call_args.args[0])
+        mock_edit.assert_awaited_once()
+        self.assertIn("Top-Up Locked", mock_edit.call_args.args[1])
 
         cb_proof = SimpleNamespace(
             data="topupproof:topup_10",
             from_user=SimpleNamespace(id=500),
-            message=SimpleNamespace(chat=SimpleNamespace(id=500, type="private"), message_id=12, answer=AsyncMock()),
+            message=SimpleNamespace(
+                chat=SimpleNamespace(id=500, type="private"),
+                message_id=12,
+                edit_text=AsyncMock(),
+                answer=AsyncMock(),
+            ),
             answer=AsyncMock(),
         )
-        await cb_submit_topup_proof(cb_proof, state, t=_dummy_t, repos=repos, settings=settings)  # type: ignore[arg-type]
-        cb_proof.answer.assert_awaited_once_with(TOPUP_PREMIUM_LOCK_ALERT, show_alert=True)
+        with patch("handlers.user.payments.safe_edit_callback", new=AsyncMock()) as mock_edit_proof:
+            await cb_submit_topup_proof(cb_proof, state, t=_dummy_t, repos=repos, settings=settings)  # type: ignore[arg-type]
+        cb_proof.answer.assert_awaited_once_with()
         state.set_state.assert_not_awaited()
+        mock_edit_proof.assert_awaited_once()
+        self.assertIn("Top-Up Locked", mock_edit_proof.call_args.args[1])
 
     async def test_topup_wallet_unlocked_for_active_premium(self) -> None:
         settings = _make_settings()

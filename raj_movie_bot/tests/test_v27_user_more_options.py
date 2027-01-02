@@ -305,7 +305,7 @@ class TestUserMoreOptions(unittest.IsolatedAsyncioTestCase):
 
         cb_stream = _make_callback(uid, "stream:fp_stream_lock")
         await cb_stream_online(cb_stream, repos, settings, is_admin=False)
-        cb_stream.answer.assert_awaited_once_with("🔒 Online streaming is disabled for your account.", show_alert=True)
+        cb_stream.answer.assert_awaited_once_with("🔒 Online streaming is disabled for your account.", show_alert=False)
 
         # 5. Mute search (1h) blocks execute_search_screen, Unmute clears
         cache = _MemCache()

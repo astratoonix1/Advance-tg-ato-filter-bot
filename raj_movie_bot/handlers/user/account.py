@@ -310,14 +310,14 @@ async def cb_history(
     if not allowed:
         if tier_info.get("error"):
             await safe_edit_or_send(callback, tr(t, "quota_error_text", QUOTA_ERROR_TEXT))
-            await callback.answer(tr(t, "try_again_shortly_toast", "Please try again shortly."), show_alert=True)
+            await callback.answer(tr(t, "try_again_shortly_toast", "Please try again shortly."), show_alert=False)
             return
         await safe_edit_or_send(
             callback,
             format_quota_exceeded_text(tier_info["daily_limit"], t=t),
             reply_markup=quota_exceeded_keyboard(is_group=False, t=t),
         )
-        await callback.answer(tr(t, "quota_expired_toast", "Free quota expired."), show_alert=True)
+        await callback.answer(tr(t, "quota_expired_toast", "Free quota expired."), show_alert=False)
         return
     items = await repos.get_user_history(callback.from_user.id, limit=int(tier_info["history_limit"]))
     text, has_items = _format_history(items, t)
@@ -329,7 +329,7 @@ async def cb_history(
 async def cb_clear_history(callback: CallbackQuery, repos: DatabaseRepositories, t: Translator) -> None:
     _cancel_callback_font_animation(callback)
     removed = await repos.clear_user_history(callback.from_user.id)
-    await callback.answer(t("history_cleared", count=removed), show_alert=True)
+    await callback.answer(t("history_cleared", count=removed), show_alert=False)
     await safe_edit_or_send(callback, t("history_empty"), reply_markup=history_keyboard(t, has_items=False))
 
 
@@ -366,7 +366,7 @@ async def cb_select_language(
     _cancel_callback_font_animation(callback)
     code = (callback.data or "").split(":", 1)[1].strip().lower()
     if code not in SUPPORTED_LANGUAGES:
-        await callback.answer(tr(t, "lang_unsupported", "Unsupported language."), show_alert=True)
+        await callback.answer(tr(t, "lang_unsupported", "Unsupported language."), show_alert=False)
         return
     await repos.set_user_language(callback.from_user.id, code)
     new_t = lambda _k, /, **kw: i18n.translate(code, _k, **kw)

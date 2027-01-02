@@ -164,7 +164,7 @@ class TestVoiceGuides(unittest.IsolatedAsyncioTestCase):
         with patch("handlers.user.payments._TOPUP_VOICE_PATH", missing):
             await cb_voice_guide(cb, repos, t=_dummy_t)  # type: ignore[arg-type]
         msg.answer_audio.assert_not_awaited()
-        cb.answer.assert_awaited_once_with(_VOICE_UNAVAILABLE_ALERT, show_alert=True)
+        cb.answer.assert_awaited_once_with(_VOICE_UNAVAILABLE_ALERT, show_alert=False)
 
     async def test_button_only_and_180s_auto_delete_scheduled(self) -> None:
         from services.auto_delete import AUDIO_AUTO_DELETE_SECONDS

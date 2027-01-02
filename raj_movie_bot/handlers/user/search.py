@@ -914,7 +914,7 @@ async def cb_search_prompt(
     if not allowed:
         if tier_info.get("error"):
             await safe_edit_or_send(callback, tr(t, "quota_error_text"))
-            await callback.answer(tr(t, "try_again_shortly_toast", "Please try again shortly."), show_alert=True)
+            await callback.answer(tr(t, "try_again_shortly_toast", "Please try again shortly."), show_alert=False)
             return
         is_prem_active = is_tier_premium_active(tier_info)
         await safe_edit_or_send(
@@ -926,7 +926,7 @@ async def cb_search_prompt(
                 t=t,
             ),
         )
-        await callback.answer(tr(t, "quota_expired_toast", "Free quota expired."), show_alert=True)
+        await callback.answer(tr(t, "quota_expired_toast", "Free quota expired."), show_alert=False)
         return
     await safe_edit_or_send(callback, t("search_prompt"), reply_markup=back_home_keyboard(t))
     await callback.answer()
@@ -1046,7 +1046,7 @@ async def cb_search_paginate(
     _reset_search_idle_timer(callback, delay_seconds=SEARCH_IDLE_RESET_SECONDS)
     stored = await cache.get_json(f"qtok:{q_token}")
     if not isinstance(stored, dict) or not stored.get("query"):
-        await callback.answer(tr(t, "search_session_expired", "Search session expired. Please search again."), show_alert=True)
+        await callback.answer(tr(t, "search_session_expired", "Search session expired. Please search again."), show_alert=False)
         return
     if not await _enforce_vip_button_lock(callback, stored=stored, is_admin=is_admin):
         return
@@ -1063,7 +1063,7 @@ async def cb_search_paginate(
     )
     if not allowed:
         if tier_info.get("error"):
-            await callback.answer(tr(t, "try_again_shortly_toast", "Please try again shortly."), show_alert=True)
+            await callback.answer(tr(t, "try_again_shortly_toast", "Please try again shortly."), show_alert=False)
             await _send_search_output(
                 callback,
                 text=tr(t, "quota_error_text"),
@@ -1074,7 +1074,7 @@ async def cb_search_paginate(
                 is_group=is_group,
             )
             return
-        await callback.answer(tr(t, "quota_expired_toast", "Free quota expired."), show_alert=True)
+        await callback.answer(tr(t, "quota_expired_toast", "Free quota expired."), show_alert=False)
         is_prem_active = is_tier_premium_active(tier_info)
         await _send_search_output(
             callback,
@@ -1137,7 +1137,7 @@ async def _enforce_vip_button_lock(
         return True
     from utils.vip import VIP_LOCK_ALERT
 
-    await callback.answer(VIP_LOCK_ALERT, show_alert=True)
+    await callback.answer(VIP_LOCK_ALERT, show_alert=False)
     return False
 
 
@@ -1151,7 +1151,7 @@ async def _load_filter_session(
 ) -> dict[str, Any] | None:
     stored = await cache.get_json(f"qtok:{q_token}")
     if not isinstance(stored, dict) or not stored.get("query"):
-        await callback.answer(tr(t, "search_session_expired", "Search session expired. Please search again."), show_alert=True)
+        await callback.answer(tr(t, "search_session_expired", "Search session expired. Please search again."), show_alert=False)
         return None
     if not await _enforce_vip_button_lock(callback, stored=stored, is_admin=is_admin):
         return None
@@ -1463,7 +1463,7 @@ async def cb_search_suggestion(
     _reset_search_idle_timer(callback, delay_seconds=SEARCH_IDLE_RESET_SECONDS)
     stored = await cache.get_json(f"sugg:{parts[0]}")
     if not isinstance(stored, dict) or not stored.get("query"):
-        await callback.answer(tr(t, "suggestion_expired", "Suggestion expired."), show_alert=True)
+        await callback.answer(tr(t, "suggestion_expired", "Suggestion expired."), show_alert=False)
         return
     is_group = _is_group_chat(getattr(callback.message, "chat", None))
     allowed, tier_info = await premium.check_search_allowed(
@@ -1473,7 +1473,7 @@ async def cb_search_suggestion(
     )
     if not allowed:
         if tier_info.get("error"):
-            await callback.answer(tr(t, "try_again_shortly_toast", "Please try again shortly."), show_alert=True)
+            await callback.answer(tr(t, "try_again_shortly_toast", "Please try again shortly."), show_alert=False)
             await _send_search_output(
                 callback,
                 text=tr(t, "quota_error_text"),
@@ -1484,7 +1484,7 @@ async def cb_search_suggestion(
                 is_group=is_group,
             )
             return
-        await callback.answer(tr(t, "quota_expired_toast", "Free quota expired."), show_alert=True)
+        await callback.answer(tr(t, "quota_expired_toast", "Free quota expired."), show_alert=False)
         await _send_search_output(
             callback,
             text=format_quota_exceeded_text(tier_info["daily_limit"], t=t),
@@ -1540,7 +1540,7 @@ async def cb_request_admin(
     if not isinstance(stored, dict) or not stored.get("query"):
         await callback.answer(
             tr(t, "req_session_expired", "Request session expired. Please search the movie name again."),
-            show_alert=True,
+            show_alert=False,
         )
         return
 
@@ -1645,14 +1645,14 @@ async def handle_file_delivery_callback(
         )
         if not allowed:
             if tier_info.get("error"):
-                await callback.answer(tr(t, "try_again_shortly_toast", "Please try again shortly."), show_alert=True)
+                await callback.answer(tr(t, "try_again_shortly_toast", "Please try again shortly."), show_alert=False)
                 if callback.message:
                     try:
                         await callback.message.answer(tr(t, "quota_error_text"), link_preview_options=_NO_PREVIEW)
                     except (TelegramForbiddenError, TelegramBadRequest):
                         pass
                 return
-            await callback.answer(tr(t, "quota_expired_toast", "Free quota expired."), show_alert=True)
+            await callback.answer(tr(t, "quota_expired_toast", "Free quota expired."), show_alert=False)
             if callback.message:
                 try:
                     is_prem_active = is_tier_premium_active(tier_info)
@@ -1774,7 +1774,7 @@ async def handle_file_delivery_callback(
                     return
                 except (TelegramBadRequest, TelegramAPIError) as exc:
                     logger.warning("Group file_ redirect rejected by Telegram (%s).", type(exc).__name__)
-                    await callback.answer(tr(t, "file_start_pm_toast", "Please start the bot in Private Chat first."), show_alert=True)
+                    await callback.answer(tr(t, "file_start_pm_toast", "Please start the bot in Private Chat first."), show_alert=False)
                     if callback.message:
                         try:
                             await callback.message.answer(
@@ -1796,10 +1796,10 @@ async def handle_file_delivery_callback(
                 except (TelegramForbiddenError, TelegramBadRequest):
                     pass
             return
-        await callback.answer(tr(t, "file_open_pm_toast", "Please open the bot in Private Chat and press Start."), show_alert=True)
+        await callback.answer(tr(t, "file_open_pm_toast", "Please open the bot in Private Chat and press Start."), show_alert=False)
         return
 
-    await callback.answer(t("file_not_found"), show_alert=True)
+    await callback.answer(t("file_not_found"), show_alert=False)
 
 
 @router.callback_query(F.data.startswith("file:"))
@@ -1840,7 +1840,7 @@ async def cb_send_file(
     if not doc:
         doc = await repos.db["files"].find_one({"fingerprint": {"$regex": f"^{re.escape(fp_prefix)}"}})
     if not doc:
-        await callback.answer(t("file_not_found"), show_alert=True)
+        await callback.answer(t("file_not_found"), show_alert=False)
         return
 
     await handle_file_delivery_callback(

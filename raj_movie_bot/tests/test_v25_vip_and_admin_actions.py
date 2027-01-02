@@ -377,7 +377,7 @@ class TestVipAndAdminActions(unittest.IsolatedAsyncioTestCase):
         # Non-VIP / different user blocked in cb_send_file before DB lookup
         cb_other = _make_callback(999, "file:fp1:viptok", chat_type="supergroup")
         await cb_send_file(cb_other, bot, settings, repos, cache, premium, t=_dummy_t, is_admin=False)
-        cb_other.answer.assert_awaited_once_with(VIP_LOCK_ALERT, show_alert=True)
+        cb_other.answer.assert_awaited_once_with(VIP_LOCK_ALERT, show_alert=False)
         repos.get_file_by_fingerprint.assert_not_awaited()
 
         # Non-VIP blocked in handle_file_delivery_callback too
@@ -394,7 +394,7 @@ class TestVipAndAdminActions(unittest.IsolatedAsyncioTestCase):
             q_token="viptok",
             is_admin=False,
         )
-        cb_other2.answer.assert_awaited_once_with(VIP_LOCK_ALERT, show_alert=True)
+        cb_other2.answer.assert_awaited_once_with(VIP_LOCK_ALERT, show_alert=False)
 
         # Owner VIP user and Admin are allowed
         stored = await cache.get_json("qtok:viptok")

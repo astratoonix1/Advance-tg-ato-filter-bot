@@ -385,7 +385,7 @@ async def cb_discovery(
     if not allowed:
         if tier_info.get("error"):
             await render_screen(callback, text=tr(t, "quota_error_text", QUOTA_ERROR_TEXT), reply_markup=None, photo=None, preserve_media=True)
-            await callback.answer(tr(t, "try_again_shortly_toast", "Please try again shortly."), show_alert=True)
+            await callback.answer(tr(t, "try_again_shortly_toast", "Please try again shortly."), show_alert=False)
             return
         await render_screen(
             callback,
@@ -394,7 +394,7 @@ async def cb_discovery(
             photo=None,
             preserve_media=True,
         )
-        await callback.answer(tr(t, "quota_expired_toast", "Free quota expired."), show_alert=True)
+        await callback.answer(tr(t, "quota_expired_toast", "Free quota expired."), show_alert=False)
         return
     parts = parse_callback_data(callback.data, "disc")
     if not parts or len(parts) < 2:
@@ -428,7 +428,7 @@ async def cb_tmdb_details(
     if not allowed:
         if tier_info.get("error"):
             await render_screen(callback, text=tr(t, "quota_error_text", QUOTA_ERROR_TEXT), reply_markup=None, photo=None, preserve_media=True)
-            await callback.answer(tr(t, "try_again_shortly_toast", "Please try again shortly."), show_alert=True)
+            await callback.answer(tr(t, "try_again_shortly_toast", "Please try again shortly."), show_alert=False)
             return
         await render_screen(
             callback,
@@ -437,7 +437,7 @@ async def cb_tmdb_details(
             photo=None,
             preserve_media=True,
         )
-        await callback.answer(tr(t, "quota_expired_toast", "Free quota expired."), show_alert=True)
+        await callback.answer(tr(t, "quota_expired_toast", "Free quota expired."), show_alert=False)
         return
     parts = parse_callback_data(callback.data, "tmdb")
     if not parts:
@@ -446,14 +446,14 @@ async def cb_tmdb_details(
     try:
         tmdb_id = int(parts[0])
     except ValueError:
-        await callback.answer(tr(t, "tmdb_invalid_id", "Invalid movie ID."), show_alert=True)
+        await callback.answer(tr(t, "tmdb_invalid_id", "Invalid movie ID."), show_alert=False)
         return
 
     details = await tmdb.get_movie_details(tmdb_id) if tmdb.is_configured else {}
     if not details:
         details = await repos.get_movie_by_tmdb_id(tmdb_id) or {}
     if not details:
-        await callback.answer(tr(t, "tmdb_unavailable", "Movie details unavailable."), show_alert=True)
+        await callback.answer(tr(t, "tmdb_unavailable", "Movie details unavailable."), show_alert=False)
         return
 
     token = _short_token(f"tmdb:{tmdb_id}")
@@ -497,7 +497,7 @@ async def cb_db_movie_details(
     if not allowed:
         if tier_info.get("error"):
             await render_screen(callback, text=tr(t, "quota_error_text", QUOTA_ERROR_TEXT), reply_markup=None, photo=None, preserve_media=True)
-            await callback.answer(tr(t, "try_again_shortly_toast", "Please try again shortly."), show_alert=True)
+            await callback.answer(tr(t, "try_again_shortly_toast", "Please try again shortly."), show_alert=False)
             return
         await render_screen(
             callback,
@@ -506,7 +506,7 @@ async def cb_db_movie_details(
             photo=None,
             preserve_media=True,
         )
-        await callback.answer(tr(t, "quota_expired_toast", "Free quota expired."), show_alert=True)
+        await callback.answer(tr(t, "quota_expired_toast", "Free quota expired."), show_alert=False)
         return
     parts = parse_callback_data(callback.data, "dbmv")
     if not parts:
@@ -514,7 +514,7 @@ async def cb_db_movie_details(
         return
     movie = await repos.get_movie_by_id(parts[0])
     if not movie:
-        await callback.answer(tr(t, "db_movie_not_found", "Movie not found in database."), show_alert=True)
+        await callback.answer(tr(t, "db_movie_not_found", "Movie not found in database."), show_alert=False)
         return
 
     tmdb_id = int(movie.get("tmdb_id") or 0)
@@ -566,7 +566,7 @@ async def cb_get_file(
     if parts[0] == "k" and len(parts) >= 2:
         meta = await cache.get_json(f"mvtok:{parts[1]}")
         if not isinstance(meta, dict):
-            await callback.answer(tr(t, "getfile_session_expired", "Session expired. Please open the movie again."), show_alert=True)
+            await callback.answer(tr(t, "getfile_session_expired", "Session expired. Please open the movie again."), show_alert=False)
             return
         tmdb_id = int(meta.get("tmdb_id") or 0)
         title = str(meta.get("title") or "")
@@ -576,7 +576,7 @@ async def cb_get_file(
         try:
             tmdb_id = int(parts[0])
         except ValueError:
-            await callback.answer(tr(t, "getfile_invalid_selection", "Invalid movie selection."), show_alert=True)
+            await callback.answer(tr(t, "getfile_invalid_selection", "Invalid movie selection."), show_alert=False)
             return
         meta = await cache.get_json(f"mvtok:{_short_token(f'tmdb:{tmdb_id}')}")
         if isinstance(meta, dict):
@@ -597,7 +597,7 @@ async def cb_get_file(
     if not matches:
         await callback.answer(
             tr(t, "getfile_not_available_alert", "❌ Not available yet. Tap Request Movie to ask the admin."),
-            show_alert=True,
+            show_alert=False,
         )
         return
 
@@ -625,7 +625,7 @@ async def cb_get_file(
     if not allowed:
         if tier_info.get("error"):
             await render_screen(callback, text=tr(t, "quota_error_text", QUOTA_ERROR_TEXT), reply_markup=None, photo=None, preserve_media=True)
-            await callback.answer(tr(t, "try_again_shortly_toast", "Please try again shortly."), show_alert=True)
+            await callback.answer(tr(t, "try_again_shortly_toast", "Please try again shortly."), show_alert=False)
             return
         await render_screen(
             callback,
@@ -634,7 +634,7 @@ async def cb_get_file(
             photo=None,
             preserve_media=True,
         )
-        await callback.answer(tr(t, "quota_expired_toast", "Free quota expired."), show_alert=True)
+        await callback.answer(tr(t, "quota_expired_toast", "Free quota expired."), show_alert=False)
         return
 
     serialized = [_serialize_selector_file(doc) for doc in matches]
@@ -683,14 +683,14 @@ async def cb_get_file_page(
     if not allowed:
         if tier_info.get("error"):
             await safe_edit_or_send(callback, tr(t, "quota_error_text", QUOTA_ERROR_TEXT))
-            await callback.answer(tr(t, "try_again_shortly_toast", "Please try again shortly."), show_alert=True)
+            await callback.answer(tr(t, "try_again_shortly_toast", "Please try again shortly."), show_alert=False)
             return
         await safe_edit_or_send(
             callback,
             format_quota_exceeded_text(tier_info["daily_limit"], t=t),
             reply_markup=quota_exceeded_keyboard(is_group=False, t=t),
         )
-        await callback.answer(tr(t, "quota_expired_toast", "Free quota expired."), show_alert=True)
+        await callback.answer(tr(t, "quota_expired_toast", "Free quota expired."), show_alert=False)
         return
     parts = parse_callback_data(callback.data, "getpg")
     if not parts or len(parts) < 2:
@@ -704,7 +704,7 @@ async def cb_get_file_page(
 
     stored = await cache.get_json(f"gsel:{sel_token}")
     if not isinstance(stored, dict) or not stored.get("items"):
-        await callback.answer(tr(t, "getfile_selector_expired", "File selector expired. Please tap Get File again."), show_alert=True)
+        await callback.answer(tr(t, "getfile_selector_expired", "File selector expired. Please tap Get File again."), show_alert=False)
         return
 
     items = list(stored["items"])

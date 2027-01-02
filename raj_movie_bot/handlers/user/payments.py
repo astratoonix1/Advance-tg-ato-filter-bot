@@ -63,7 +63,7 @@ from utils.fonts import (
 from utils.log_channel import LogChannelService
 from utils.pagination import parse_callback_data
 from utils.security import escape_html, is_valid_payment_reference
-from utils.telegram_ui import safe_edit_or_send
+from utils.telegram_ui import safe_edit_callback, safe_edit_or_send
 from utils.ui import render_screen
 
 logger = logging.getLogger(__name__)
@@ -87,6 +87,35 @@ TOPUP_PREMIUM_LOCK_ALERT = (
     "📺 Watch Online aur Top-Up Credits sirf active Premium Plan ke saath hi kaam karte hain. "
     "Pehle /plans se Premium active ya renew karein."
 )
+TOPUP_PLANS_LOCK_PREFIX = (
+    "🔒 <b>Top-Up Locked:</b> Active Premium Plan ke bina Top-Up use nahi ho sakta. "
+    "Pehle neeche se apna Premium Plan chunein:\n\n"
+)
+
+
+async def _route_locked_topup_to_plans(
+    callback: CallbackQuery,
+    repos: DatabaseRepositories | None,
+    settings: Settings | None,
+    t: Translator | None,
+) -> None:
+    """Silently acknowledge callback and edit directly to the Premium Plans screen with a lock note."""
+    await callback.answer()
+    plans_text = TOPUP_PREMIUM_LOCK_NOTICE
+    plans_kb = None
+    if repos is not None and settings is not None and hasattr(repos, "list_plans"):
+        safe_t = t if callable(t) else (lambda key, /, **kw: tr(None, key, **kw))
+        try:
+            rendered_text, rendered_kb = await _render_plans(repos, settings, safe_t)
+            plans_text = f"{TOPUP_PLANS_LOCK_PREFIX}{rendered_text}"
+            plans_kb = rendered_kb
+        except Exception:
+            logger.exception("Failed to render Premium Plans for locked top-up redirect")
+    if plans_kb is None:
+        from keyboards.user_kb import stream_access_keyboard
+
+        plans_kb = stream_access_keyboard(is_premium_active=False, t=t)
+    await safe_edit_callback(callback, plans_text, reply_markup=plans_kb)
 
 
 async def _is_active_premium_for_topup(
@@ -343,12 +372,12 @@ async def cb_voice_guide(
     guide_key = parts[0] if parts else ""
     spec = _resolve_voice_guide(guide_key, t)
     if spec is None:
-        await callback.answer(_VOICE_UNAVAILABLE_ALERT, show_alert=True)
+        await callback.answer(_VOICE_UNAVAILABLE_ALERT, show_alert=False)
         return
     path, title, caption, audio_key = spec
     if not path.is_file() or path.stat().st_size <= 0:
         logger.warning("Requested voice guide missing: %s", path)
-        await callback.answer(_VOICE_UNAVAILABLE_ALERT, show_alert=True)
+        await callback.answer(_VOICE_UNAVAILABLE_ALERT, show_alert=False)
         return
     ok = await _send_promo_audio(
         callback,
@@ -363,7 +392,7 @@ async def cb_voice_guide(
     if ok:
         await callback.answer("🎧 Voice Guide bhej raha hoon...")
     else:
-        await callback.answer(_VOICE_UNAVAILABLE_ALERT, show_alert=True)
+        await callback.answer(_VOICE_UNAVAILABLE_ALERT, show_alert=False)
 
 
 OPTIONAL_UTR_FOLLOWUP_TEXT = (
@@ -807,15 +836,7 @@ async def cb_select_topup(
         is_admin=is_admin,
     )
     if not has_active_premium:
-        from keyboards.user_kb import stream_access_keyboard
-
-        await callback.answer(TOPUP_PREMIUM_LOCK_ALERT, show_alert=True)
-        if callback.message:
-            await callback.message.answer(
-                TOPUP_PREMIUM_LOCK_NOTICE,
-                reply_markup=stream_access_keyboard(t=t),
-                link_preview_options=_NO_PREVIEW,
-            )
+        await _route_locked_topup_to_plans(callback, repos, settings, t)
         return
     parts = parse_callback_data(callback.data, "topup")
     if not parts:
@@ -823,7 +844,7 @@ async def cb_select_topup(
         return
     pack = get_topup_pack(parts[0])
     if not pack:
-        await callback.answer(tr(t, "topup_pack_unavailable", "Top-up pack is unavailable."), show_alert=True)
+        await callback.answer(tr(t, "topup_pack_unavailable", "Top-up pack is unavailable."), show_alert=False)
         return
 
     pay_cfg = await repos.get_setting("payment_config", {}) or {}
@@ -880,15 +901,7 @@ async def cb_submit_topup_proof(
             is_admin=is_admin,
         )
         if not has_active_premium:
-            from keyboards.user_kb import stream_access_keyboard
-
-            await callback.answer(TOPUP_PREMIUM_LOCK_ALERT, show_alert=True)
-            if callback.message:
-                await callback.message.answer(
-                    TOPUP_PREMIUM_LOCK_NOTICE,
-                    reply_markup=stream_access_keyboard(t=t),
-                    link_preview_options=_NO_PREVIEW,
-                )
+            await _route_locked_topup_to_plans(callback, repos, settings, t)
             return
     parts = parse_callback_data(callback.data, "topupproof")
     if not parts:
@@ -896,7 +909,7 @@ async def cb_submit_topup_proof(
         return
     pack = get_topup_pack(parts[0])
     if not pack:
-        await callback.answer(tr(t, "topup_pack_not_found", "Top-up pack not found. Please select a pack again."), show_alert=True)
+        await callback.answer(tr(t, "topup_pack_not_found", "Top-up pack not found. Please select a pack again."), show_alert=False)
         return
 
     await state.set_state(PaymentForm.waiting_reference)
@@ -937,7 +950,7 @@ async def cb_select_plan(
         return
     plan = await repos.get_plan(parts[0])
     if not plan or not plan.get("active"):
-        await callback.answer(tr(t, "plan_unavailable", "Plan is unavailable."), show_alert=True)
+        await callback.answer(tr(t, "plan_unavailable", "Plan is unavailable."), show_alert=False)
         return
 
     pay_cfg = await repos.get_setting("payment_config", {}) or {}
@@ -985,7 +998,7 @@ async def cb_submit_payment_proof(
         return
     plan = await repos.get_plan(parts[0])
     if not plan:
-        await callback.answer(tr(t, "plan_not_found", "Plan not found. Please select a plan again."), show_alert=True)
+        await callback.answer(tr(t, "plan_not_found", "Plan not found. Please select a plan again."), show_alert=False)
         return
 
     await state.set_state(PaymentForm.waiting_reference)

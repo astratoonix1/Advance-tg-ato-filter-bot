@@ -113,12 +113,12 @@ async def cb_stream_online(
     except Exception:
         stream_enabled = True
     if not stream_enabled:
-        await callback.answer("🔒 Online streaming is disabled for your account.", show_alert=True)
+        await callback.answer("🔒 Online streaming is disabled for your account.", show_alert=False)
         return
 
     eligible = await is_stream_eligible(repos, settings, user_id, is_admin=is_admin)
     if not eligible:
-        await callback.answer(STREAM_PREMIUM_REQUIRED_ALERT, show_alert=True)
+        await callback.answer()
         await callback.message.answer(
             STREAM_PREMIUM_REQUIRED_ALERT,
             reply_markup=stream_access_keyboard(is_premium_active=False, t=t),
@@ -131,7 +131,7 @@ async def cb_stream_online(
     if not doc:
         await callback.answer(
             tr(t, "stream_file_not_found", "File not found. Please request the file again."),
-            show_alert=True,
+            show_alert=False,
         )
         return
 
@@ -174,7 +174,7 @@ async def cb_stream_online(
             return
         await callback.answer(
             tr(t, "stream_not_configured", "Stream server is not configured yet. Please contact the admin."),
-            show_alert=True,
+            show_alert=False,
         )
         return
 
@@ -188,11 +188,11 @@ async def cb_stream_online(
         if quota_info.get("source") == "error":
             await callback.answer(
                 tr(t, "stream_quota_error", "Unable to verify your quota right now. Please try again."),
-                show_alert=True,
+                show_alert=False,
             )
             return
         if quota_info.get("source") == "locked":
-            await callback.answer(STREAM_PREMIUM_REQUIRED_ALERT, show_alert=True)
+            await callback.answer()
             await callback.message.answer(
                 STREAM_PREMIUM_REQUIRED_ALERT,
                 reply_markup=stream_access_keyboard(is_premium_active=False, t=t),

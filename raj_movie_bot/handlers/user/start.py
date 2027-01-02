@@ -912,14 +912,14 @@ async def cb_top_searches(
     if not allowed:
         if tier_info.get("error"):
             await safe_edit_or_send(callback, tr(t, "quota_error_text"))
-            await callback.answer(tr(t, "try_again_shortly_toast", "Please try again shortly."), show_alert=True)
+            await callback.answer(tr(t, "try_again_shortly_toast", "Please try again shortly."), show_alert=False)
             return
         await safe_edit_or_send(
             callback,
             format_quota_exceeded_text(tier_info["daily_limit"], t=t),
             reply_markup=quota_exceeded_keyboard(is_group=False, t=t),
         )
-        await callback.answer(tr(t, "quota_expired_toast", "Free quota expired."), show_alert=True)
+        await callback.answer(tr(t, "quota_expired_toast", "Free quota expired."), show_alert=False)
         return
     text = tr(t, "top_searches_text")
     reset_if_sliding_active(callback, delay_seconds=START_IDLE_RESET_SECONDS)

@@ -719,7 +719,7 @@ class TestStreamOnlineIntegration(unittest.TestCase):
             self.assertEqual(daily.get(802, 0), 0)
             self.assertEqual(extras[802], 1)
             self.assertIn("active Premium Plan", cb_topup.message.answer.call_args.args[0])
-            self.assertTrue(cb_topup.answer.call_args.kwargs.get("show_alert"))
+            self.assertFalse(cb_topup.answer.call_args.kwargs.get("show_alert"))
 
             # Next tap still blocked (wallet credits stay locked without Premium)
             cb_topup2 = SimpleNamespace(
